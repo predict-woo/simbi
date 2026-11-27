@@ -265,7 +265,7 @@ struct DownloadStep: View {
         if Flags.uiPreviewOnboarding {
             return model.flow.gates.modelsReady
                 ? .ready
-                : .downloading(fraction: 0.48, detail: "file 3 of 7")
+                : .downloading(fraction: 0.48, detail: "file 3 of 9")
         }
         return SpeechModelPool.warmupState.phase
     }

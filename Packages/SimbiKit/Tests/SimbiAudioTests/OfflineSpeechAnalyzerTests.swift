@@ -11,11 +11,11 @@ struct OfflineSpeechAnalyzerTests {
         // Frames 0-2 → chunk 0 (true), 3-5 → chunk 1 (false), 6-8 → chunk 2
         // (true), frame 9 midpoint 12160 → chunk 2 (true).
         let verdicts = [true, false, true]
-        // Predictions for only 8 frames: slot 2 active on the first 4,
+        // Predictions (8 slots) for only 8 frames: slot 2 active on the first 4,
         // nothing active on the next 4; frames 8-9 have no prediction.
         var predictions = [Float]()
-        for _ in 0..<4 { predictions += [0, 0, 0.9, 0] }
-        for _ in 0..<4 { predictions += [0, 0, 0, 0] }
+        for _ in 0..<4 { predictions += [0, 0, 0.9, 0, 0, 0, 0, 0.3] }
+        for _ in 0..<4 { predictions += [Float](repeating: 0, count: 8) }
         let records = OfflineSpeechAnalyzer.assembleRecords(
             chunkVerdicts: verdicts, predictions: predictions, sampleCount: 12800)
         #expect(records.count == 10)

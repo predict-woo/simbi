@@ -5,6 +5,10 @@ excluded:
   - references            # vendored FluidAudio reference checkout
   - Packages/SimbiKit/Sources/OutlineViewKit   # vendored Sameesunkaria/OutlineView
   - Packages/SimbiKit/Sources/SplitViewKit     # vendored stevengharris/SplitView
+  # Ported predict-woo/nemotron-diarization-coreml: numeric code kept
+  # line-for-line with its upstream (s, t, L…) so the two stay diffable.
+  - Packages/SimbiKit/Sources/NemotronDiarization
+  - Packages/SimbiKit/Sources/CTorchTopK
   - docs
   - Packages/SimbiKit/.build
   - Packages/SimbiKit/Sources/simbi-appserver-spike

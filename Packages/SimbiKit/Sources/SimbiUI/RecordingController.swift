@@ -113,7 +113,7 @@ public final class RecordingController {
         self.pipeline = RecordingPipeline(
             noteFolderURL: noteFolderURL,
             transcriber: CodexTranscriber(),
-            diarizer: SortformerStream())
+            diarizer: NemotronStream())
         let state = NoteRecordingState.current(noteFolder: noteFolderURL)
         self.hasRecording = state.sessionCount > 0 || state.activeSession != nil
         self.hasFixerThread = state.fixerThreadId != nil

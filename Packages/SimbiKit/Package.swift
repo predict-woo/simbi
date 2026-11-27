@@ -3,8 +3,10 @@ import PackageDescription
 
 let package = Package(
     name: "SimbiKit",
+    // macOS 15: the Nemotron diarizer's Neural Engine model is a
+    // multifunction model, and selecting a function by name needs 15.
     platforms: [
-        .macOS(.v14)
+        .macOS(.v15)
     ],
     products: [
         .library(name: "SimbiKit", targets: ["SimbiKit"]),
@@ -13,9 +15,8 @@ let package = Package(
         .library(name: "SimbiUI", targets: ["SimbiUI"]),
     ],
     dependencies: [
-        // Fast-moving 0.x — pin exactly; bump deliberately. Pinned to the
-        // upstream merge of our streaming mel timeline-drift fix (#807);
-        // move to the next tagged release when one is cut.
+        // Silero VAD only (diarization is the in-tree NemotronDiarization
+        // port). Fast-moving 0.x — pin exactly; bump deliberately.
         .package(
             url: "https://github.com/FluidInference/FluidAudio.git",
             revision: "baa11f65daa3003daf4401308786b1dcdeddd84e"),
@@ -77,6 +78,26 @@ let package = Package(
                 .linkedLibrary("c++")
             ]
         ),
+        // PyTorch's CPU top-k (std::nth_element), whose tie-breaking the
+        // Nemotron speaker cache must reproduce exactly. C++ behind a C header.
+        .target(
+            name: "CTorchTopK",
+            linkerSettings: [
+                .linkedLibrary("c++")
+            ]
+        ),
+        // Nemotron-3-Diarization streaming runtime on the Neural Engine,
+        // ported from predict-woo/nemotron-diarization-coreml @ 859056f
+        // (Apache-2.0, see THIRD-PARTY-LICENSES.md). The model itself is
+        // downloaded at runtime by SimbiAudio's NemotronModelStore.
+        .target(
+            name: "NemotronDiarization",
+            dependencies: ["CTorchTopK"],
+            linkerSettings: [
+                .linkedFramework("Accelerate"),
+                .linkedFramework("CoreML"),
+            ]
+        ),
         // @try/@catch around AVFAudio calls that raise Objective-C
         // exceptions, which Swift cannot catch (MicCapture's input tap).
         .target(name: "ObjCExceptionCatcher"),
@@ -87,6 +108,7 @@ let package = Package(
                 "CodexKit",
                 "CLibOpus",
                 "CLibWebM",
+                "NemotronDiarization",
                 "ObjCExceptionCatcher",
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ]
@@ -121,7 +143,7 @@ let package = Package(
             dependencies: ["SimbiAudio", "CodexKit"]
         ),
         // M2 spike: silent headless run of the full recording pipeline with
-        // the REAL Sortformer models — synthesized speech is fed straight in
+        // the REAL diarization models — synthesized speech is fed straight in
         // as PCM (no mic, no speakers). Not shipped in the app.
         .executableTarget(
             name: "simbi-pipeline-spike",
@@ -168,7 +190,8 @@ let package = Package(
             dependencies: ["OutlineViewKit"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
-        .testTarget(name: "SimbiAudioTests", dependencies: ["SimbiAudio", "ObjCExceptionCatcher"]),
+        .testTarget(
+            name: "SimbiAudioTests", dependencies: ["SimbiAudio", "NemotronDiarization", "ObjCExceptionCatcher"]),
         .testTarget(name: "CodexKitTests", dependencies: ["CodexKit"]),
     ]
 )

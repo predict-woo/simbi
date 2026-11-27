@@ -1,4 +1,3 @@
-import FluidAudio
 import Foundation
 import Testing
 
@@ -6,61 +5,65 @@ import Testing
 @testable import SimbiKit
 
 /// Scripted diarizer: labels each session-local frame via `script`, emits
-/// finalized frames in bursts of 6 like the real Sortformer (§0 fact 2),
-/// with no lag (lag only delays decisions; the engine is per-frame).
+/// finalized frames in bursts of `DiarizerPreset.chunkFrames` like the real
+/// Nemotron stream (§1 fact 2), with no lag (lag only delays decisions; the
+/// engine is per-frame). Counts the prepare/release lifecycle.
 final class FakeDiarizer: DiarizerStream, @unchecked Sendable {
     let script: @Sendable (Int) -> FrameLabel
     private var bufferedSamples = 0
     private var emittedFrames = 0
+    private(set) var prepared = false
+    private(set) var releases = 0
 
     init(script: @escaping @Sendable (Int) -> FrameLabel) {
         self.script = script
     }
 
-    func prepare() async throws {}
+    func prepare() async throws {
+        prepared = true
+    }
 
     func resetSession() {
         bufferedSamples = 0
         emittedFrames = 0
     }
 
-    func addAudio(_ samples: [Float]) {
-        bufferedSamples += samples.count
+    func release() {
+        prepared = false
+        releases += 1
     }
 
-    private func predictions(for frames: Range<Int>) -> [Float] {
-        var result: [Float] = []
-        for frame in frames {
-            var row: [Float] = [0, 0, 0, 0]
+    private func frames(_ range: Range<Int>) -> DiarizerFrames {
+        var probabilities: [Float] = []
+        for frame in range {
+            var row = [Float](repeating: 0, count: DiarizerPreset.numSpeakers)
             if case .speech(let slot) = script(frame) {
                 row[slot] = 1
             }
-            result.append(contentsOf: row)
+            probabilities.append(contentsOf: row)
         }
-        return result
+        return DiarizerFrames(
+            startFrame: range.lowerBound, frameCount: range.count, probabilities: probabilities)
     }
 
-    func process() throws -> DiarizerChunkResult? {
+    func push(_ samples: [Float]) throws -> DiarizerFrames? {
+        precondition(prepared, "push before prepare")
+        bufferedSamples += samples.count
+        let burst = DiarizerPreset.chunkFrames
         let available = bufferedSamples / 1280
-        guard available - emittedFrames >= 6 else { return nil }
-        let count = ((available - emittedFrames) / 6) * 6
+        guard available - emittedFrames >= burst else { return nil }
+        let count = ((available - emittedFrames) / burst) * burst
         let range = emittedFrames..<(emittedFrames + count)
         emittedFrames += count
-        return DiarizerChunkResult(
-            startFrame: range.lowerBound,
-            finalizedPredictions: predictions(for: range),
-            finalizedFrameCount: count)
+        return frames(range)
     }
 
-    func finalizeSession() throws -> DiarizerChunkResult? {
+    func finish() throws -> DiarizerFrames? {
         let available = bufferedSamples / 1280
         guard available > emittedFrames else { return nil }
         let range = emittedFrames..<available
         emittedFrames = available
-        return DiarizerChunkResult(
-            startFrame: range.lowerBound,
-            finalizedPredictions: predictions(for: range),
-            finalizedFrameCount: range.count)
+        return frames(range)
     }
 }
 
@@ -289,6 +292,51 @@ struct RecordingPipelineTests {
             return false
         }
         #expect(sessionEnds.count == 2)
+    }
+
+    @Test("the diarizer is held only while a session runs")
+    func diarizerHeldOnlyDuringSession() async throws {
+        let noteFolder = try makeNoteFolder()
+        defer { try? FileManager.default.removeItem(at: noteFolder) }
+        let diarizer = FakeDiarizer { _ in .speech(slot: 0) }
+        let pipeline = RecordingPipeline(
+            noteFolderURL: noteFolder, transcriber: FakeTranscriber(),
+            diarizer: diarizer, vad: FakeVad { _ in true })
+
+        try await pipeline.start()
+        #expect(diarizer.prepared)
+        try await pipeline.ingest(samples: tone(frames: 20))
+        try await pipeline.stop()
+        #expect(!diarizer.prepared)
+        #expect(diarizer.releases == 1)
+
+        // Resuming checks a model out again.
+        try await pipeline.start()
+        #expect(diarizer.prepared)
+        try await pipeline.ingest(samples: tone(frames: 20))
+        try await pipeline.stop()
+        #expect(diarizer.releases == 2)
+    }
+
+    @Test("a start that fails after prepare hands the diarizer back")
+    func failedStartReleasesDiarizer() async throws {
+        struct VadUnavailable: Error {}
+        final class FailingVad: VadStream, @unchecked Sendable {
+            func prepare() async throws { throw VadUnavailable() }
+            func resetSession() {}
+            func addAudio(_ samples: [Float]) async throws -> [Bool] { [] }
+        }
+        let noteFolder = try makeNoteFolder()
+        defer { try? FileManager.default.removeItem(at: noteFolder) }
+        let diarizer = FakeDiarizer { _ in .silence }
+        let pipeline = RecordingPipeline(
+            noteFolderURL: noteFolder, transcriber: FakeTranscriber(),
+            diarizer: diarizer, vad: FailingVad())
+
+        await #expect(throws: VadUnavailable.self) { try await pipeline.start() }
+        #expect(!diarizer.prepared)
+        #expect(diarizer.releases == 1)
+        #expect(await !pipeline.isRecording)
     }
 
     @Test("re-subscribing to liveUpdates finishes the previous stream")

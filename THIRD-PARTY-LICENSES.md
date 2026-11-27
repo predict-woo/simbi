@@ -160,11 +160,36 @@ POSSIBILITY OF SUCH DAMAGE.
 
 ### FluidAudio
 
-On-device speech models (voice activity detection, speaker diarization) for
-Apple platforms.
+On-device speech models for Apple platforms; Simbi uses its voice activity
+detection.
 <https://github.com/FluidInference/FluidAudio>
 
 Licensed under the [Apache License 2.0](#apache-license-20).
+
+### nemotron-diarization-coreml (ported)
+
+Streaming speaker-diarization runtime for Nemotron-3-Diarization on the
+Apple Neural Engine, ported into Simbi's `NemotronDiarization` and
+`CTorchTopK` targets.
+<https://github.com/predict-woo/nemotron-diarization-coreml>
+
+Licensed under the [Apache License 2.0](#apache-license-20). Its NOTICE:
+
+```
+Nemotron-3-Diarization on CoreML
+Copyright 2026 the nemotron-diarization-coreml authors
+
+This project converts NVIDIA Nemotron-3-Diarization (https://huggingface.co/nvidia/Nemotron-3-Diarization) to
+CoreML. The model weights, and the CoreML models derived from them, are provided by NVIDIA under the OpenMDW
+License Agreement, version 1.1 (https://openmdw.ai/license/1-1/); they are not covered by this repository's
+Apache-2.0 license.
+
+The model and streaming logic follow the Hugging Face Transformers implementation of Nemotron-3-Diarization
+(https://github.com/huggingface/transformers), Copyright The HuggingFace Inc. team, licensed under Apache-2.0.
+
+The Neural Engine formulation follows the layout of apple/ml-ane-transformers
+(https://github.com/apple/ml-ane-transformers).
+```
 
 ### swift-markdown-engine
 
@@ -342,16 +367,16 @@ Voice activity detection model.
 
 Copyright (c) 2020-present Silero Team, under the [MIT License](#mit-license).
 
-### NVIDIA Streaming Sortformer (speaker diarization)
+### NVIDIA Nemotron-3-Diarization (speaker diarization)
 
-Streaming Sortformer Diarizer 4spk v2.1, converted to Core ML by
-FluidInference.
-<https://huggingface.co/nvidia/diar_streaming_sortformer_4spk-v2.1> and
-<https://huggingface.co/FluidInference/diar-streaming-sortformer-coreml>
+Nemotron-3-Diarization, converted to Core ML for the Apple Neural Engine
+by nemotron-diarization-coreml.
+<https://huggingface.co/nvidia/Nemotron-3-Diarization> and
+<https://huggingface.co/predict-woo/Nemotron-3-Diarization-CoreML>
 
-This model is licensed by NVIDIA Corporation under the NVIDIA Open Model
-License Agreement:
-<https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/>
+The model weights, and the Core ML models derived from them, are provided
+by NVIDIA Corporation under the OpenMDW License Agreement, version 1.1:
+<https://openmdw.ai/license/1-1/>
 
 ## Appendix: license texts
 
@@ -414,7 +439,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### Apache License 2.0
 
-Applies to FluidAudio and swift-markdown-engine. Full text:
+Applies to FluidAudio, nemotron-diarization-coreml and swift-markdown-engine.
+Full text:
 <https://www.apache.org/licenses/LICENSE-2.0>
 
 ```

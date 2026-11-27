@@ -1,17 +1,18 @@
 import FluidAudio
 import Foundation
 import Observation
+import SimbiKit
 
 /// Warm-up progress for the onboarding download step
 /// (docs/superpowers/specs/2026-08-17-onboarding-wizard-design.md).
 /// `SpeechModelPool.warmUp()` is the only writer; views observe. Late
-/// download callbacks after `ready` are dropped so a background
-/// Sortformer refill can never resurrect the download UI.
+/// progress callbacks after `ready` are dropped so a background diarizer
+/// load can never resurrect the download UI.
 @MainActor @Observable
 public final class ModelWarmupState {
     public enum Phase: Equatable {
         case idle
-        /// Fraction 0...1 across both loads (Sortformer dominates).
+        /// Fraction 0...1 across both loads (the diarizer dominates).
         case downloading(fraction: Double, detail: String)
         case ready
         case failed(message: String)
@@ -23,9 +24,9 @@ public final class ModelWarmupState {
         phase = .downloading(fraction: 0, detail: "Preparing")
     }
 
-    func report(sortformerFraction: Double, detail: String) {
+    func report(fraction: Double, detail: String) {
         guard case .downloading = phase else { return }
-        phase = .downloading(fraction: sortformerFraction, detail: detail)
+        phase = .downloading(fraction: fraction, detail: detail)
     }
 
     func finish() {
@@ -42,31 +43,29 @@ public final class ModelWarmupState {
 /// model load — pressing Record must not wait on models (SPEC.md §6).
 ///
 /// The Silero VAD manager is an actor whose streaming calls take explicit
-/// state, so one shared instance serves every stream. Sortformer models
-/// hold mutable inference buffers, so their checkout is exclusive: the
-/// taking stream keeps its copy for its lifetime and the pool reloads a
-/// spare in the background for the next note (loads after the first are
-/// served from FluidAudio's on-disk model cache).
+/// state, so one shared instance serves every stream. A Nemotron diarizer
+/// holds its streaming state and step buffers, so its checkout is
+/// exclusive: a recording or import claims one and checks it back in when
+/// done. The pool parks at most one idle diarizer; a second concurrent user
+/// loads another (fast once the model is downloaded and compiled), and the
+/// surplus is dropped on check-in.
 public final class SpeechModelPool: @unchecked Sendable {
     public static let shared = SpeechModelPool()
 
-    /// SortformerModels (CoreML handles) is not Sendable; ownership
-    /// transfers wholesale from the loading task to the one stream that
-    /// checks it out.
-    private struct Checkout: @unchecked Sendable {
-        let models: SortformerModels
-    }
-
-    /// OfflineSortformerDiarizer is not Sendable; it serializes internally
-    /// behind its own lock, so the one shared instance crosses tasks safely.
-    private struct OfflineDiarizerCheckout: @unchecked Sendable {
-        let diarizer: OfflineSortformerDiarizer
-    }
+    /// Share of the warm-up bar for the download; the Neural Engine compile
+    /// (about a minute, once per macOS build) fills the rest.
+    static let downloadShare = 0.6
 
     private let lock = NSLock()
-    private var sortformerLoad: Task<Checkout, Error>?
+    /// The pool's one unclaimed diarizer: a load in flight, or a finished
+    /// load (warmed up or checked back in). Claiming it clears the slot.
+    private var diarizerLoad: Task<LoadedDiarizer, Error>?
     private var vadLoad: Task<VadManager, Error>?
-    private var offlineDiarizerLoad: Task<OfflineDiarizerCheckout, Error>?
+    private let store: NemotronModelStore
+
+    init(store: NemotronModelStore = .shared) {
+        self.store = store
+    }
 
     /// Warm-up progress for the onboarding download step; only `warmUp()`
     /// drives it.
@@ -78,35 +77,61 @@ public final class SpeechModelPool: @unchecked Sendable {
     /// `prepare()`.
     public func warmUp() {
         lock.lock()
-        let sortformer = sortformerLoadLocked(reportingProgress: true)
+        let diarizer = diarizerLoadLocked(reportingProgress: true)
         let vad = vadLoadLocked()
         lock.unlock()
         Task { @MainActor in
             SpeechModelPool.warmupState.begin()
             do {
-                _ = try await sortformer.value
+                _ = try await diarizer.value
                 _ = try await vad.value
                 SpeechModelPool.warmupState.finish()
             } catch {
-                // Clear the failed loads so a retry restarts them (both
-                // tasks have already completed by the time we get here).
+                // Clear the failed loads so a retry restarts them. A load a
+                // checkout already claimed (or replaced) is left alone.
                 lock.withLock {
-                    sortformerLoad = nil
-                    vadLoad = nil
+                    if diarizerLoad == diarizer { diarizerLoad = nil }
+                    if vadLoad == vad { vadLoad = nil }
                 }
+                Log.recording.error("speech model warm-up failed: \(error)")
                 SpeechModelPool.warmupState.fail(
                     message: "Model download failed. Check your connection and retry.")
             }
         }
     }
 
-    /// Exclusive checkout of a loaded Sortformer model set; refills the
-    /// pool in the background on success.
-    func takeSortformerModels() async throws -> SortformerModels {
-        let load = checkOutSortformerLoad()
-        let models = try await load.value.models
-        refillSortformer()
-        return models
+    /// Exclusive checkout of a loaded diarizer: the parked one, the load in
+    /// flight, or a fresh load. Return it with `checkIn(_:)`.
+    func checkOutDiarizer() async throws -> LoadedDiarizer {
+        let load = lock.withLock {
+            let load = diarizerLoadLocked()
+            diarizerLoad = nil
+            return load
+        }
+        return try await load.value
+    }
+
+    /// Returns a checked-out diarizer, reset. Parked if the slot is free,
+    /// otherwise dropped (freeing its model).
+    func checkIn(_ loaded: LoadedDiarizer) {
+        loaded.diarizer.reset()
+        lock.withLock {
+            guard diarizerLoad == nil else { return }
+            diarizerLoad = Task { () throws -> LoadedDiarizer in loaded }
+        }
+    }
+
+    /// Makes sure a diarizer is downloaded, compiled and parked, without
+    /// claiming it. Imports call this up front so a missing model fails the
+    /// import before any audio is touched.
+    func preloadDiarizer() async throws {
+        let load = lock.withLock { diarizerLoadLocked() }
+        do {
+            _ = try await load.value
+        } catch {
+            lock.withLock { if diarizerLoad == load { diarizerLoad = nil } }
+            throw error
+        }
     }
 
     /// The shared VAD manager. A failed load is dropped so the next call
@@ -116,80 +141,54 @@ public final class SpeechModelPool: @unchecked Sendable {
         do {
             return try await load.value
         } catch {
-            lock.withLock { vadLoad = nil }
+            lock.withLock { if vadLoad == load { vadLoad = nil } }
             throw error
         }
     }
 
-    /// Offline Sortformer for file import (fused whole-window graph, its
-    /// own HuggingFace bundle). Loaded lazily on first import — never part
-    /// of app-launch warm-up. The instance serializes internally, so one
-    /// shared diarizer serves every import. A failed load is dropped so
-    /// the next call retries.
-    func offlineDiarizer() async throws -> OfflineSortformerDiarizer {
-        let load: Task<OfflineDiarizerCheckout, Error> = lock.withLock {
-            if let load = offlineDiarizerLoad { return load }
-            let load = Task {
-                let diarizer = OfflineSortformerDiarizer()
-                try await diarizer.initializeFromHuggingFace()
-                return OfflineDiarizerCheckout(diarizer: diarizer)
-            }
-            offlineDiarizerLoad = load
-            return load
+    /// Progress is only attached for `warmUp()`: checkout and preload paths
+    /// must never resurrect the onboarding download UI. (VAD is ~1 MB next
+    /// to the diarizer's ~208 MB, so it gates readiness but reports nothing.)
+    private func diarizerLoadLocked(reportingProgress: Bool = false) -> Task<LoadedDiarizer, Error> {
+        if let diarizerLoad { return diarizerLoad }
+        let store = self.store
+        let report = reportingProgress ? Self.reportWarmup : nil
+        var downloadProgress: NemotronModelStore.Progress?
+        if let report {
+            downloadProgress = { fraction, detail in report(fraction * SpeechModelPool.downloadShare, detail) }
         }
-        do {
-            return try await load.value.diarizer
-        } catch {
-            lock.withLock { offlineDiarizerLoad = nil }
-            throw error
-        }
-    }
-
-    private func checkOutSortformerLoad() -> Task<Checkout, Error> {
-        lock.withLock {
-            let load = sortformerLoadLocked()
-            sortformerLoad = nil
-            return load
-        }
-    }
-
-    private func refillSortformer() {
-        lock.withLock { _ = sortformerLoadLocked() }
-    }
-
-    /// Config must match `SortformerStream`'s diarizer config. Progress is
-    /// only attached for `warmUp()`: checkout/refill paths must never
-    /// resurrect the onboarding download UI. (VAD is ~1 MB next to
-    /// Sortformer's ~235 MB, so it gates readiness but reports nothing.)
-    private func sortformerLoadLocked(reportingProgress: Bool = false) -> Task<Checkout, Error> {
-        if let load = sortformerLoad { return load }
-        var handler: ProgressHandler?
-        if reportingProgress {
-            handler = { progress in
-                let detail: String =
-                    switch progress.phase {
-                    case .listing: "Preparing"
-                    case .downloading(let done, let total):
-                        "file \(min(done + 1, total)) of \(total)"
-                    case .compiling: "Preparing models"
-                    }
-                Task { @MainActor in
-                    SpeechModelPool.warmupState.report(
-                        sortformerFraction: progress.fractionCompleted, detail: detail)
+        let load = Task { [downloadProgress] in
+            let bundleURL = try await store.ensureInstalled(progress: downloadProgress)
+            guard let report else { return try await LoadedDiarizer.load(bundleURL: bundleURL) }
+            // No progress comes out of the Neural Engine compile; ease the
+            // bar toward full so a minute-long first compile never looks
+            // stuck. A cached compile finishes before the first tick.
+            let ticker = Task {
+                let start = ContinuousClock.now
+                while !Task.isCancelled {
+                    let elapsed = (ContinuousClock.now - start).components
+                    let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+                    let eased = 1 - exp(-seconds / 25)
+                    let share = SpeechModelPool.downloadShare
+                    report(share + (0.99 - share) * eased, "optimizing for this Mac")
+                    try await Task.sleep(for: .milliseconds(500))
                 }
             }
+            defer { ticker.cancel() }
+            return try await LoadedDiarizer.load(bundleURL: bundleURL)
         }
-        let load = Task {
-            Checkout(
-                models: try await SortformerModels.loadFromHuggingFace(
-                    config: DiarizerPreset.config, progressHandler: handler))
-        }
-        sortformerLoad = load
+        diarizerLoad = load
         return load
     }
 
+    private static let reportWarmup: @Sendable (Double, String) -> Void = { fraction, detail in
+        Task { @MainActor in
+            SpeechModelPool.warmupState.report(fraction: fraction, detail: detail)
+        }
+    }
+
     private func vadLoadLocked() -> Task<VadManager, Error> {
-        if let load = vadLoad { return load }
+        if let vadLoad { return vadLoad }
         let load = Task { try await VadManager() }
         vadLoad = load
         return load

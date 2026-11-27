@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/predict-woo/simbi/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/predict-woo/simbi?display_name=tag&sort=semver"></a>
   <a href="https://github.com/predict-woo/simbi/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/predict-woo/simbi/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://getsimbi.app/docs/getting-started/"><img alt="macOS 14 or later" src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple"></a>
+  <a href="https://getsimbi.app/docs/getting-started/"><img alt="macOS 15 or later" src="https://img.shields.io/badge/macOS-15%2B-black?logo=apple"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
 </p>
 
@@ -96,7 +96,7 @@ layout, recovery state, and editable agent instructions are documented in
 You need:
 
 - An Apple silicon Mac
-- macOS 14.0 or later. System-audio capture requires macOS 14.4 or later
+- macOS 15.0 or later
 - The [ChatGPT desktop app](https://chatgpt.com/download), installed and signed in
 
 Then:

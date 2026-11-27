@@ -46,7 +46,7 @@ final class InspectorPreviewDriver {
                 for frame in 0..<Self.endFrame {
                     guard !Task.isCancelled else { return }
                     let slot = Self.speaker(at: frame)
-                    var probabilities: [Float] = [0.05, 0.08, 0.04, 0.06]
+                    var probabilities: [Float] = [0.05, 0.08, 0.04, 0.06, 0.03, 0.02, 0.04, 0.01]
                     if let slot { probabilities[slot] = 0.9 }
                     _ = engine.push(vadActive: slot != nil, probabilities: probabilities[...])
 
@@ -94,7 +94,7 @@ final class InspectorPreviewDriver {
                         engine: &engine,
                         tick: Tick(
                             frame: Self.endFrame, recording: false, slot: nil,
-                            probabilities: [0, 0, 0, 0]),
+                            probabilities: [Float](repeating: 0, count: DiarizerPreset.numSpeakers)),
                         uploadEvents: stopEvents, inFlight: pending.count))
                 for (index, entry) in pending.enumerated() {
                     try? await Task.sleep(for: .milliseconds(900))
@@ -104,7 +104,7 @@ final class InspectorPreviewDriver {
                             engine: &engine,
                             tick: Tick(
                                 frame: Self.endFrame, recording: false, slot: nil,
-                                probabilities: [0, 0, 0, 0]),
+                                probabilities: [Float](repeating: 0, count: DiarizerPreset.numSpeakers)),
                             uploadEvents: [
                                 .finished(
                                     cue: entry.cue,
@@ -148,7 +148,7 @@ final class InspectorPreviewDriver {
             samplesFed: samplesFed,
             sessionBaseSeconds: 0,
             vadChunks: samplesFed / CutConstants.vadChunkSamples,
-            sortFramesFinalized: engine.frontier + 6,
+            sortFramesFinalized: engine.frontier + DiarizerPreset.chunkFrames,
             frontier: engine.frontier,
             cutUpTo: engine.cutUpTo,
             flushedUpTo: engine.flushedUpTo,

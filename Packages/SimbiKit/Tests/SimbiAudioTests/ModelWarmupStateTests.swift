@@ -8,8 +8,8 @@ import Testing
         #expect(state.phase == .idle)
         state.begin()
         #expect(state.phase == .downloading(fraction: 0, detail: "Preparing"))
-        state.report(sortformerFraction: 0.5, detail: "file 3 of 7")
-        #expect(state.phase == .downloading(fraction: 0.5, detail: "file 3 of 7"))
+        state.report(fraction: 0.5, detail: "file 3 of 9")
+        #expect(state.phase == .downloading(fraction: 0.5, detail: "file 3 of 9"))
         state.finish()
         #expect(state.phase == .ready)
     }
@@ -27,7 +27,7 @@ import Testing
         let state = ModelWarmupState()
         state.begin()
         state.finish()
-        state.report(sortformerFraction: 0.2, detail: "file 1 of 7")
+        state.report(fraction: 0.2, detail: "file 1 of 9")
         #expect(state.phase == .ready)
     }
 }

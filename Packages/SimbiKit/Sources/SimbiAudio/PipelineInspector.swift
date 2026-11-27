@@ -13,7 +13,7 @@ public struct InspectorFrameRecord: Equatable, Sendable {
     public let frame: Int
     public let vadActive: Bool
     public let dominantSlot: Int?
-    /// The frame's 4 Sortformer slot probabilities (empty in synthesized
+    /// The frame's 8 diarizer slot probabilities (empty in synthesized
     /// test records — the UI treats missing as silence).
     public let probabilities: [Float]
 
@@ -43,7 +43,7 @@ public struct InspectorUpdate: Sendable {
     public let sessionBaseSeconds: TimeInterval
     /// Completed 256 ms VAD chunks (§3.1).
     public let vadChunks: Int
-    /// Sortformer frames finalized so far (§3.2; bursts of 6).
+    /// Diarizer frames finalized so far (§3.2; bursts of 9).
     public let sortFramesFinalized: Int
     public let frontier: Int
     public let cutUpTo: Int

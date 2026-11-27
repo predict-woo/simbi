@@ -12,7 +12,7 @@ import Foundation
 
 /// Constants from the algorithm guide §2 / §5.2 (frame counts normative).
 public enum CutConstants {
-    /// A Sortformer slot is active iff p ≥ this (§5.3).
+    /// A diarizer slot is active iff p ≥ this (§5.3).
     public static let activeProbability: Float = 0.5
     /// A VAD chunk is speech iff its Silero probability ≥ this (§6 open
     /// decision resolved to the library default).
@@ -25,15 +25,16 @@ public enum CutConstants {
     public static let stagingFlushFrames = 125
     /// R4: a new speaker must hold dominance this long to trigger.
     public static let speakerStableFrames = 6
-    /// R4 branch test: Sortformer reports offsets late by up to this.
+    /// R4 branch test: the diarizer reports offsets late by up to this.
     public static let sortLagToleranceFrames = 3
     /// R5: hard bound on the unflushed span — a forced cut fires when
     /// `frontier − flushedUpTo` reaches this (30 s).
     public static let maxUnflushedFrames = 375
     /// R6: trailing silence kept unflushed as pre-roll for resumed speech.
     public static let preRollFrames = 12
-    /// §4.1 release clock: records land this far behind live audio.
-    public static let pipelineLatencyFrames = 13
+    /// §4.1 release clock: records land at most this far behind live audio
+    /// (the wrapped diarizer's worst case, 13.1 frames, rounded up — §3.2).
+    public static let pipelineLatencyFrames = 14
     /// The pipeline's one sample rate (§2): capture is resampled to it,
     /// audio.webm is encoded at it, every samples↔seconds conversion
     /// divides by it.
@@ -48,7 +49,7 @@ public enum CutConstants {
     public static let ringTargetSeconds = 15.0
 }
 
-/// Per-frame Sortformer label, public so tests can script fake diarizers.
+/// Per-frame diarizer label, public so tests can script fake diarizers.
 public enum FrameLabel: Equatable, Sendable {
     case silence
     case speech(slot: Int)

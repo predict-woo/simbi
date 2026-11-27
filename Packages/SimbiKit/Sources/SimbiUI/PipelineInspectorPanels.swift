@@ -34,13 +34,20 @@ struct InspectorFrontEndRow: View {
                 labelRow("\(inChunk) / 4096", trailing: "\(latest?.vadChunks ?? 0) chunks")
                 verdictDots
             }
-            box("Wrapped Sortformer", subtitle: "6-frame bursts · ≤ 13 fr lag") {
+            box(
+                "Wrapped diarizer",
+                subtitle:
+                    "\(DiarizerPreset.chunkFrames)-frame bursts · ≤ \(CutConstants.pipelineLatencyFrames) fr lag"
+            ) {
                 let finalized = latest?.sortFramesFinalized ?? 0
                 MeterBar(fraction: burstProgress(latest), tint: Design.speakerColor(slot: 0))
                 labelRow("next burst", trailing: "finalized: \(finalized) fr")
                 slotBars
             }
-            box("Release clock", subtitle: "emit f when fed ≥ (f+13)·1280") {
+            box(
+                "Release clock",
+                subtitle: "emit f when fed ≥ (f+\(CutConstants.pipelineLatencyFrames))·\(CutConstants.frameSamples)"
+            ) {
                 bigValue("\(latest?.frontier ?? 0)", unit: "frontier frame")
                 labelRow(
                     "release lag", trailing: String(format: "%.2f s", releaseLag(latest)))
@@ -74,7 +81,7 @@ struct InspectorFrontEndRow: View {
     private var slotBars: some View {
         Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: 2) {
             let probs = latestProbabilities
-            ForEach(0..<4, id: \.self) { slot in
+            ForEach(0..<DiarizerPreset.numSpeakers, id: \.self) { slot in
                 GridRow {
                     Text("S\(slot + 1)")
                         .font(.canvasLabel)
@@ -106,7 +113,8 @@ struct InspectorFrontEndRow: View {
 
     private var latestProbabilities: [Float] {
         let probs = state.frames.last?.probabilities ?? []
-        return probs.count == 4 ? probs : [0, 0, 0, 0]
+        return probs.count == DiarizerPreset.numSpeakers
+            ? probs : [Float](repeating: 0, count: DiarizerPreset.numSpeakers)
     }
 
     private func recentChunkVerdicts(count: Int) -> [Bool] {
@@ -127,9 +135,8 @@ struct InspectorFrontEndRow: View {
     private func burstProgress(_ latest: InspectorUpdate?) -> Double {
         guard let latest else { return 0 }
         let nextBurstAt =
-            (latest.sortFramesFinalized + CutConstants.pipelineLatencyFrames)
-            * CutConstants.frameSamples
-        let span = Double(6 * CutConstants.frameSamples)
+            latest.sortFramesFinalized * CutConstants.frameSamples + DiarizerPreset.chunkReadySamples
+        let span = Double(DiarizerPreset.chunkFrames * CutConstants.frameSamples)
         return max(0, min(1, 1 - Double(nextBurstAt - latest.samplesFed) / span))
     }
 

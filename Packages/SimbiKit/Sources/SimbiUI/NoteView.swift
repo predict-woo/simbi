@@ -391,6 +391,10 @@ struct NoteView: View {
                 StatusBanner(message: degraded)
                 Divider()
             }
+            if let preparing = modelPreparingBanner {
+                StatusBanner(message: preparing, icon: "arrow.down.circle")
+                Divider()
+            }
             // System-audio-denied banner (previously inside RecordingHeader):
             // banners are banners — they all stack at the top of the pane.
             if let banner = systemAudioBanner {
@@ -508,6 +512,21 @@ struct NoteView: View {
             .padding(.horizontal, Design.paneInset)
             .padding(.vertical, Design.stripPadding)
             Divider()
+        }
+    }
+
+    /// Record is waiting on the speaker model: a first download, or the
+    /// Neural Engine compile after an app or macOS update. Nothing is being
+    /// captured yet, so say so instead of leaving a silent disabled button.
+    private var modelPreparingBanner: String? {
+        guard recorder.status == .preparing else { return nil }
+        switch SpeechModelPool.warmupState.phase {
+        case .ready:
+            return nil
+        case .downloading(let fraction, _):
+            return "Getting the speaker model ready (\(Int(fraction * 100))%). Recording starts when it finishes."
+        case .idle, .failed:
+            return "Getting the speaker model ready. Recording starts when it finishes."
         }
     }
 

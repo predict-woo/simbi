@@ -63,6 +63,10 @@ def make_item(args: argparse.Namespace) -> ET.Element:
     ET.SubElement(item, sparkle("version")).text = str(args.build)
     ET.SubElement(item, sparkle("shortVersionString")).text = args.version
     ET.SubElement(item, sparkle("minimumSystemVersion")).text = args.minimum_system_version
+    # Sparkle (2.9+, shipped in every Simbi build) skips this item on Macs
+    # that lack the hardware, so Intel Macs stay on the last universal build.
+    if args.hardware_requirements:
+        ET.SubElement(item, sparkle("hardwareRequirements")).text = args.hardware_requirements
     # Untagged items are visible to everyone; only the beta stream is named.
     if args.channel != "stable":
         ET.SubElement(item, sparkle("channel")).text = args.channel
@@ -92,7 +96,12 @@ def main() -> None:
     parser.add_argument("--length", required=True, type=int, help="DMG size in bytes")
     parser.add_argument("--signature", required=True, help="EdDSA signature from sign_update")
     parser.add_argument("--channel", default="stable", choices=["stable", "beta"])
-    parser.add_argument("--minimum-system-version", default="14.0")
+    # Defaults must match project.yml (deploymentTarget, ARCHS). Items
+    # already in the feed keep their own values, so older Macs still find
+    # the last release that supports them.
+    parser.add_argument("--minimum-system-version", default="15.0")
+    parser.add_argument("--hardware-requirements", default="arm64",
+                        help='Sparkle hardware requirement ("arm64"), or "" for none')
     parser.add_argument("--release-notes-url", default="")
     parser.add_argument("--keep", type=int, default=20,
                         help="how many items to retain, newest first")

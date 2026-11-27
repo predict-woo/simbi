@@ -1,11 +1,10 @@
 import CodexKit
-import FluidAudio
 import Foundation
 import SimbiKit
 
 /// The single-writer pipeline actor (guide §4/§5): every PCM batch fans out
 /// to the ring buffer, the audio.webm writer, the wrapped VAD and the
-/// wrapped Sortformer; the aligned record stream drives the cut engine,
+/// wrapped diarizer; the aligned record stream drives the cut engine,
 /// whose flushes become encoded segments, outbox entries and eventually VTT
 /// appends.
 public actor RecordingPipeline: TranscriptFixerHost {
@@ -25,8 +24,9 @@ public actor RecordingPipeline: TranscriptFixerHost {
     private var recording = false
 
     /// Wrapped-model result queues (§3): one verdict per completed 256 ms
-    /// VAD chunk, and 4 probabilities per finalized Sortformer frame. The
-    /// release loop (§4.1) joins them on the 80 ms grid.
+    /// VAD chunk, and `DiarizerPreset.numSpeakers` probabilities per
+    /// finalized diarizer frame. The release loop (§4.1) joins them on the
+    /// 80 ms grid.
     private var vadVerdicts: [Bool] = []
     private var sortProbabilities: [Float] = []
     private var sortFrames = 0
@@ -136,6 +136,16 @@ public actor RecordingPipeline: TranscriptFixerHost {
     public func start() async throws {
         guard !recording else { throw RecordingPipelineError.alreadyRecording }
         try await diarizer.prepare()
+        do {
+            try await beginSession()
+        } catch {
+            // The model stays checked out only while a session runs.
+            diarizer.release()
+            throw error
+        }
+    }
+
+    private func beginSession() async throws {
         try await vad.prepare()
         state = NoteRecordingState.current(noteFolder: noteFolderURL)
 
@@ -232,24 +242,23 @@ public actor RecordingPipeline: TranscriptFixerHost {
         try encoder?.flush()
         realSamples += samples.count
         vadVerdicts.append(contentsOf: try await vad.addAudio(samples))
-        diarizer.addAudio(samples)
-        while let chunk = try diarizer.process() {
-            absorb(chunk)
+        if let frames = try diarizer.push(samples) {
+            absorb(frames)
         }
         try releaseRecords(upTo: Int.max)
         emitInspectorUpdate()
     }
 
-    /// Queues one Sortformer burst's finalized frames (§3.2 holding queue).
-    private func absorb(_ chunk: DiarizerChunkResult) {
-        assert(chunk.startFrame == sortFrames, "sortformer frames out of order")
-        sortProbabilities.append(
-            contentsOf: chunk.finalizedPredictions.prefix(chunk.finalizedFrameCount * 4))
-        sortFrames += chunk.finalizedFrameCount
+    /// Queues one diarizer burst's finalized frames (§3.2 holding queue).
+    private func absorb(_ frames: DiarizerFrames) {
+        assert(frames.startFrame == sortFrames, "diarizer frames out of order")
+        assert(frames.probabilities.count == frames.frameCount * DiarizerPreset.numSpeakers)
+        sortProbabilities.append(contentsOf: frames.probabilities)
+        sortFrames += frames.frameCount
         liveContinuation?.yield(
             RecordingLiveUpdate(
                 elapsed: sessionBaseSeconds + Self.seconds(realSamples),
-                tentativeSpeaker: chunk.tentativeSpeaker))
+                tentativeSpeaker: frames.newestSpeaker))
     }
 
     /// The release loop (§4.1). Records release when both wrapped models
@@ -268,9 +277,10 @@ public actor RecordingPipeline: TranscriptFixerHost {
                 (frame * CutConstants.frameSamples + CutConstants.frameSamples / 2)
                 / CutConstants.vadChunkSamples
             guard chunkIndex < vadVerdicts.count else { break }
-            let base = frame * 4
+            let base = frame * DiarizerPreset.numSpeakers
+            let slots = base..<(base + DiarizerPreset.numSpeakers)
             if inspector.isActive {
-                let probabilities = Array(sortProbabilities[base..<(base + 4)])
+                let probabilities = Array(sortProbabilities[slots])
                 inspector.records.append(
                     InspectorFrameRecord(
                         frame: frame, vadActive: vadVerdicts[chunkIndex],
@@ -279,7 +289,7 @@ public actor RecordingPipeline: TranscriptFixerHost {
             }
             let commands = engine.push(
                 vadActive: vadVerdicts[chunkIndex],
-                probabilities: sortProbabilities[base..<(base + 4)])
+                probabilities: sortProbabilities[slots])
             nextRecordFrame += 1
             for command in commands {
                 try flushSegment(command)
@@ -357,6 +367,9 @@ public actor RecordingPipeline: TranscriptFixerHost {
     public func stop() async throws {
         guard recording else { throw RecordingPipelineError.notRecording }
         recording = false
+        // Hand the model back however the stop ends; the next start()
+        // checks one out again.
+        defer { diarizer.release() }
 
         let realFrameEnd =
             (realSamples + CutConstants.frameSamples - 1) / CutConstants.frameSamples
@@ -367,19 +380,18 @@ public actor RecordingPipeline: TranscriptFixerHost {
         // real frames. Pad frames past realFrameEnd never reach the engine.
         let pad = [Float](repeating: 0, count: Int(Double(CutConstants.sampleRate) * CutConstants.stopPadSeconds))
         vadVerdicts.append(contentsOf: try await vad.addAudio(pad))
-        diarizer.addAudio(pad)
-        while let chunk = try diarizer.process() {
-            absorb(chunk)
+        if let frames = try diarizer.push(pad) {
+            absorb(frames)
         }
-        if let chunk = try diarizer.finalizeSession() {
-            absorb(chunk)
+        if let frames = try diarizer.finish() {
+            absorb(frames)
         }
         try releaseRecords(upTo: realFrameEnd)
 
         // Defensive: if a model still fell short of realFrameEnd (it should
         // not — the pad exceeds both latencies), synthesize silence records
         // so the final cut covers all real audio.
-        let silence: [Float] = [0, 0, 0, 0]
+        let silence = [Float](repeating: 0, count: DiarizerPreset.numSpeakers)
         while engine.frontier < realFrameEnd {
             for command in engine.push(vadActive: false, probabilities: silence[...]) {
                 try flushSegment(command)

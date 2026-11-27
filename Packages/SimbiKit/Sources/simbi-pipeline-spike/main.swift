@@ -1,14 +1,15 @@
-// M2 spike: the full recording pipeline against the REAL Sortformer models,
+// M2 spike: the full recording pipeline against the REAL diarization model,
 // completely silent — `say -o` synthesizes speech to files (nothing is
 // played), and the PCM is fed straight into RecordingPipeline.ingest.
 //
 // Two sessions:
-//   1. voice A speaks, 3 s pause, voice B speaks  → cues + speaker switch + gap
+//   1. voice A speaks, 7 s pause, voice B speaks  → cues + speaker switch + gap
 //   2. resume: voice A speaks again               → appended session, numbering continues
 //
-// PASS criteria: transcript parses, has both sessions' notes, ≥ 2 cues in
-// session 1 with ≥ 2 distinct speakers OR a gap from the pause, a cue in
-// session 2, cues disjoint/ordered, audio.webm duration == total ingested.
+// PASS criteria: transcript parses, has both sessions' notes, cues
+// disjoint/ordered, ≥ 3 s between session-1 cues across the pause, ≥ 2
+// distinct speakers in session 1, a cue in session 2, audio.webm duration ==
+// total ingested.
 
 import AVFoundation
 import Foundation
@@ -70,7 +71,7 @@ if let flagIndex = CommandLine.arguments.firstIndex(of: "--note"),
     try FileManager.default.createDirectory(at: noteFolder, withIntermediateDirectories: true)
 }
 
-print("synthesizing speech (files only — silent)…")
+print("synthesizing speech (files only, silent)…")
 let speechA1 = try synthesize(
     "Hello, this is the first speaker. I am talking about the Simbi recording pipeline, "
         + "and I will keep going long enough to make a solid first segment.",
@@ -93,16 +94,17 @@ session1.append(contentsOf: [Float](repeating: 0, count: 16000))
 // --real: M3 mode — upload segments to the real transcribe endpoint.
 let useRealTranscriber = CommandLine.arguments.contains("--real")
 struct SilentTranscriber: Transcriber {
-    func transcribe(webmFile: URL) async throws -> String { "[spike: no upload]" }
+    static let text = "[spike: no upload]"
+    func transcribe(webmFile: URL) async throws -> String { Self.text }
 }
 
 let transcriber: any Transcriber =
     useRealTranscriber ? CodexTranscriber() : SilentTranscriber()
 print("transcriber: \(useRealTranscriber ? "REAL backend-api/transcribe" : "stub")")
 let pipeline = RecordingPipeline(
-    noteFolderURL: noteFolder, transcriber: transcriber, diarizer: SortformerStream())
+    noteFolderURL: noteFolder, transcriber: transcriber, diarizer: NemotronStream())
 
-print("loading Sortformer models (cached after first run)…")
+print("loading the Nemotron diarizer (downloads and compiles on first run)…")
 let prepStart = Date()
 try await pipeline.start()
 print(String(format: "session 1 started (prepare took %.1f s)", -prepStart.timeIntervalSinceNow))
@@ -170,7 +172,7 @@ for entry in document.entries {
             }
             print("cue \(index) [\(speaker)]: \(text)")
         } else {
-            guard text == "[transcription arrives in M3]" else {
+            guard text == SilentTranscriber.text else {
                 fail("cue", "unexpected stub text: \(text)")
             }
         }
@@ -200,11 +202,23 @@ let hasSession2Cue = cues.contains { $0.start >= session1End - 0.1 }
 guard hasSession2Cue else { fail("resume", "no cue in session 2's time range") }
 print("PASS resume: session 2 produced a cue past \(String(format: "%.2f", session1End)) s")
 
-// The 7 s mid-session pause must be discarded as a NOTE gap (> 2 s rule);
-// its ~1 s edge pads live in the uploads and never show in the VTT.
-guard gaps >= 1 else { fail("gap", "expected a NOTE gap for the 7 s pause, got none") }
-print("PASS gap: \(gaps) NOTE gap(s) for the 7 s pause")
-print("INFO speakers detected: \(speakers.sorted())")
+// The 7 s mid-session pause is not uploaded (R3 flushes at 2 s, R6 trims
+// all but ~1 s of pre-roll). Since the v2 algorithm no NOTE gap is
+// written: the gap shows only in the cue timestamps.
+guard gaps == 0 else { fail("gap", "v2 writes no NOTE gap, got \(gaps)") }
+let session1Cues = cues.filter { $0.end <= session1End + 0.01 }
+let widestPause = zip(session1Cues, session1Cues.dropFirst()).map { $1.start - $0.end }.max() ?? 0
+guard widestPause >= 3 else {
+    fail("gap", String(format: "the 7 s pause left only %.2f s between cues", widestPause))
+}
+print(String(format: "PASS gap: %.2f s between cues across the 7 s pause", widestPause))
+
+// Two different synthesized voices in session 1: two speaker slots.
+let session1Speakers = Set(session1Cues.map(\.speaker))
+guard session1Speakers.count >= 2 else {
+    fail("speakers", "session 1 has one speaker label: \(session1Speakers.sorted())")
+}
+print("PASS speakers: session 1 labels \(session1Speakers.sorted()), all \(speakers.sorted())")
 
 let probe = try OpusWebMDecoder(fileURL: noteFolder.appending(path: "audio.webm"))
 let expectedMs = (session1.count + session2.count) / 16
