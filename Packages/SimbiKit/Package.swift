@@ -77,6 +77,9 @@ let package = Package(
                 .linkedLibrary("c++")
             ]
         ),
+        // @try/@catch around AVFAudio calls that raise Objective-C
+        // exceptions, which Swift cannot catch (MicCapture's input tap).
+        .target(name: "ObjCExceptionCatcher"),
         .target(
             name: "SimbiAudio",
             dependencies: [
@@ -84,6 +87,7 @@ let package = Package(
                 "CodexKit",
                 "CLibOpus",
                 "CLibWebM",
+                "ObjCExceptionCatcher",
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ]
         ),
@@ -164,7 +168,7 @@ let package = Package(
             dependencies: ["OutlineViewKit"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
-        .testTarget(name: "SimbiAudioTests", dependencies: ["SimbiAudio"]),
+        .testTarget(name: "SimbiAudioTests", dependencies: ["SimbiAudio", "ObjCExceptionCatcher"]),
         .testTarget(name: "CodexKitTests", dependencies: ["CodexKit"]),
     ]
 )

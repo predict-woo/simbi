@@ -198,6 +198,9 @@ public final class RecordingController {
                 return
             }
         }
+        // Set once the pipeline has opened a session, so a capture failure
+        // after that point closes it again (see the catch below).
+        var pipelineStarted = false
         do {
             // Fixer (SPEC.md §5.2): reuses the note's saved thread if any.
             // A thread created under older instructions — a contract
@@ -228,6 +231,7 @@ public final class RecordingController {
                 await pipeline.attachFixer(nil)
             }
             try await pipeline.start()
+            pipelineStarted = true
             // Refresh right after pipeline.start(): that's where the fixer
             // thread is (or isn't) created. When codex is unavailable no
             // thread exists, the status stays .off, and the sparkles button
@@ -275,6 +279,19 @@ public final class RecordingController {
                 }
             }
         } catch {
+            // Capture never started: release whatever did, and close the
+            // session the pipeline opened. Left open, it would hold the
+            // pipeline in "recording" and refuse every later Record until
+            // a relaunch.
+            capture?.stop()
+            capture = nil
+            if pipelineStarted {
+                do {
+                    try await pipeline.stop()
+                } catch {
+                    Log.recording.error("closing the session of a failed start failed: \(error)")
+                }
+            }
             if !micEnabled {
                 // System-only has no mic to degrade to; the tap failing is
                 // almost always the screen/system-audio TCC permission.
