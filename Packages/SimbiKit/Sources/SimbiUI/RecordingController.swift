@@ -192,6 +192,13 @@ public final class RecordingController {
                 "A file import is transcribing into this note. Wait for it to finish first.")
             return
         }
+        // Record waits on the speaker model. If the launch-time warm-up
+        // failed (first launch offline) or never ran, run it again now: it
+        // retries the download, and the wait shows progress in the banner.
+        switch SpeechModelPool.warmupState.phase {
+        case .idle, .failed: SpeechModelPool.shared.warmUp()
+        case .downloading, .ready: break
+        }
         if micEnabled {
             guard await AVCaptureDevice.requestAccess(for: .audio) else {
                 status = .failed("Microphone access denied. Enable it in System Settings.")
@@ -273,7 +280,7 @@ public final class RecordingController {
                     do {
                         try await pipeline.ingest(samples: batch)
                     } catch {
-                        self.status = .failed("Recording failed: \(error)")
+                        await self.abortAfterIngestFailure(error)
                         break
                     }
                 }
@@ -292,7 +299,10 @@ public final class RecordingController {
                     Log.recording.error("closing the session of a failed start failed: \(error)")
                 }
             }
-            if !micEnabled {
+            if let modelError = error as? SpeechModelError {
+                Log.recording.error("recording could not start: \(String(reflecting: modelError))")
+                status = .failed(modelError.description)
+            } else if !micEnabled {
                 // System-only has no mic to degrade to; the tap failing is
                 // almost always the screen/system-audio TCC permission.
                 status = .failed(
@@ -304,11 +314,32 @@ public final class RecordingController {
         }
     }
 
+    /// A write or upload-staging error mid-recording (disk full, audio.webm
+    /// unwritable). Capture stops and the pipeline closes the session with
+    /// what it has, releasing the model; left open, the pipeline would stay
+    /// "recording" and refuse every later Record until a relaunch.
+    private func abortAfterIngestFailure(_ error: Error) async {
+        Log.recording.error("recording failed mid-session: \(error)")
+        capture?.stop()
+        capture = nil
+        liveTask?.cancel()
+        liveTask = nil
+        do {
+            try await pipeline.stop()
+        } catch {
+            Log.recording.error("closing the failed session failed: \(error)")
+        }
+        tentativeSpeaker = nil
+        status = .failed("Recording failed: \(error)")
+    }
+
     private func stop() async {
         status = .stopping
         capture?.stop()  // finishes the stream; ingest drains what's left
         await ingestTask?.value
         ingestTask = nil
+        // An ingest failure while we waited already closed the session.
+        if case .failed = status { return }
         liveTask?.cancel()
         liveTask = nil
         capture = nil

@@ -302,6 +302,10 @@ struct DownloadStep: View {
     /// "Downloading: 48% (file 3 of 7), about 40 seconds left". The ETA
     /// projects from progress since this step appeared.
     private func progressLine(fraction: Double, detail: String) -> String {
+        // The compile stage's bar is eased, not measured: no time estimate.
+        if detail == SpeechModelPool.optimizingDetail {
+            return "Optimizing for this Mac: \(Int(fraction * 100))%"
+        }
         var line = "Downloading: \(Int(fraction * 100))% (\(detail))"
         let elapsed = Date().timeIntervalSince(observedSince)
         let progressed = fraction - firstFraction

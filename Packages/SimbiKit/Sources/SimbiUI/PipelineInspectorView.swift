@@ -103,7 +103,9 @@ struct PipelineInspectorView: View {
                 sectionDivider
                 sectionHeader(
                     "Record stream",
-                    hint: "buffers & pointers: released 1.04 s behind live (§4.1)")
+                    hint: String(
+                        format: "buffers & pointers: released ≤ %.2f s behind live (§4.1)",
+                        Double(CutConstants.pipelineLatencyFrames) * CutConstants.frameSeconds))
                 InspectorTimeline(model: model)
                     .frame(height: 175)
                     .padding(.horizontal, Design.paneInset)

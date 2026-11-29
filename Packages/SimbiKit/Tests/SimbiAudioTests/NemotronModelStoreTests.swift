@@ -30,6 +30,12 @@ struct NemotronModelStoreTests {
         "Encoder.mlmodelc/model.mil": Data("program(1.0)".utf8),
     ]
 
+    /// The models folder's entries, minus the install lock (which persists by
+    /// design: closing it releases the lock).
+    private func installedNames(_ root: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0 != ".install.lock" }.sorted()
+    }
+
     private func makeFixture() throws -> Fixture {
         let base = FileManager.default.temporaryDirectory
             .appending(path: "model-store-\(UUID().uuidString)")
@@ -63,7 +69,7 @@ struct NemotronModelStoreTests {
         #expect(fractions.values.last == 1)
         #expect(fractions.values == fractions.values.sorted())
         // Only the install is left: no staging folders.
-        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.path) == ["Model-rev2"])
+        #expect(try installedNames(fixture.root) == ["Model-rev2"])
         // Installed: a second call does no work.
         #expect(try await store.ensureInstalled() == url)
     }
@@ -79,7 +85,7 @@ struct NemotronModelStoreTests {
 
         await #expect(throws: NemotronModelStoreError.self) { try await store.ensureInstalled() }
         #expect(!store.isInstalled)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.path).isEmpty)
+        #expect(try installedNames(fixture.root).isEmpty)
     }
 
     @Test("a missing remote file fails the install")
@@ -110,19 +116,46 @@ struct NemotronModelStoreTests {
                 == Self.contents["Encoder.mlmodelc/weights/weight.bin"])
     }
 
-    @Test("installing a new revision removes old revisions and abandoned staging folders")
-    func removesOldRevisions() async throws {
+    @Test("other revisions are removed only once unused for 30 days; abandoned staging always")
+    func removesUnusedRevisions() async throws {
         let fixture = try makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.base) }
-        _ = try await fixture.store(installName: "Model-rev1").ensureInstalled()
-        let stale = fixture.root.appending(path: ".staging-abandoned")
-        try FileManager.default.createDirectory(at: stale, withIntermediateDirectories: true)
-        let unrelated = fixture.root.appending(path: "Other-rev1")
-        try FileManager.default.createDirectory(at: unrelated, withIntermediateDirectories: true)
+        let fm = FileManager.default
+        // An old revision in recent use (another app version beside this
+        // one), and one untouched for 31 days.
+        _ = try await fixture.store(installName: "Model-recent").ensureInstalled()
+        _ = try await fixture.store(installName: "Model-stale").ensureInstalled()
+        try fm.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(-31 * 24 * 60 * 60)],
+            ofItemAtPath: fixture.root.appending(path: "Model-stale/.simbi-verified").path)
+        try fm.createDirectory(
+            at: fixture.root.appending(path: ".staging-abandoned"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: fixture.root.appending(path: "Other-rev1"), withIntermediateDirectories: true)
 
         _ = try await fixture.store(installName: "Model-rev2").ensureInstalled()
-        let names = try FileManager.default.contentsOfDirectory(atPath: fixture.root.path).sorted()
-        #expect(names == ["Model-rev2", "Other-rev1"])
+        let names = try installedNames(fixture.root)
+        #expect(names == ["Model-recent", "Model-rev2", "Other-rev1"])
+    }
+
+    @Test("two stores installing into one folder at once serialize on the lock")
+    func concurrentInstallsSerialize() async throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.base) }
+        // Separate instances stand in for separate processes: only the file
+        // lock coordinates them.
+        let first = fixture.store()
+        let second = fixture.store()
+        async let a = first.ensureInstalled()
+        async let b = second.ensureInstalled()
+        let (urlA, urlB) = try await (a, b)
+        #expect(urlA == urlB)
+        #expect(first.isInstalled && second.isInstalled)
+        for (path, data) in Self.contents {
+            #expect(try Data(contentsOf: urlA.appending(path: path)) == data)
+        }
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: fixture.root.path)
+            .filter { $0.hasPrefix(".staging-") }
+        #expect(leftovers.isEmpty)
     }
 
     @Test("the pinned manifest covers the bundle the runtime reads")

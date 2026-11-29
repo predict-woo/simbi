@@ -24,9 +24,11 @@ public final class ModelWarmupState {
         phase = .downloading(fraction: 0, detail: "Preparing")
     }
 
+    /// Progress only moves forward: a retried file restarts its byte count,
+    /// and the bar must not jump back for it.
     func report(fraction: Double, detail: String) {
-        guard case .downloading = phase else { return }
-        phase = .downloading(fraction: fraction, detail: detail)
+        guard case .downloading(let current, _) = phase else { return }
+        phase = .downloading(fraction: max(current, fraction), detail: detail)
     }
 
     func finish() {
@@ -35,6 +37,33 @@ public final class ModelWarmupState {
 
     func fail(message: String) {
         phase = .failed(message: message)
+    }
+}
+
+/// Why the speaker model isn't available, in words a person can act on.
+/// `underlying` keeps the raw error for the log.
+public enum SpeechModelError: Error, CustomStringConvertible, CustomDebugStringConvertible {
+    /// Downloading the model failed: offline, a server error, a file that
+    /// failed its checksum.
+    case downloadFailed(underlying: any Error)
+    /// The model is on disk but didn't load: the Neural Engine compile or
+    /// the bundle check failed.
+    case loadFailed(underlying: any Error)
+
+    public var description: String {
+        switch self {
+        case .downloadFailed:
+            "Couldn't download the speaker model. Check your connection, then try again."
+        case .loadFailed:
+            "Couldn't load the speaker model. Try again, or restart Simbi if it keeps failing."
+        }
+    }
+
+    public var debugDescription: String {
+        switch self {
+        case .downloadFailed(let underlying): "speaker model download failed: \(underlying)"
+        case .loadFailed(let underlying): "speaker model load failed: \(underlying)"
+        }
     }
 }
 
@@ -55,6 +84,11 @@ public final class SpeechModelPool: @unchecked Sendable {
     /// Share of the warm-up bar for the download; the Neural Engine compile
     /// (about a minute, once per macOS build) fills the rest.
     static let downloadShare = 0.6
+
+    /// Warm-up progress detail while the Neural Engine compile runs. That
+    /// stage reports no real progress (its bar is eased), so progress lines
+    /// show no time estimate for it.
+    public static let optimizingDetail = "optimizing for this Mac"
 
     private let lock = NSLock()
     /// The pool's one unclaimed diarizer: a load in flight, or a finished
@@ -93,9 +127,14 @@ public final class SpeechModelPool: @unchecked Sendable {
                     if diarizerLoad == diarizer { diarizerLoad = nil }
                     if vadLoad == vad { vadLoad = nil }
                 }
-                Log.recording.error("speech model warm-up failed: \(error)")
-                SpeechModelPool.warmupState.fail(
-                    message: "Model download failed. Check your connection and retry.")
+                Log.recording.error("speech model warm-up failed: \(String(reflecting: error))")
+                let message =
+                    if case .loadFailed = error as? SpeechModelError {
+                        "Preparing the speech models failed. Retry, or restart Simbi if it keeps failing."
+                    } else {
+                        "Model download failed. Check your connection and retry."
+                    }
+                SpeechModelPool.warmupState.fail(message: message)
             }
         }
     }
@@ -158,8 +197,13 @@ public final class SpeechModelPool: @unchecked Sendable {
             downloadProgress = { fraction, detail in report(fraction * SpeechModelPool.downloadShare, detail) }
         }
         let load = Task { [downloadProgress] in
-            let bundleURL = try await store.ensureInstalled(progress: downloadProgress)
-            guard let report else { return try await LoadedDiarizer.load(bundleURL: bundleURL) }
+            let bundleURL: URL
+            do {
+                bundleURL = try await store.ensureInstalled(progress: downloadProgress)
+            } catch {
+                throw SpeechModelError.downloadFailed(underlying: error)
+            }
+            guard let report else { return try await Self.loadDiarizer(bundleURL: bundleURL) }
             // No progress comes out of the Neural Engine compile; ease the
             // bar toward full so a minute-long first compile never looks
             // stuck. A cached compile finishes before the first tick.
@@ -170,15 +214,23 @@ public final class SpeechModelPool: @unchecked Sendable {
                     let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
                     let eased = 1 - exp(-seconds / 25)
                     let share = SpeechModelPool.downloadShare
-                    report(share + (0.99 - share) * eased, "optimizing for this Mac")
+                    report(share + (0.99 - share) * eased, SpeechModelPool.optimizingDetail)
                     try await Task.sleep(for: .milliseconds(500))
                 }
             }
             defer { ticker.cancel() }
-            return try await LoadedDiarizer.load(bundleURL: bundleURL)
+            return try await Self.loadDiarizer(bundleURL: bundleURL)
         }
         diarizerLoad = load
         return load
+    }
+
+    private static func loadDiarizer(bundleURL: URL) async throws -> LoadedDiarizer {
+        do {
+            return try await LoadedDiarizer.load(bundleURL: bundleURL)
+        } catch {
+            throw SpeechModelError.loadFailed(underlying: error)
+        }
     }
 
     private static let reportWarmup: @Sendable (Double, String) -> Void = { fraction, detail in

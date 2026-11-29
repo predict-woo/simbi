@@ -67,6 +67,38 @@ final class FakeDiarizer: DiarizerStream, @unchecked Sendable {
     }
 }
 
+/// A diarizer that works like `FakeDiarizer` until it fails: from push
+/// number `failAtPush` on (1-based), or at `finish()`.
+final class FailingDiarizer: DiarizerStream, @unchecked Sendable {
+    struct Failure: Error {}
+    private let inner: FakeDiarizer
+    private let failAtPush: Int?
+    private let failAtFinish: Bool
+    private var pushes = 0
+
+    init(failAtPush: Int? = nil, failAtFinish: Bool = false, script: @escaping @Sendable (Int) -> FrameLabel) {
+        inner = FakeDiarizer(script: script)
+        self.failAtPush = failAtPush
+        self.failAtFinish = failAtFinish
+    }
+
+    var releases: Int { inner.releases }
+    func prepare() async throws { try await inner.prepare() }
+    func resetSession() { inner.resetSession() }
+    func release() { inner.release() }
+
+    func push(_ samples: [Float]) throws -> DiarizerFrames? {
+        pushes += 1
+        if let failAtPush, pushes >= failAtPush { throw Failure() }
+        return try inner.push(samples)
+    }
+
+    func finish() throws -> DiarizerFrames? {
+        if failAtFinish { throw Failure() }
+        return try inner.finish()
+    }
+}
+
 /// Canned transcriber: every segment "transcribes" instantly to a fixed
 /// string, no network. The pipeline requires an explicit transcriber, so
 /// every test names this fake the way production names CodexTranscriber.
@@ -337,6 +369,112 @@ struct RecordingPipelineTests {
         #expect(!diarizer.prepared)
         #expect(diarizer.releases == 1)
         #expect(await !pipeline.isRecording)
+    }
+
+    @Test("a stop before any audio leaves no session behind, and the next session is session 1")
+    func emptySessionLeavesNoTrace() async throws {
+        let noteFolder = try makeNoteFolder()
+        defer { try? FileManager.default.removeItem(at: noteFolder) }
+        let vttURL = noteFolder.appending(path: "transcript.vtt")
+        let diarizer = FakeDiarizer { _ in .speech(slot: 0) }
+        let pipeline = RecordingPipeline(
+            noteFolderURL: noteFolder, transcriber: FakeTranscriber(),
+            diarizer: diarizer, vad: FakeVad { _ in true })
+
+        // A capture that never delivered audio (failed start), twice.
+        for _ in 0..<2 {
+            try await pipeline.start()
+            try await pipeline.stop()
+        }
+        #expect(diarizer.releases == 2)
+        let state = NoteRecordingState.current(noteFolder: noteFolder)
+        #expect(state.sessionCount == 0)
+        #expect(state.activeSession == nil)
+        #expect(!FileManager.default.fileExists(atPath: noteFolder.appending(path: "audio.webm").path))
+        if let text = try? String(contentsOf: vttURL, encoding: .utf8) {
+            #expect(try VTTParser.parse(text).entries.isEmpty)
+        }
+
+        // A real session afterwards is session 1, with its own notes.
+        try await pipeline.start()
+        try await pipeline.ingest(samples: tone(frames: 30))
+        try await pipeline.stop()
+        let document = try await waitForTranscript(vttURL, entryCount: 3)
+        let starts = document.entries.compactMap { entry -> Int? in
+            if case .sessionStart(let n, _, _) = entry { return n }
+            return nil
+        }
+        #expect(starts == [1])
+        #expect(NoteRecordingState.current(noteFolder: noteFolder).sessionCount == 1)
+    }
+
+    @Test("the crash marker is written before the session's first audio reaches audio.webm")
+    func sessionCommitsOnFirstAudio() async throws {
+        let noteFolder = try makeNoteFolder()
+        defer { try? FileManager.default.removeItem(at: noteFolder) }
+        let pipeline = RecordingPipeline(
+            noteFolderURL: noteFolder, transcriber: FakeTranscriber(),
+            diarizer: FakeDiarizer { _ in .speech(slot: 0) }, vad: FakeVad { _ in true })
+        try await pipeline.start()
+        #expect(NoteRecordingState.current(noteFolder: noteFolder).activeSession == nil)
+        try await pipeline.ingest(samples: tone(frames: 1))
+        #expect(NoteRecordingState.current(noteFolder: noteFolder).activeSession?.n == 1)
+        try await pipeline.stop()
+    }
+
+    @Test("a diarizer that fails mid-session degrades to one speaker; the speech is still uploaded")
+    func diarizerFailureMidSession() async throws {
+        let noteFolder = try makeNoteFolder()
+        defer { try? FileManager.default.removeItem(at: noteFolder) }
+        // Speech throughout; the diarizer dies on its 5th push (0.4 s in).
+        let diarizer = FailingDiarizer(failAtPush: 5) { _ in .speech(slot: 1) }
+        let pipeline = RecordingPipeline(
+            noteFolderURL: noteFolder, transcriber: FakeTranscriber(),
+            diarizer: diarizer, vad: FakeVad { _ in true })
+        try await pipeline.start()
+        let samples = tone(frames: 100)  // 8 s
+        for batch in stride(from: 0, to: samples.count, by: 1280) {
+            try await pipeline.ingest(samples: Array(samples[batch..<(batch + 1280)]))
+        }
+        try await pipeline.stop()
+        #expect(diarizer.releases == 1)
+        #expect(await !pipeline.isRecording)
+
+        // The whole 8 s is covered by cues, and the session is closed.
+        let document = try await waitForTranscript(
+            noteFolder.appending(path: "transcript.vtt"), entryCount: 3)
+        var covered: TimeInterval = 0
+        for case .cue(_, let start, let end, _, _, _) in document.entries {
+            covered += end - start
+        }
+        #expect(abs(covered - 8.0) < 0.01)
+        #expect(NoteRecordingState.current(noteFolder: noteFolder).activeSession == nil)
+
+        // The pipeline is free again: a new session starts.
+        try await pipeline.start()
+        try await pipeline.stop()
+    }
+
+    @Test("a diarizer that fails while draining at stop still uploads the staged speech")
+    func diarizerFailureAtStop() async throws {
+        let noteFolder = try makeNoteFolder()
+        defer { try? FileManager.default.removeItem(at: noteFolder) }
+        let diarizer = FailingDiarizer(failAtFinish: true) { _ in .speech(slot: 0) }
+        let pipeline = RecordingPipeline(
+            noteFolderURL: noteFolder, transcriber: FakeTranscriber(),
+            diarizer: diarizer, vad: FakeVad { _ in true })
+        try await pipeline.start()
+        try await pipeline.ingest(samples: tone(frames: 40))  // 3.2 s, all still staged
+        try await pipeline.stop()
+
+        let document = try await waitForTranscript(
+            noteFolder.appending(path: "transcript.vtt"), entryCount: 3)
+        var covered: TimeInterval = 0
+        for case .cue(_, let start, let end, _, _, _) in document.entries {
+            covered += end - start
+        }
+        #expect(abs(covered - 3.2) < 0.01)
+        #expect(NoteRecordingState.current(noteFolder: noteFolder).sessionCount == 1)
     }
 
     @Test("re-subscribing to liveUpdates finishes the previous stream")

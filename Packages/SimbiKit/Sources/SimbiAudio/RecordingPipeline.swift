@@ -22,6 +22,21 @@ public actor RecordingPipeline: TranscriptFixerHost {
     private var sessionBaseSamples = 0
     private var sessionNumber = 0
     private var recording = false
+    /// A started session is only written down (state.json `activeSession`,
+    /// the `NOTE session start`) once its first audio arrives, so a start
+    /// that never captures anything leaves no trace (see `stop()`).
+    private var sessionCommitted = false
+    private var sessionWallStart = Date()
+    /// This session created audio.webm (rather than appending to it).
+    private var createdAudioFile = false
+    /// Set when the diarizer fails mid-session: the rest of the session runs
+    /// on silence rows (one speaker, VAD-driven cuts) instead of stopping.
+    private var diarizerFailed = false
+    /// Live UI updates go out every quarter second of audio, independent of
+    /// the diarizer's 0.72 s bursts; the newest known speaker rides along.
+    private var liveSpeaker: Int?
+    private var lastLiveUpdateSamples = 0
+    private static let liveUpdateSamples = CutConstants.sampleRate / 4
 
     /// Wrapped-model result queues (§3): one verdict per completed 256 ms
     /// VAD chunk, and `DiarizerPreset.numSpeakers` probabilities per
@@ -176,11 +191,16 @@ public actor RecordingPipeline: TranscriptFixerHost {
         sortProbabilities = []
         sortFrames = 0
         nextRecordFrame = 0
+        diarizerFailed = false
+        liveSpeaker = nil
+        lastLiveUpdateSamples = 0
         diarizer.resetSession()
         vad.resetSession()
 
+        createdAudioFile = false
         if sessionNumber == 1 || !FileManager.default.fileExists(atPath: audioFileURL.path) {
             encoder = try OpusWebMEncoder(fileURL: audioFileURL, mode: .create)
+            createdAudioFile = true
         } else {
             // Verify the file matches state.json bookkeeping (±1 cluster).
             let probe = try OpusWebMDecoder(fileURL: audioFileURL)
@@ -197,11 +217,8 @@ public actor RecordingPipeline: TranscriptFixerHost {
         try FileManager.default.createDirectory(
             at: pendingDirURL, withIntermediateDirectories: true)
 
-        state.activeSession = .init(
-            n: sessionNumber, baseSamples: sessionBaseSamples, wallStart: .now)
-        try state.saveRecording(noteFolder: noteFolderURL)
-        try outbox.append(
-            .sessionStart(n: sessionNumber, wallClock: .now, offset: sessionBaseSeconds))
+        sessionWallStart = .now
+        sessionCommitted = false
         recording = true
 
         if let fixer {
@@ -235,6 +252,9 @@ public actor RecordingPipeline: TranscriptFixerHost {
     /// then advances the release loop.
     public func ingest(samples: [Float]) async throws {
         guard recording else { return }
+        if !sessionCommitted {
+            try commitSession()
+        }
         ring.append(samples)
         try encoder?.append(samples: samples)
         // Flush the muxer per batch: a crash then loses < 20 ms of tail
@@ -242,11 +262,52 @@ public actor RecordingPipeline: TranscriptFixerHost {
         try encoder?.flush()
         realSamples += samples.count
         vadVerdicts.append(contentsOf: try await vad.addAudio(samples))
-        if let frames = try diarizer.push(samples) {
-            absorb(frames)
-        }
+        feedDiarizer(samples)
         try releaseRecords(upTo: Int.max)
+        if realSamples - lastLiveUpdateSamples >= Self.liveUpdateSamples {
+            yieldLiveUpdate()
+        }
         emitInspectorUpdate()
+    }
+
+    /// Writes the session down on its first audio: the crash-recovery
+    /// marker (§10.3) before any of its audio reaches audio.webm, then the
+    /// transcript's session-start note.
+    private func commitSession() throws {
+        state.activeSession = .init(
+            n: sessionNumber, baseSamples: sessionBaseSamples, wallStart: sessionWallStart)
+        try state.saveRecording(noteFolder: noteFolderURL)
+        try outbox.append(
+            .sessionStart(n: sessionNumber, wallClock: sessionWallStart, offset: sessionBaseSeconds))
+        sessionCommitted = true
+    }
+
+    /// Feeds the diarizer. A diarizer error must not end the recording: the
+    /// session degrades to silence rows — every frame "no speaker", so cuts
+    /// stay VAD-driven and uploads keep the last stable speaker — and the
+    /// audio itself is unaffected.
+    private func feedDiarizer(_ samples: [Float]) {
+        if !diarizerFailed {
+            do {
+                if let frames = try diarizer.push(samples) {
+                    absorb(frames)
+                }
+                return
+            } catch {
+                diarizerFailed = true
+                Log.recording.error(
+                    "diarizer failed at frame \(sortFrames); continuing without speaker changes: \(error)")
+            }
+        }
+        padSilentFrames(through: realSamples / CutConstants.frameSamples)
+    }
+
+    /// Degraded diarizer output: silence rows up to (not including) `frame`.
+    private func padSilentFrames(through frame: Int) {
+        guard frame > sortFrames else { return }
+        sortProbabilities.append(
+            contentsOf: repeatElement(Float(0), count: (frame - sortFrames) * DiarizerPreset.numSpeakers))
+        sortFrames = frame
     }
 
     /// Queues one diarizer burst's finalized frames (§3.2 holding queue).
@@ -255,10 +316,16 @@ public actor RecordingPipeline: TranscriptFixerHost {
         assert(frames.probabilities.count == frames.frameCount * DiarizerPreset.numSpeakers)
         sortProbabilities.append(contentsOf: frames.probabilities)
         sortFrames += frames.frameCount
+        liveSpeaker = frames.newestSpeaker
+        yieldLiveUpdate()
+    }
+
+    private func yieldLiveUpdate() {
+        lastLiveUpdateSamples = realSamples
         liveContinuation?.yield(
             RecordingLiveUpdate(
                 elapsed: sessionBaseSeconds + Self.seconds(realSamples),
-                tentativeSpeaker: frames.newestSpeaker))
+                tentativeSpeaker: liveSpeaker))
     }
 
     /// The release loop (§4.1). Records release when both wrapped models
@@ -371,6 +438,14 @@ public actor RecordingPipeline: TranscriptFixerHost {
         // checks one out again.
         defer { diarizer.release() }
 
+        guard sessionCommitted else {
+            abandonUncommittedSession()
+            if let fixer {
+                await fixer.recordingStopped()
+            }
+            return
+        }
+
         let realFrameEnd =
             (realSamples + CutConstants.frameSamples - 1) / CutConstants.frameSamples
 
@@ -380,12 +455,7 @@ public actor RecordingPipeline: TranscriptFixerHost {
         // real frames. Pad frames past realFrameEnd never reach the engine.
         let pad = [Float](repeating: 0, count: Int(Double(CutConstants.sampleRate) * CutConstants.stopPadSeconds))
         vadVerdicts.append(contentsOf: try await vad.addAudio(pad))
-        if let frames = try diarizer.push(pad) {
-            absorb(frames)
-        }
-        if let frames = try diarizer.finish() {
-            absorb(frames)
-        }
+        drainDiarizer(pad: pad, realFrameEnd: realFrameEnd)
         try releaseRecords(upTo: realFrameEnd)
 
         // Defensive: if a model still fell short of realFrameEnd (it should
@@ -423,6 +493,51 @@ public actor RecordingPipeline: TranscriptFixerHost {
         if let fixer {
             await fixer.recordingStopped()
         }
+    }
+
+    /// Stop half of `feedDiarizer`: the pad, then `finish()`. On a diarizer
+    /// error the real frames get silence rows, so the staged speech is
+    /// still cut and uploaded with the real VAD verdicts.
+    private func drainDiarizer(pad: [Float], realFrameEnd: Int) {
+        if !diarizerFailed {
+            do {
+                if let frames = try diarizer.push(pad) {
+                    absorb(frames)
+                }
+                if let frames = try diarizer.finish() {
+                    absorb(frames)
+                }
+                return
+            } catch {
+                diarizerFailed = true
+                Log.recording.error(
+                    "diarizer failed while draining at stop; finishing without speaker changes: \(error)")
+            }
+        }
+        padSilentFrames(through: realFrameEnd)
+    }
+
+    /// Stop before any audio arrived (a capture that failed to start, or
+    /// an instant stop): nothing was written down, so nothing is closed in
+    /// the transcript or counted in state.json. A brand-new audio.webm (just
+    /// a header) is removed again.
+    private func abandonUncommittedSession() {
+        do {
+            try encoder?.finish()
+        } catch {
+            Log.recording.warning("closing audio.webm of an empty session failed: \(error)")
+        }
+        encoder = nil
+        if createdAudioFile {
+            do {
+                try FileManager.default.removeItem(at: audioFileURL)
+            } catch {
+                Log.recording.warning("removing the empty session's audio.webm failed: \(error)")
+            }
+        }
+        emitInspectorUpdate()
+        liveContinuation?.finish()
+        liveContinuation = nil
     }
 
     /// Reserves + enqueues every segment left in `.simbi/pending/`, in

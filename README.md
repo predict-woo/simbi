@@ -65,8 +65,10 @@ a plain folder.
 
 - [Codex CLI](https://github.com/openai/codex) for agent threads
 - [Ghostty](https://github.com/ghostty-org/ghostty) for the embedded terminal
-- [FluidAudio](https://github.com/FluidInference/FluidAudio) for on-device
-  speech processing
+- [Nemotron-3-Diarization on CoreML](https://github.com/predict-woo/nemotron-diarization-coreml)
+  for speaker diarization on the Neural Engine
+- [FluidAudio](https://github.com/FluidInference/FluidAudio) for voice activity
+  detection
 - [anydoc](https://github.com/firecrawl/anydoc) for file conversion
 - [swift-markdown-engine](https://github.com/nodes-app/swift-markdown-engine) for
   Markdown editing

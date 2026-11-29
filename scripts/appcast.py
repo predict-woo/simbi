@@ -54,6 +54,29 @@ def build_version(item: ET.Element) -> int:
         return 0
 
 
+def requirement_key(item: ET.Element) -> tuple[str, str, str]:
+    """Which Macs and channel an item targets: (minimum OS, hardware, channel)."""
+    def text(tag: str) -> str:
+        node = item.find(sparkle(tag))
+        return (node.text or "").strip() if node is not None else ""
+    return text("minimumSystemVersion"), text("hardwareRequirements"), text("channel")
+
+
+def retained(items: list[ET.Element], keep: int) -> list[ET.Element]:
+    """The newest `keep` items, plus the newest item for every requirement
+    combination, newest first. A Mac that newer releases leave behind (macOS
+    14, Intel) must always find the last release it can install, however
+    many releases follow."""
+    kept = items[:keep]
+    newest_per_requirement: dict[tuple[str, str, str], ET.Element] = {}
+    for item in items:
+        newest_per_requirement.setdefault(requirement_key(item), item)
+    for item in newest_per_requirement.values():
+        if not any(item is k for k in kept):
+            kept.append(item)
+    return sorted(kept, key=build_version, reverse=True)
+
+
 def make_item(args: argparse.Namespace) -> ET.Element:
     item = ET.Element("item")
     ET.SubElement(item, "title").text = args.version
@@ -104,7 +127,8 @@ def main() -> None:
                         help='Sparkle hardware requirement ("arm64"), or "" for none')
     parser.add_argument("--release-notes-url", default="")
     parser.add_argument("--keep", type=int, default=20,
-                        help="how many items to retain, newest first")
+                        help="how many items to retain, newest first (the newest item for "
+                             "each OS/hardware requirement is always kept too)")
     args = parser.parse_args()
 
     tree, channel = load_channel(args.appcast)
@@ -116,16 +140,17 @@ def main() -> None:
 
     channel.append(make_item(args))
 
-    items = sorted(channel.findall("item"), key=build_version, reverse=True)
+    items = retained(
+        sorted(channel.findall("item"), key=build_version, reverse=True), args.keep)
     for item in channel.findall("item"):
         channel.remove(item)
-    for item in items[: args.keep]:
+    for item in items:
         channel.append(item)
 
     ET.indent(tree, space="  ")
     args.appcast.parent.mkdir(parents=True, exist_ok=True)
     tree.write(args.appcast, encoding="utf-8", xml_declaration=True)
-    print(f"{args.appcast}: {len(items[: args.keep])} item(s), newest {args.version}")
+    print(f"{args.appcast}: {len(items)} item(s), newest {args.version}")
 
 
 if __name__ == "__main__":

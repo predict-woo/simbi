@@ -8,9 +8,12 @@ import SimbiKit
 /// partial or corrupt download is never mistaken for a model.
 ///
 /// Lives in `~/Library/Application Support/Simbi/Models/`; the folder name
-/// carries the revision, so a future bump installs side by side and then
-/// removes the old one. macOS compiles the bundle for the Neural Engine on
-/// first load and caches that per app and OS build.
+/// carries the revision, so a future bump installs side by side. Another
+/// revision is removed only after it has gone unused for 30 days (every use
+/// refreshes its marker), so two app versions side by side never delete each
+/// other's model. Installs are serialized across processes by a file lock.
+/// macOS compiles the bundle for the Neural Engine on first load and caches
+/// that per app and OS build.
 final class NemotronModelStore: @unchecked Sendable {
     struct File: Sendable {
         /// Path inside the bundle (and under `remoteRoot`).
@@ -63,9 +66,13 @@ final class NemotronModelStore: @unchecked Sendable {
             sha256: "669c1bb47e6b34b4c135b6f1f2ef450c7f5c4ceac7714634875b5e756d5100f9"),
     ]
 
-    /// Written last into a verified install.
+    /// Written last into a verified install; its modification date is the
+    /// install's last use.
     static let verifiedMarker = ".simbi-verified"
     private static let stagingPrefix = ".staging-"
+    private static let lockName = ".install.lock"
+    /// Another revision's install is removed once unused this long.
+    static let unusedRevisionAge: TimeInterval = 30 * 24 * 60 * 60
 
     let root: URL
     let remoteRoot: URL
@@ -76,6 +83,7 @@ final class NemotronModelStore: @unchecked Sendable {
 
     private let lock = NSLock()
     private var install: Task<URL, Error>?
+    private var checkedOldRevisions = false
 
     init(
         root: URL = NemotronModelStore.defaultRoot,
@@ -108,7 +116,11 @@ final class NemotronModelStore: @unchecked Sendable {
     /// callers share one install; only the first caller's `progress` reports.
     /// A failed install is not cached — the next call retries.
     func ensureInstalled(progress: Progress? = nil) async throws -> URL {
-        if isInstalled { return bundleURL }
+        if isInstalled {
+            markUsed()
+            removeUnusedRevisionsOnce()
+            return bundleURL
+        }
         let task: Task<URL, Error> = lock.withLock {
             if let install { return install }
             let task = Task { try await self.downloadAndInstall(progress: progress) }
@@ -126,9 +138,24 @@ final class NemotronModelStore: @unchecked Sendable {
     }
 
     private func downloadAndInstall(progress: Progress?) async throws -> URL {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return try await withInstallLock {
+            // Another process may have installed it while we waited.
+            if isInstalled {
+                markUsed()
+                return bundleURL
+            }
+            // Holding the lock, no other process is staging: any staging
+            // folder left is abandoned.
+            removeAbandonedStaging()
+            let url = try await downloadAndPromote(progress: progress)
+            removeUnusedRevisionsOnce()
+            return url
+        }
+    }
+
+    private func downloadAndPromote(progress: Progress?) async throws -> URL {
         let fm = FileManager.default
-        try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        removeLeftovers(keepingInstall: false)
         let staging = root.appending(path: Self.stagingPrefix + UUID().uuidString)
         defer { try? fm.removeItem(at: staging) }
 
@@ -145,14 +172,48 @@ final class NemotronModelStore: @unchecked Sendable {
             }
             doneBytes += file.size
         }
+        // Every file was hashed as it landed; check they are all still there
+        // right before the folder becomes the install.
+        for file in manifest {
+            let size =
+                (try? fm.attributesOfItem(atPath: staging.appending(path: file.path).path))?[.size]
+                as? NSNumber
+            guard size?.int64Value == file.size else {
+                throw NemotronModelStoreError.sizeMismatch(
+                    path: file.path, expected: file.size, actual: size?.int64Value ?? -1)
+            }
+        }
         try Data().write(to: staging.appending(path: Self.verifiedMarker))
         if fm.fileExists(atPath: bundleURL.path) {
             try fm.removeItem(at: bundleURL)
         }
         try fm.moveItem(at: staging, to: bundleURL)
         progress?(1, "file \(manifest.count) of \(manifest.count)")
-        removeLeftovers(keepingInstall: true)
         return bundleURL
+    }
+
+    /// Runs `body` holding the cross-process install lock (`flock` on a file
+    /// in `root`), polling while another process holds it. Closing the file
+    /// releases the lock, so a crashed holder never blocks anyone.
+    private func withInstallLock<T>(_ body: () async throws -> T) async throws -> T {
+        let path = root.appending(path: Self.lockName).path
+        let fd = open(path, O_CREAT | O_RDWR, 0o644)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        defer { flock(fd, LOCK_UN) }
+        return try await body()
+    }
+
+    /// Refreshes the install's last-use date (its marker's modification
+    /// date), which keeps other app versions from removing it.
+    private func markUsed() {
+        try? FileManager.default.setAttributes(
+            [.modificationDate: Date()],
+            ofItemAtPath: bundleURL.appending(path: Self.verifiedMarker).path)
     }
 
     /// Downloads one file and verifies it, retrying transient failures.
@@ -193,21 +254,44 @@ final class NemotronModelStore: @unchecked Sendable {
         }
     }
 
-    /// Removes abandoned staging folders and, once an install exists, every
-    /// other revision's install. Everything under `root` with these names is
-    /// this store's own.
-    private func removeLeftovers(keepingInstall: Bool) {
+    private func removeAbandonedStaging() {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: root.path)) ?? []
+        where name.hasPrefix(Self.stagingPrefix) {
+            remove(name)
+        }
+    }
+
+    /// Once per process: removes other revisions' installs that have gone
+    /// unused for `unusedRevisionAge` (by their marker's date, or the
+    /// folder's when there is no marker).
+    private func removeUnusedRevisionsOnce() {
+        let firstTime = lock.withLock {
+            defer { checkedOldRevisions = true }
+            return !checkedOldRevisions
+        }
+        guard firstTime else { return }
         let fm = FileManager.default
         let prefix = installName.split(separator: "-").first.map(String.init) ?? installName
-        for name in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] {
-            let isStaging = name.hasPrefix(Self.stagingPrefix)
-            let isOtherRevision = keepingInstall && name.hasPrefix(prefix + "-") && name != installName
-            guard isStaging || isOtherRevision else { continue }
-            do {
-                try fm.removeItem(at: root.appending(path: name))
-            } catch {
-                Log.recording.warning("removing stale model folder \(name) failed: \(error)")
+        let cutoff = Date().addingTimeInterval(-Self.unusedRevisionAge)
+        for name in (try? fm.contentsOfDirectory(atPath: root.path)) ?? []
+        where name.hasPrefix(prefix + "-") && name != installName {
+            let folder = root.appending(path: name)
+            let marker = folder.appending(path: Self.verifiedMarker)
+            let lastUse =
+                (try? fm.attributesOfItem(atPath: marker.path))?[.modificationDate] as? Date
+                ?? (try? fm.attributesOfItem(atPath: folder.path))?[.modificationDate] as? Date
+            if let lastUse, lastUse < cutoff {
+                remove(name)
             }
+        }
+    }
+
+    private func remove(_ name: String) {
+        do {
+            try FileManager.default.removeItem(at: root.appending(path: name))
+        } catch {
+            Log.recording.warning("removing stale model folder \(name) failed: \(error)")
         }
     }
 }

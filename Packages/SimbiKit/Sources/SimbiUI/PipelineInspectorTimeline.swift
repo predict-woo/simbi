@@ -254,9 +254,11 @@ private struct TimelineDrawer {
         if latest.cutUpTo != latest.flushedUpTo {
             pointer(x: xOfF(latest.cutUpTo), color: .primary, label: "cut", preferredRow: 1)
         }
+        // The lag is a sawtooth with the diarizer's 9-frame bursts: show it.
+        let lag = liveT - Double(latest.frontier) * CutConstants.frameSeconds
         pointer(
-            x: xOfF(latest.frontier), color: .secondary, label: "frontier −1.04 s",
-            preferredRow: 1)
+            x: xOfF(latest.frontier), color: .secondary,
+            label: String(format: "frontier −%.2f s", max(0, lag)), preferredRow: 1)
     }
 
     /// Vertical marker line + triangle + label, laid out over two label

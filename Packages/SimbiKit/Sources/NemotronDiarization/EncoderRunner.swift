@@ -208,16 +208,54 @@ final class EncoderRunner {
         ])
         let options = MLPredictionOptions()
         options.outputBackings = ["logits": bucket.logits]
-        _ = try bucket.model.prediction(from: inputs, options: options)
-        // (speakers, k, L) fp16 -> (n * k, speakers) fp32
-        bucket.logits.withUnsafeBufferPointer(ofType: Float16.self) { out in
-            for spk in 0..<s {
-                for j in 0..<k {
-                    let row = out.baseAddress! + (spk * k + j) * L
-                    for i in 0..<n { logitsStorage[(i * k + j) * s + spk] = Float(row[i]) }
+        let result = try bucket.model.prediction(from: inputs, options: options)
+        // CoreML "may not use the specified backing object" (MLPredictionOptions.h): when the returned array
+        // isn't ours, read that one instead, by its own strides and type. (Deviation from upstream, which
+        // always reads the backing.)
+        var logits = bucket.logits
+        if let returned = result.featureValue(for: "logits")?.multiArrayValue, returned !== bucket.logits {
+            logits = returned
+        }
+        try Self.copyLogits(from: logits, rows: n, upsample: k, speakers: s, into: logitsStorage)
+        return UnsafeBufferPointer(start: logitsStorage, count: n * k * s)
+    }
+
+    /// (1, speakers, upsample, >= rows) logits -> row-major (rows * upsample, speakers) fp32, indexed by the
+    /// array's own strides. For the dense float16 backing this is exactly upstream's readback.
+    static func copyLogits(
+        from array: MLMultiArray, rows n: Int, upsample k: Int, speakers s: Int, into out: UnsafeMutablePointer<Float>
+    ) throws {
+        let shape = array.shape.map(\.intValue)
+        let strides = array.strides.map(\.intValue)
+        guard shape.count == 4, shape[1] == s, shape[2] == k, shape[3] >= n else {
+            throw DiarizationError.model("unexpected logits shape \(shape)")
+        }
+        let speakerStride = strides[1]
+        let rowStride = strides[2]
+        let frameStride = strides[3]
+        switch array.dataType {
+        case .float16:
+            array.withUnsafeBytes { raw in
+                let base = raw.baseAddress!.assumingMemoryBound(to: Float16.self)
+                for spk in 0..<s {
+                    for j in 0..<k {
+                        let row = base + spk * speakerStride + j * rowStride
+                        for i in 0..<n { out[(i * k + j) * s + spk] = Float(row[i * frameStride]) }
+                    }
                 }
             }
+        case .float32:
+            array.withUnsafeBytes { raw in
+                let base = raw.baseAddress!.assumingMemoryBound(to: Float.self)
+                for spk in 0..<s {
+                    for j in 0..<k {
+                        let row = base + spk * speakerStride + j * rowStride
+                        for i in 0..<n { out[(i * k + j) * s + spk] = row[i * frameStride] }
+                    }
+                }
+            }
+        default:
+            throw DiarizationError.model("unexpected logits type \(array.dataType.rawValue)")
         }
-        return UnsafeBufferPointer(start: logitsStorage, count: n * k * s)
     }
 }
