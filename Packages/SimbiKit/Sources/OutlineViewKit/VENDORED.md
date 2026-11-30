@@ -18,13 +18,24 @@ Local changes, each marked with a `Local edit (see VENDORED.md)` comment:
   tracking and marks exactly one hovered row, so scrolling can't strand
   stale highlights).
 - OutlineViewController.swift: instantiates `MenuOutlineView` instead of
-  `NSOutlineView`.
+  `NSOutlineView`. Selection sync: `changeSelectedItem(to:)` keeps the
+  highlight on the bound element. A new selection expands its collapsed
+  ancestors and scrolls its row into view; a repeat of the same selection
+  re-selects its row whenever the row exists (upstream latched the first
+  miss and never retried) but never re-expands a folder the user collapsed
+  or undoes the user's scrolling. Runs under the delegate's
+  `isApplyingSelection` so none of it echoes back as a user selection.
+  Covered by `Tests/OutlineViewKitTests/OutlineViewSelectionTests`.
 - OutlineView.swift: stores/plumbs `contextMenuProvider`,
   `quietRowSelectionEnabled`, `selectionFilter`, and `hoverHighlight`.
 - OutlineViewDelegate.swift: `quietRowSelection` flag; row views use
   `QuietSelectionRowView` when it is set. `selectionFilter` predicate
   backing `outlineView(_:shouldSelectItem:)`. `hoverHighlight` style
-  handed to the hover-capable row views.
+  handed to the hover-capable row views. `isApplyingSelection` silences
+  `outlineViewSelectionDidChange` during programmatic selection, and an
+  empty-area click that deselects the bound element's visible row puts
+  the highlight back. Upstream's `changeSelectedItem(to:in:)` moved into
+  the controller.
 - AdjustableSeparatorRowView.swift: dropped `final` so
   `QuietSelectionRowView` can subclass it.
 - TreeMap.swift: removed a `TreeMap.Node: Equatable` extension that newer

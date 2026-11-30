@@ -97,10 +97,56 @@ extension OutlineViewController {
         dataSource.rebuildIDTree(rootItems: newState, outlineView: outlineView)
     }
 
+    // Local edit (see VENDORED.md): the highlight always reflects the bound
+    // element. Upstream latched `selectedItem` before trying to select and
+    // early-returned on the same id afterwards, so a row that didn't exist
+    // yet (inside a collapsed folder, or not inserted yet) was never
+    // highlighted. Now a *new* selection reveals its collapsed ancestors and
+    // scrolls into view; a repeat of the same one only re-selects a row that
+    // exists — never re-expanding a folder the user collapsed, never
+    // undoing the user's scrolling.
     func changeSelectedItem(to item: Data.Element?) {
-        delegate.changeSelectedItem(
-            to: item.map { OutlineViewItem(value: $0, children: childrenSource) },
-            in: outlineView)
+        let target = item.map { OutlineViewItem(value: $0, children: childrenSource) }
+        let isNewTarget = delegate.selectedItem?.id != target?.id
+        delegate.isApplyingSelection = true
+        defer { delegate.isApplyingSelection = false }
+        delegate.selectedItem = target
+
+        guard let target else {
+            outlineView.deselectAll(nil)
+            return
+        }
+        if isNewTarget {
+            for ancestor in ancestors(of: target.id) where !outlineView.isItemExpanded(ancestor) {
+                outlineView.expandItem(ancestor)
+            }
+        }
+        let row = outlineView.row(forItem: target)
+        guard row != -1 else {
+            outlineView.deselectAll(nil)
+            return
+        }
+        if outlineView.selectedRowIndexes != IndexSet([row]) {
+            outlineView.selectRowIndexes(IndexSet([row]), byExtendingSelection: false)
+        }
+        if isNewTarget {
+            outlineView.scrollRowToVisible(row)
+        }
+    }
+
+    /// Root-first chain of the items containing `id`, excluding the item
+    /// itself; empty when it sits at the root or isn't in the tree.
+    private func ancestors(of id: Data.Element.ID) -> [OutlineViewItem<Data>] {
+        func path(in items: [OutlineViewItem<Data>]) -> [OutlineViewItem<Data>]? {
+            for item in items {
+                if item.id == id { return [] }
+                if let children = item.children, let below = path(in: children) {
+                    return [item] + below
+                }
+            }
+            return nil
+        }
+        return path(in: dataSource.items) ?? []
     }
 
     @available(macOS 11.0, *)
