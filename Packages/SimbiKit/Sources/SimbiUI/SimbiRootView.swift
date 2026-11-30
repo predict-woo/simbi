@@ -226,7 +226,11 @@ struct NoteDetailPane: View {
             // The skeleton swap happens inside the click's own update, so
             // the frame the click produces never shows the previous note.
             .onChange(of: model.selection) {
-                opener.beginSelecting(model.selectedNode)
+                // Runs inside the event that moved the selection, so the
+                // current event tells arrow keys from clicks.
+                opener.beginSelecting(
+                    model.selectedNode,
+                    viaKeyboard: NoteOpenCoordinator.isKeyboardDriven(NSApp?.currentEvent))
             }
             // `.task(id:)` cancels the previous open on every selection
             // change, so rapid clicking only ever builds the last note.
