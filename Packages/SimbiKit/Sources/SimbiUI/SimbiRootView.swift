@@ -6,10 +6,10 @@ import SwiftUI
 /// The app's root: sidebar file tree | note editor | transcript pane.
 public struct SimbiRootView: View {
     @State private var model = FileTreeModel()
-    /// The note actually shown in the detail pane. Follows `model.selection`
-    /// asynchronously (see the `.task(id:)` below) so a sidebar click paints
-    /// its highlight immediately instead of waiting on NoteView construction.
-    @State private var openNoteURL: URL?
+    /// What the detail pane shows for the selection: a clicked note's
+    /// skeleton at once, then the note built off a background load in two
+    /// short stages (fast-note-switching spec).
+    @State private var opener = NoteOpenCoordinator()
     /// How far the sidebar outline is scrolled past its resting top, in
     /// points. Drives the top fade so a first row at rest isn't dimmed.
     @State private var sidebarScrollOverflow: CGFloat = 0
@@ -81,7 +81,7 @@ public struct SimbiRootView: View {
             // Same floor as NoteView's split so the window minimum doesn't
             // change with selection (the no-note placeholder has no
             // intrinsic width of its own).
-            detail
+            NoteDetailPane(opener: opener, model: model)
                 .frame(minWidth: 480, minHeight: 280)
         }
         .toolbar {
@@ -97,23 +97,10 @@ public struct SimbiRootView: View {
         // including older sessions' orphans — even if this session never
         // talks to codex. (No server is spawned by this; that stays lazy.)
         .task { _ = CodexServices.appServer }
-        // Decouple opening a note from clicking it: building NoteView (five
-        // models, file reads, the markdown parse) is the expensive part, so
-        // it runs a beat after the selection change. The short sleep lets the
-        // sidebar highlight paint first, and — because `.task(id:)` cancels
-        // on every selection change — rapid clicking coalesces to only ever
-        // build the last-clicked note. The previous note stays visible while
-        // the next one builds.
+        // `.task(id:)` cancels the previous open on every selection change,
+        // so rapid clicking only ever builds the last-clicked note.
         .task(id: model.selection) {
-            let target = model.selectedNode
-            guard target?.kind == .note else {
-                openNoteURL = nil
-                return
-            }
-            guard target?.url != openNoteURL else { return }
-            try? await Task.sleep(for: .milliseconds(80))
-            guard !Task.isCancelled else { return }
-            openNoteURL = target?.url
+            await opener.select(model.selectedNode)
         }
         .task {
             model.start()
@@ -130,26 +117,6 @@ public struct SimbiRootView: View {
     /// gradient eases in with the scroll rather than popping.
     private var sidebarTopFade: Double {
         Double(min(max(sidebarScrollOverflow / Design.paneInset, 0), 1))
-    }
-
-    @ViewBuilder
-    private var detail: some View {
-        if let url = openNoteURL {
-            // .id() recreates the document state when the open note changes.
-            NoteView(
-                noteFolderURL: url,
-                renameNote: { model.rename(url, to: $0) }
-            )
-            .id(url)
-        } else if !FileTreeNode.containsNote(in: model.nodes) || Flags.uiPreviewWelcome {
-            WelcomeView(createNote: { model.promptForNewNote() })
-        } else {
-            ContentUnavailableView(
-                "Select a Note",
-                systemImage: "doc.text",
-                description: Text("Choose a note in the sidebar, or create one with ⌘N.")
-            )
-        }
     }
 }
 
@@ -250,5 +217,37 @@ private struct CodexStatusFooter: View {
         }
         .buttonStyle(.plain)
         .help("Show Codex account status and usage")
+    }
+}
+
+/// The detail column: a clicked note's skeleton while it loads, the note
+/// once built, or the welcome / "Select a Note" placeholder.
+struct NoteDetailPane: View {
+    let opener: NoteOpenCoordinator
+    let model: FileTreeModel
+
+    var body: some View {
+        switch opener.phase {
+        case .loading(let url):
+            NoteSkeletonView(title: url.lastPathComponent)
+        case .open(let url, let snapshot, let transcriptListReady):
+            // .id() recreates the document state when the open note changes.
+            NoteView(
+                noteFolderURL: url, snapshot: snapshot,
+                transcriptListReady: transcriptListReady,
+                renameNote: { model.rename(url, to: $0) }
+            )
+            .id(url)
+        case .none:
+            if !FileTreeNode.containsNote(in: model.nodes) || Flags.uiPreviewWelcome {
+                WelcomeView(createNote: { model.promptForNewNote() })
+            } else {
+                ContentUnavailableView(
+                    "Select a Note",
+                    systemImage: "doc.text",
+                    description: Text("Choose a note in the sidebar, or create one with ⌘N.")
+                )
+            }
+        }
     }
 }

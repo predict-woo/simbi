@@ -34,15 +34,6 @@ struct NoteView: View {
     /// (fast-note-switching spec).
     let transcriptListReady: Bool
 
-    /// Reads the note synchronously; the root view opens notes through
-    /// `NoteOpenCoordinator` and the snapshot initializer instead.
-    init(noteFolderURL: URL, renameNote: @escaping (String) -> Void) {
-        self.init(
-            noteFolderURL: noteFolderURL,
-            snapshot: NoteOpenSnapshot.read(noteFolderURL: noteFolderURL),
-            transcriptListReady: true, renameNote: renameNote)
-    }
-
     /// Starts every disk-backed model from `snapshot` (read off the main
     /// thread), so building the view does no file I/O or VTT parsing.
     init(
