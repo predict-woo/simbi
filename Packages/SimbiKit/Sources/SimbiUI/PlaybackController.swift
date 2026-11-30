@@ -21,16 +21,28 @@ final class PlaybackController {
     /// Total timeline seconds; refreshed on play and `refreshDuration`
     /// (the file grows while recording).
     private(set) var duration: TimeInterval = 0
+    /// False until `duration` has been measured for the current file
+    /// revision; the player bar shows a placeholder total until then.
+    private(set) var durationKnown = false
     private(set) var hasAudio: Bool
 
     private let audioURL: URL
+    private let measureDuration: @Sendable (URL) async -> TimeInterval
     private var playback: AudioPlayback?
     private var tickTask: Task<Void, Never>?
+    private var durationTask: Task<Void, Never>?
     private var audioRevision: AudioRevision?
     private var watcher: FileTreeWatcher?
 
-    init(noteFolderURL: URL) {
+    /// `measureDuration` is a test seam; production reads the WebM's
+    /// cluster index off the main thread.
+    init(
+        noteFolderURL: URL,
+        measureDuration: @escaping @Sendable (URL) async -> TimeInterval =
+            PlaybackController.measureDurationOffMain
+    ) {
         self.audioURL = NoteLayout.audioURL(noteFolder: noteFolderURL)
+        self.measureDuration = measureDuration
         let revision = Self.revision(at: audioURL)
         self.audioRevision = revision
         self.hasAudio = revision != nil
@@ -39,12 +51,30 @@ final class PlaybackController {
         }
     }
 
+    /// Measures the file's length without blocking the caller: indexing a
+    /// long recording takes hundreds of milliseconds, which used to stall
+    /// every note open. A result for a file revision that has since
+    /// changed is dropped.
     func refreshDuration() {
-        do {
-            duration = try ensurePlayback().duration
-        } catch {
-            Log.ui.warning("opening audio.webm for playback failed: \(error)")
+        durationTask?.cancel()
+        let revision = audioRevision
+        let url = audioURL
+        let measure = measureDuration
+        durationTask = Task { [weak self] in
+            let measured = await measure(url)
+            guard !Task.isCancelled, let self, self.audioRevision == revision else { return }
+            self.duration = measured
+            self.durationKnown = true
         }
+    }
+
+    /// The WebM's timeline length, read off the main thread; 0 when the
+    /// file can't be opened.
+    nonisolated static func measureDurationOffMain(_ url: URL) async -> TimeInterval {
+        await Task.detached(priority: .userInitiated) {
+            guard let decoder = try? OpusWebMDecoder(fileURL: url) else { return 0 }
+            return TimeInterval(decoder.endMilliseconds) / 1000
+        }.value
     }
 
     /// Player-bar play/pause: resumes at the paused position, restarts
@@ -61,6 +91,7 @@ final class PlaybackController {
         do {
             let playback = try ensurePlayback()
             duration = playback.duration
+            durationKnown = true
             let start = min(max(0, time), duration)
             try playback.play(from: start >= duration ? 0 : start)
             isPlaying = true
@@ -114,8 +145,11 @@ final class PlaybackController {
         let hadPlayback = playback != nil
         stop()
         playback = nil
+        durationTask?.cancel()
+        durationTask = nil
         position = 0
         duration = 0
+        durationKnown = false
         audioRevision = latest
         hasAudio = latest != nil
         if hadPlayback && hasAudio { refreshDuration() }
