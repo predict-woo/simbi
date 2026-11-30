@@ -53,6 +53,10 @@ where Drop.DataElement == Data.Element {
     var quietRowSelectionEnabled = false
     var selectionFilter: ((Data.Element) -> Bool)? = nil
     var hoverHighlight: (color: NSColor, radius: CGFloat)? = nil
+    // Local edit (see VENDORED.md): Return-key action and focus release
+    // on outside clicks.
+    var returnKeyAction: ((Data.Element) -> Bool)? = nil
+    var resignsFocusOnOutsideClickEnabled = false
 
     // MARK: NSViewControllerRepresentable
 
@@ -85,6 +89,8 @@ where Drop.DataElement == Data.Element {
         outlineController.setQuietRowSelection(quietRowSelectionEnabled)
         outlineController.setSelectionFilter(selectionFilter)
         outlineController.setHoverHighlight(hoverHighlight)
+        outlineController.setReturnKeyAction(returnKeyAction)
+        outlineController.setResignsFocusOnOutsideClick(resignsFocusOnOutsideClickEnabled)
     }
 }
 

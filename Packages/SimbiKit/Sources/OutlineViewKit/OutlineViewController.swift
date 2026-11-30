@@ -97,10 +97,64 @@ extension OutlineViewController {
         dataSource.rebuildIDTree(rootItems: newState, outlineView: outlineView)
     }
 
+    // Local edit (see VENDORED.md): the highlight always reflects the bound
+    // element. Upstream latched `selectedItem` before trying to select and
+    // early-returned on the same id afterwards, so a row that didn't exist
+    // yet (inside a collapsed folder, or not inserted yet) was never
+    // highlighted. Now a *new* selection (judged against `lastRevealedID`,
+    // which a momentary nil doesn't clear) reveals its collapsed ancestors,
+    // gets selected, and scrolls into view. A repeat only lights its row when
+    // nothing is selected (the row appeared late, or an empty-area click
+    // cleared it): never re-expanding a folder the user collapsed, never
+    // undoing the user's scrolling, never overriding a row the user is
+    // mid-click on (mouse-down highlights it; the change reports on mouse-up).
     func changeSelectedItem(to item: Data.Element?) {
-        delegate.changeSelectedItem(
-            to: item.map { OutlineViewItem(value: $0, children: childrenSource) },
-            in: outlineView)
+        let target = item.map { OutlineViewItem(value: $0, children: childrenSource) }
+        delegate.isApplyingSelection = true
+        defer { delegate.isApplyingSelection = false }
+        delegate.selectedItem = target
+
+        guard let target else {
+            outlineView.deselectAll(nil)
+            return
+        }
+        let isNewTarget = delegate.lastRevealedID != target.id
+        delegate.lastRevealedID = target.id
+        if isNewTarget {
+            for ancestor in ancestors(of: target.id) where !outlineView.isItemExpanded(ancestor) {
+                outlineView.expandItem(ancestor)
+            }
+        }
+        let row = outlineView.row(forItem: target)
+        guard row != -1 else {
+            outlineView.deselectAll(nil)
+            return
+        }
+        let rowNeedsSelecting =
+            isNewTarget
+            ? outlineView.selectedRowIndexes != IndexSet([row])
+            : outlineView.selectedRow == -1
+        if rowNeedsSelecting {
+            outlineView.selectRowIndexes(IndexSet([row]), byExtendingSelection: false)
+        }
+        if isNewTarget {
+            outlineView.scrollRowToVisible(row)
+        }
+    }
+
+    /// Root-first chain of the items containing `id`, excluding the item
+    /// itself; empty when it sits at the root or isn't in the tree.
+    private func ancestors(of id: Data.Element.ID) -> [OutlineViewItem<Data>] {
+        func path(in items: [OutlineViewItem<Data>]) -> [OutlineViewItem<Data>]? {
+            for item in items {
+                if item.id == id { return [] }
+                if let children = item.children, let below = path(in: children) {
+                    return [item] + below
+                }
+            }
+            return nil
+        }
+        return path(in: dataSource.items) ?? []
     }
 
     @available(macOS 11.0, *)

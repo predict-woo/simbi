@@ -7,6 +7,17 @@ where Data.Element: Identifiable {
     let selectionChanged: (Data.Element?) -> Void
     let separatorInsets: ((Data.Element) -> NSEdgeInsets)?
     var selectedItem: OutlineViewItem<Data>?
+    // Local edit (see VENDORED.md): true while the controller applies a
+    // selection pushed from SwiftUI. Selection notifications raised by that
+    // work (expanding ancestors shifts rows, the select itself) are not user
+    // input and must not be echoed back through `selectionChanged`.
+    var isApplyingSelection = false
+    // Local edit (see VENDORED.md): the id the outline last revealed (or the
+    // user last picked). Unlike `selectedItem` it survives a momentary nil
+    // binding (a refresh whose scan briefly misses the open note), so the
+    // same note coming back isn't treated as new: no re-expanding a folder
+    // the user collapsed, no re-scrolling.
+    var lastRevealedID: Data.Element.ID?
     // Local edit (see VENDORED.md): unemphasized (gray) row selection.
     var quietRowSelection = false
     // Local edit (see VENDORED.md): rows failing this predicate refuse
@@ -130,10 +141,25 @@ where Data.Element: Identifiable {
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
         let outlineView = notification.object as! NSOutlineView
-        if outlineView.selectedRow != -1 {
+        guard !isApplyingSelection else { return }
+        if outlineView.selectedRow == -1 {
+            // Local edit (see VENDORED.md): an empty-area click deselects
+            // the row while the bound element stays selected; put the
+            // highlight back if its row is visible. Never deselects here,
+            // so a row hidden in a collapsed folder simply stays unlit.
+            guard let selectedItem else { return }
+            let row = outlineView.row(forItem: selectedItem)
+            guard row != -1 else { return }
+            isApplyingSelection = true
+            defer { isApplyingSelection = false }
+            outlineView.selectRowIndexes(IndexSet([row]), byExtendingSelection: false)
+        } else {
             let newSelection = outlineView.item(atRow: outlineView.selectedRow).map(typedItem)
             if selectedItem?.id != newSelection?.id {
                 selectedItem = newSelection
+                // Local edit (see VENDORED.md): the user's pick is already
+                // on screen; SwiftUI's echo of it must not count as new.
+                if let newSelection { lastRevealedID = newSelection.id }
                 selectionChanged(selectedItem?.value)
             }
         }
@@ -150,14 +176,5 @@ where Data.Element: Identifiable {
         } else {
             outlineView.deselectAll(nil)
         }
-    }
-
-    func changeSelectedItem(
-        to item: OutlineViewItem<Data>?,
-        in outlineView: NSOutlineView
-    ) {
-        guard selectedItem?.id != item?.id else { return }
-        selectedItem = item
-        selectRow(for: selectedItem, in: outlineView)
     }
 }

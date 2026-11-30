@@ -30,6 +30,84 @@ final class MenuOutlineView: NSOutlineView {
         return menuProvider(row >= 0 ? item(atRow: row) : nil)
     }
 
+    // MARK: Return key (local edit, see VENDORED.md)
+
+    /// Called with the single selected row's item on plain Return or keypad
+    /// Enter. Returning `true` consumes the key; `false` falls through to
+    /// AppKit's default handling.
+    var returnKeyHandler: ((Any) -> Bool)?
+
+    /// Return (36) or keypad Enter (76) with no Command, Option, Control,
+    /// or Shift held.
+    static func isPlainReturn(keyCode: UInt16, modifierFlags: NSEvent.ModifierFlags) -> Bool {
+        let blocking: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+        return (keyCode == 36 || keyCode == 76)
+            && modifierFlags.intersection(.deviceIndependentFlagsMask).isDisjoint(with: blocking)
+    }
+
+    /// The item Return acts on: the selected row's item when exactly one
+    /// row is selected.
+    func itemForReturnKey() -> Any? {
+        guard numberOfSelectedRows == 1, selectedRow >= 0 else { return nil }
+        return item(atRow: selectedRow)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if Self.isPlainReturn(keyCode: event.keyCode, modifierFlags: event.modifierFlags),
+            let item = itemForReturnKey(),
+            returnKeyHandler?(item) == true
+        {
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    // MARK: Releasing focus on outside clicks (local edit, see VENDORED.md)
+
+    /// While set and in a window, a left click anywhere outside the outline
+    /// takes keyboard focus away from it, so "focused" matches "what the
+    /// user last clicked" even when the click lands on a view that doesn't
+    /// take focus itself (a button, a plain label).
+    var resignsFocusOnOutsideClick = false {
+        didSet {
+            guard resignsFocusOnOutsideClick != oldValue else { return }
+            updateMouseDownMonitor()
+        }
+    }
+
+    private var mouseDownMonitor: Any?
+
+    private func updateMouseDownMonitor() {
+        if let mouseDownMonitor {
+            NSEvent.removeMonitor(mouseDownMonitor)
+            self.mouseDownMonitor = nil
+        }
+        guard resignsFocusOnOutsideClick, window != nil else { return }
+        mouseDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) {
+            [weak self] event in
+            self?.handleMonitoredMouseDown(event) ?? event
+        }
+    }
+
+    /// The monitor's body. Runs before AppKit dispatches the click, so a
+    /// click that lands on a text field still focuses it normally; the
+    /// event always passes through unchanged.
+    func handleMonitoredMouseDown(_ event: NSEvent) -> NSEvent? {
+        if let window, event.windowNumber == window.windowNumber {
+            resignFocusIfOutside(clickInWindow: event.locationInWindow)
+        }
+        return event
+    }
+
+    /// Clears the window's first responder when the outline holds it and
+    /// `point` (window coordinates) falls outside the outline's scroll view.
+    func resignFocusIfOutside(clickInWindow point: NSPoint) {
+        guard let window, window.firstResponder === self else { return }
+        let container: NSView = enclosingScrollView ?? self
+        guard !container.bounds.contains(container.convert(point, from: nil)) else { return }
+        window.makeFirstResponder(nil)
+    }
+
     @objc private func handleClick(_ sender: Any?) {
         guard togglesUnselectableRowsOnClick,
             clickedRow >= 0,
@@ -65,6 +143,9 @@ final class MenuOutlineView: NSOutlineView {
         if let scrollObserver {
             NotificationCenter.default.removeObserver(scrollObserver)
         }
+        if let mouseDownMonitor {
+            NSEvent.removeMonitor(mouseDownMonitor)
+        }
     }
 
     override func updateTrackingAreas() {
@@ -80,6 +161,9 @@ final class MenuOutlineView: NSOutlineView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        // Local edit (see VENDORED.md): the outside-click monitor lives
+        // exactly as long as the outline is in a window.
+        updateMouseDownMonitor()
         if let scrollObserver {
             NotificationCenter.default.removeObserver(scrollObserver)
             self.scrollObserver = nil
@@ -138,6 +222,23 @@ extension OutlineViewController {
             provider((anyItem as? OutlineViewItem<Data>)?.value)
         }
     }
+
+    // Local edit (see VENDORED.md): Return-key action.
+    func setReturnKeyAction(_ action: ((Data.Element) -> Bool)?) {
+        guard let action else {
+            outlineView.returnKeyHandler = nil
+            return
+        }
+        outlineView.returnKeyHandler = { anyItem in
+            guard let item = anyItem as? OutlineViewItem<Data> else { return false }
+            return action(item.value)
+        }
+    }
+
+    // Local edit (see VENDORED.md): release focus on outside clicks.
+    func setResignsFocusOnOutsideClick(_ enabled: Bool) {
+        outlineView.resignsFocusOnOutsideClick = enabled
+    }
 }
 
 @available(macOS 10.15, *)
@@ -174,6 +275,24 @@ public extension OutlineView {
     func quietRowSelection() -> Self {
         var mutableSelf = self
         mutableSelf.quietRowSelectionEnabled = true
+        return mutableSelf
+    }
+
+    /// Runs `action` with the selected element when the outline has
+    /// keyboard focus and the user presses Return or keypad Enter (no
+    /// Command/Option/Control/Shift). Return `true` when handled; `false`
+    /// lets AppKit handle the key (which beeps).
+    func onReturnKey(_ action: @escaping (Data.Element) -> Bool) -> Self {
+        var mutableSelf = self
+        mutableSelf.returnKeyAction = action
+        return mutableSelf
+    }
+
+    /// A left click outside the outline takes keyboard focus away from it,
+    /// even when the clicked view doesn't take focus itself.
+    func resignsFocusOnOutsideClick() -> Self {
+        var mutableSelf = self
+        mutableSelf.resignsFocusOnOutsideClickEnabled = true
         return mutableSelf
     }
 }
