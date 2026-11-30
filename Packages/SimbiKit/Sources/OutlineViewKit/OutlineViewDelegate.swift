@@ -12,6 +12,12 @@ where Data.Element: Identifiable {
     // work (expanding ancestors shifts rows, the select itself) are not user
     // input and must not be echoed back through `selectionChanged`.
     var isApplyingSelection = false
+    // Local edit (see VENDORED.md): the id the outline last revealed (or the
+    // user last picked). Unlike `selectedItem` it survives a momentary nil
+    // binding (a refresh whose scan briefly misses the open note), so the
+    // same note coming back isn't treated as new: no re-expanding a folder
+    // the user collapsed, no re-scrolling.
+    var lastRevealedID: Data.Element.ID?
     // Local edit (see VENDORED.md): unemphasized (gray) row selection.
     var quietRowSelection = false
     // Local edit (see VENDORED.md): rows failing this predicate refuse
@@ -151,6 +157,9 @@ where Data.Element: Identifiable {
             let newSelection = outlineView.item(atRow: outlineView.selectedRow).map(typedItem)
             if selectedItem?.id != newSelection?.id {
                 selectedItem = newSelection
+                // Local edit (see VENDORED.md): the user's pick is already
+                // on screen; SwiftUI's echo of it must not count as new.
+                if let newSelection { lastRevealedID = newSelection.id }
                 selectionChanged(selectedItem?.value)
             }
         }

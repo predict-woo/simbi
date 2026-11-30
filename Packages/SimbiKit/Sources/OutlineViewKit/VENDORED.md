@@ -28,10 +28,12 @@ Local changes, each marked with a `Local edit (see VENDORED.md)` comment:
 - OutlineViewController.swift: instantiates `MenuOutlineView` instead of
   `NSOutlineView`. Selection sync: `changeSelectedItem(to:)` keeps the
   highlight on the bound element. A new selection expands its collapsed
-  ancestors and scrolls its row into view; a repeat of the same selection
-  re-selects its row whenever the row exists (upstream latched the first
-  miss and never retried) but never re-expands a folder the user collapsed
-  or undoes the user's scrolling. Runs under the delegate's
+  ancestors and scrolls its row into view; "new" is judged against the
+  delegate's `lastRevealedID`, which a momentary nil binding doesn't clear.
+  A repeat of the same selection lights its row only when no row is
+  selected (upstream latched the first miss and never retried), so it never
+  re-expands a folder the user collapsed, undoes the user's scrolling, or
+  overrides a row the user is mid-click on. Runs under the delegate's
   `isApplyingSelection` so none of it echoes back as a user selection.
   Covered by `Tests/OutlineViewKitTests/OutlineViewSelectionTests`.
 - OutlineView.swift: stores/plumbs `contextMenuProvider`,

@@ -84,6 +84,36 @@ struct OutlineViewSelectionTests {
         #expect(controller.outlineView.selectedRow == -1)
     }
 
+    @Test("a momentary nil selection doesn't re-expand a folder the user collapsed")
+    func transientNilSelectionKeepsUserCollapse() {
+        let nodes = [folder, r]
+        let controller = make(nodes)
+        controller.changeSelectedItem(to: a)
+        controller.outlineView.collapseItem(controller.outlineView.item(atRow: 0))
+
+        // A refresh whose scan briefly misses the open note binds nil.
+        controller.changeSelectedItem(to: nil)
+        controller.updateData(newValue: nodes)
+        controller.changeSelectedItem(to: a)
+
+        #expect(!controller.outlineView.isItemExpanded(controller.outlineView.item(atRow: 0)))
+    }
+
+    @Test("a repeat of the bound selection never overrides a row the user is clicking")
+    func repeatSelectionLeavesInProgressClickAlone() {
+        let controller = make([a, r])
+        controller.changeSelectedItem(to: r)
+
+        // Mouse-down highlights the clicked row; the change is reported
+        // only on mouse-up. A refresh landing in between repeats `r`.
+        controller.delegate.isApplyingSelection = true
+        controller.outlineView.selectRowIndexes([0], byExtendingSelection: false)
+        controller.delegate.isApplyingSelection = false
+        controller.changeSelectedItem(to: r)
+
+        #expect(selectedID(controller) == "a")
+    }
+
     @Test("a selection whose row doesn't exist yet is applied once it appears")
     func selectionMissingFromDataAppliesOnceItAppears() {
         let b = Self.leaf("b")

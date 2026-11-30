@@ -101,13 +101,15 @@ extension OutlineViewController {
     // element. Upstream latched `selectedItem` before trying to select and
     // early-returned on the same id afterwards, so a row that didn't exist
     // yet (inside a collapsed folder, or not inserted yet) was never
-    // highlighted. Now a *new* selection reveals its collapsed ancestors and
-    // scrolls into view; a repeat of the same one only re-selects a row that
-    // exists — never re-expanding a folder the user collapsed, never
-    // undoing the user's scrolling.
+    // highlighted. Now a *new* selection (judged against `lastRevealedID`,
+    // which a momentary nil doesn't clear) reveals its collapsed ancestors,
+    // gets selected, and scrolls into view. A repeat only lights its row when
+    // nothing is selected (the row appeared late, or an empty-area click
+    // cleared it): never re-expanding a folder the user collapsed, never
+    // undoing the user's scrolling, never overriding a row the user is
+    // mid-click on (mouse-down highlights it; the change reports on mouse-up).
     func changeSelectedItem(to item: Data.Element?) {
         let target = item.map { OutlineViewItem(value: $0, children: childrenSource) }
-        let isNewTarget = delegate.selectedItem?.id != target?.id
         delegate.isApplyingSelection = true
         defer { delegate.isApplyingSelection = false }
         delegate.selectedItem = target
@@ -116,6 +118,8 @@ extension OutlineViewController {
             outlineView.deselectAll(nil)
             return
         }
+        let isNewTarget = delegate.lastRevealedID != target.id
+        delegate.lastRevealedID = target.id
         if isNewTarget {
             for ancestor in ancestors(of: target.id) where !outlineView.isItemExpanded(ancestor) {
                 outlineView.expandItem(ancestor)
@@ -126,7 +130,11 @@ extension OutlineViewController {
             outlineView.deselectAll(nil)
             return
         }
-        if outlineView.selectedRowIndexes != IndexSet([row]) {
+        let rowNeedsSelecting =
+            isNewTarget
+            ? outlineView.selectedRowIndexes != IndexSet([row])
+            : outlineView.selectedRow == -1
+        if rowNeedsSelecting {
             outlineView.selectRowIndexes(IndexSet([row]), byExtendingSelection: false)
         }
         if isNewTarget {
