@@ -17,9 +17,44 @@ final class TranscriptModel {
     private let fileURL: URL
     private var watcher: FileTreeWatcher?
 
+    /// The transcript as parsed off the main thread at note open
+    /// (`NoteOpenSnapshot`), plus the file stamp it was read at.
+    struct Preload: Equatable, Sendable {
+        /// Nil when the file is missing or doesn't parse.
+        let document: VTTDocument?
+        let stamp: FileStamp?
+
+        /// Stamp first, then contents: a write racing the read leaves the
+        /// stamp stale (forcing a re-read), never falsely fresh.
+        nonisolated static func read(noteFolderURL: URL) -> Preload {
+            let url = VTT.fileURL(noteFolder: noteFolderURL)
+            let stamp = FileStamp.current(at: url)
+            let document = (try? String(contentsOf: url, encoding: .utf8))
+                .flatMap { try? VTTParser.parse($0) }
+            return Preload(document: document, stamp: stamp)
+        }
+    }
+
     init(noteFolderURL: URL) {
         self.fileURL = VTT.fileURL(noteFolder: noteFolderURL)
         refresh()
+        startWatching(noteFolderURL)
+    }
+
+    /// Starts from the transcript parsed off the main thread at note open;
+    /// if the file changed since (a live recording appending cues), re-reads
+    /// it instead, so nothing between the read and the watcher is lost.
+    init(noteFolderURL: URL, preloaded: Preload) {
+        self.fileURL = VTT.fileURL(noteFolder: noteFolderURL)
+        if FileStamp.current(at: fileURL) == preloaded.stamp {
+            document = preloaded.document
+        } else {
+            refresh()
+        }
+        startWatching(noteFolderURL)
+    }
+
+    private func startWatching(_ noteFolderURL: URL) {
         // Watch the note folder (the file may not exist yet at note-open).
         watcher = FileTreeWatcher.observing(url: noteFolderURL) { [weak self] in
             self?.refresh()
@@ -74,6 +109,11 @@ struct TranscriptView: View {
     var onUploadAudio: (() -> Void)? = nil
     /// A failed upload's message, shown under the empty-state caption.
     var uploadError: String? = nil
+    /// False during a note's first build stage: the cue list (one row per
+    /// cue, the costliest piece on long meetings) shows skeleton rows and
+    /// arrives a run-loop turn later, so a sidebar click is never stuck
+    /// behind it.
+    var listReady: Bool = true
 
     @State private var flashedRow: Int?
     @State private var renameTarget: RenameTarget?
@@ -103,7 +143,9 @@ struct TranscriptView: View {
 
     var body: some View {
         Group {
-            if let document = model.document, !document.entries.isEmpty {
+            if let document = model.document, !document.entries.isEmpty, !listReady {
+                TranscriptSkeleton()
+            } else if let document = model.document, !document.entries.isEmpty {
                 let activeRow = activeRow(in: document.entries)
                 let speakerSlots = Design.speakerSlots(names: speakers(in: document.entries))
                 ScrollViewReader { proxy in

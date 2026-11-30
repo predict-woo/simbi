@@ -39,9 +39,14 @@ struct PlaybackBar: View {
                 }
             }
             .controlSize(.small)
+            // Measured off the main thread after the note opens; until it
+            // lands, the scrubber has no range and the total is a
+            // placeholder rather than a wrong 0:00.
+            .disabled(!playback.durationKnown)
             Text(Design.time(playback.duration))
                 .font(.metaMono)
                 .foregroundStyle(.tertiary)
+                .redacted(reason: playback.durationKnown ? [] : .placeholder)
             Button {
                 copyTranscript()
             } label: {
@@ -55,6 +60,7 @@ struct PlaybackBar: View {
         .padding(.horizontal, Design.paneInset)
         .padding(.vertical, Design.stripPadding)
         .onAppear { playback.refreshDuration() }
+        .onDisappear { playback.stopRefreshingDuration() }
     }
 
     private var transcriptURL: URL {

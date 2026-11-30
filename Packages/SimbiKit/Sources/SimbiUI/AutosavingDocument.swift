@@ -8,7 +8,7 @@ import SimbiKit
 @MainActor
 @Observable
 final class AutosavingDocument {
-    private enum DiskSnapshot: Equatable {
+    enum DiskSnapshot: Equatable, Sendable {
         case missing
         case contents(String)
 
@@ -17,6 +17,20 @@ final class AutosavingDocument {
             case .missing: ""
             case .contents(let text): text
             }
+        }
+    }
+
+    /// The file as read off the main thread when a note opens
+    /// (`NoteOpenSnapshot`), plus the stamp it was read at.
+    struct Preload: Equatable, Sendable {
+        let contents: DiskSnapshot
+        let stamp: FileStamp?
+
+        /// Stamp first, then contents: a write racing the read leaves the
+        /// stamp stale (forcing a re-read), never falsely fresh.
+        nonisolated static func read(at url: URL) -> Preload {
+            let stamp = FileStamp.current(at: url)
+            return Preload(contents: readDiskSnapshot(at: url) ?? .missing, stamp: stamp)
         }
     }
 
@@ -32,9 +46,24 @@ final class AutosavingDocument {
     /// `initialText` overrides the plain file read — the instructions
     /// editor starts from the built-in default when its file is missing
     /// or blank.
-    init(fileURL: URL, initialText: String? = nil) {
+    convenience init(fileURL: URL, initialText: String? = nil) {
+        self.init(
+            fileURL: fileURL, snapshot: Self.readDiskSnapshot(at: fileURL) ?? .missing,
+            initialText: initialText)
+    }
+
+    /// Starts from contents read off the main thread at note open; if the
+    /// file changed since (its stamp moved), reads the disk instead.
+    convenience init(fileURL: URL, preloaded: Preload) {
+        let snapshot =
+            FileStamp.current(at: fileURL) == preloaded.stamp
+            ? preloaded.contents
+            : Self.readDiskSnapshot(at: fileURL) ?? .missing
+        self.init(fileURL: fileURL, snapshot: snapshot, initialText: nil)
+    }
+
+    private init(fileURL: URL, snapshot: DiskSnapshot, initialText: String?) {
         self.fileURL = fileURL
-        let snapshot = Self.readDiskSnapshot(at: fileURL) ?? .missing
         self.diskSnapshot = snapshot
         self.text = initialText ?? snapshot.text
         watcher = FileTreeWatcher.observing(url: fileURL.deletingLastPathComponent()) {
@@ -128,7 +157,7 @@ final class AutosavingDocument {
         saveNow()
     }
 
-    private static func readDiskSnapshot(at url: URL) -> DiskSnapshot? {
+    nonisolated private static func readDiskSnapshot(at url: URL) -> DiskSnapshot? {
         do {
             return .contents(try String(contentsOf: url, encoding: .utf8))
         } catch {
