@@ -16,7 +16,15 @@ Local changes, each marked with a `Local edit (see VENDORED.md)` comment:
   paints a rounded fill under the pointer (`HoverHighlightRowView`, which
   `QuietSelectionRowView` subclasses; `MenuOutlineView` owns the pointer
   tracking and marks exactly one hovered row, so scrolling can't strand
-  stale highlights).
+  stale highlights) — plus keyboard focus: the `onReturnKey(_:)` modifier
+  runs an action with the single selected element on plain Return or
+  keypad Enter (`MenuOutlineView.keyDown`, `isPlainReturn`,
+  `itemForReturnKey`), and `resignsFocusOnOutsideClick()` installs a local
+  left-mouse-down monitor (while the outline is in a window) that clears
+  the first responder when the focused outline sees a click outside its
+  scroll view; the event always passes through, so a clicked text field
+  still takes focus. Covered by
+  `Tests/OutlineViewKitTests/MenuOutlineViewKeyboardTests`.
 - OutlineViewController.swift: instantiates `MenuOutlineView` instead of
   `NSOutlineView`. Selection sync: `changeSelectedItem(to:)` keeps the
   highlight on the bound element. A new selection expands its collapsed
@@ -27,7 +35,8 @@ Local changes, each marked with a `Local edit (see VENDORED.md)` comment:
   `isApplyingSelection` so none of it echoes back as a user selection.
   Covered by `Tests/OutlineViewKitTests/OutlineViewSelectionTests`.
 - OutlineView.swift: stores/plumbs `contextMenuProvider`,
-  `quietRowSelectionEnabled`, `selectionFilter`, and `hoverHighlight`.
+  `quietRowSelectionEnabled`, `selectionFilter`, `hoverHighlight`,
+  `returnKeyAction`, and `resignsFocusOnOutsideClickEnabled`.
 - OutlineViewDelegate.swift: `quietRowSelection` flag; row views use
   `QuietSelectionRowView` when it is set. `selectionFilter` predicate
   backing `outlineView(_:shouldSelectItem:)`. `hoverHighlight` style
