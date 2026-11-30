@@ -39,12 +39,32 @@ struct SidebarView: View {
         .contextMenu { node in
             contextMenu(for: node)
         }
+        // Finder-style: Return on the focused, selected row opens Rename.
+        // Focus leaves the outline on any click elsewhere, so Return while
+        // typing in the note or after clicking Record never lands here.
+        // Always reports handled, so a refused Return is silent.
+        .onReturnKey { node in
+            let capturing = RecordingController.isCapturing(noteFolderURL: node.url)
+            if Self.allowsReturnRename(node, isCapturing: capturing) {
+                renameText = node.name
+                renameTarget = node
+            }
+            return true
+        }
+        .resignsFocusOnOutsideClick()
         .renameAlert(isPresented: renameAlertPresented, name: $renameText) { name in
             if let target = renameTarget {
                 model.rename(target.url, to: name)
             }
             renameTarget = nil
         }
+    }
+
+    /// Whether Return may open Rename for `node`. Folders aren't selectable
+    /// (they toggle on click), and a recording note refuses: renaming moves
+    /// its folder out from under the live recorder.
+    nonisolated static func allowsReturnRename(_ node: FileTreeNode, isCapturing: Bool) -> Bool {
+        node.kind != .folder && !isCapturing
     }
 
     private var selectedNode: Binding<FileTreeNode?> {
