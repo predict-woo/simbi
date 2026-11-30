@@ -226,7 +226,9 @@ struct NoteDetailPane: View {
             // The skeleton swap happens inside the click's own update, so
             // the frame the click produces never shows the previous note.
             .onChange(of: model.selection) {
-                opener.beginSelecting(model.selectedNode)
+                // The sidebar records whether a key press moved the
+                // selection; selections made in code never count as one.
+                opener.beginSelecting(model.selectedNode, viaKeyboard: model.selectionViaKeyboard)
             }
             // `.task(id:)` cancels the previous open on every selection
             // change, so rapid clicking only ever builds the last note.

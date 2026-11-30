@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import SimbiKit
@@ -32,13 +33,46 @@ final class NoteOpenCoordinator {
 
     private(set) var phase: Phase = .none
 
+    /// How long a selection must stay put before its note is built. A
+    /// click is usually the final destination; keyboard navigation taps
+    /// through notes ~120–200 ms apart, so it waits for a real pause:
+    /// otherwise every note passed starts building and the next key press
+    /// stalls on that build or its teardown.
+    static let clickSettle: Duration = .milliseconds(80)
+    static let keyboardSettle: Duration = .milliseconds(250)
+
+    /// Whether `event` (the event being handled when the selection
+    /// changed) is a key press: arrow keys and type-select move the
+    /// sidebar selection from `keyDown`.
+    nonisolated static func isKeyboardDriven(_ event: NSEvent?) -> Bool {
+        event?.type == .keyDown
+    }
+
+    /// While a navigation key is still held when a keyboard selection's
+    /// settle ends, keep waiting in steps of this. Key repeat starts only
+    /// after the system's initial delay (often longer than
+    /// `keyboardSettle`), so without this the first note of a held-key run
+    /// would build and the first repeat would stall on tearing it down.
+    static let heldKeyRecheck: Duration = .milliseconds(50)
+
+    /// Whether a key that moves the sidebar selection when held (up/down
+    /// arrow, page up/down, home/end) is physically down right now.
+    nonisolated static func isNavigationKeyDown() -> Bool {
+        let keys: [CGKeyCode] = [126, 125, 116, 121, 115, 119]
+        return keys.contains { CGEventSource.keyState(.combinedSessionState, key: $0) }
+    }
+
+    /// Whether the selection being opened came from the keyboard.
+    private var pendingViaKeyboard = false
+
     /// The open (or opening) note's file identity: a selection that moves
     /// to a new path with the same identity is a rename/move, not a switch.
     private var openFileIdentifier: Data?
 
     private let load: @Sendable (URL) async -> NoteOpenSnapshot
-    private let settle: @MainActor () async throws -> Void
+    private let settle: @MainActor (Duration) async throws -> Void
     private let nextTurn: @MainActor () async -> Void
+    private let navigationKeyHeld: @MainActor () -> Bool
 
     /// The defaults are production behavior; tests inject gates.
     /// `nextTurn` sleeps a millisecond so the run loop goes idle once
@@ -47,16 +81,19 @@ final class NoteOpenCoordinator {
         load: @escaping @Sendable (URL) async -> NoteOpenSnapshot = { url in
             await NoteOpenSnapshot.load(noteFolderURL: url)
         },
-        settle: @escaping @MainActor () async throws -> Void = {
-            try await Task.sleep(for: .milliseconds(80))
+        settle: @escaping @MainActor (Duration) async throws -> Void = { duration in
+            try await Task.sleep(for: duration)
         },
         nextTurn: @escaping @MainActor () async -> Void = {
             try? await Task.sleep(for: .milliseconds(1))
-        }
+        },
+        navigationKeyHeld: @escaping @MainActor () -> Bool = NoteOpenCoordinator
+            .isNavigationKeyDown
     ) {
         self.load = load
         self.settle = settle
         self.nextTurn = nextTurn
+        self.navigationKeyHeld = navigationKeyHeld
     }
 
     /// The synchronous half of a selection change: swaps the pane to the
@@ -65,7 +102,7 @@ final class NoteOpenCoordinator {
     /// update, so the frame the click produces never shows the previous
     /// note; a `.task(id:)` body only runs after that frame is committed.
     /// Idempotent: `select(_:)` calls it again before doing the async work.
-    func beginSelecting(_ node: FileTreeNode?) {
+    func beginSelecting(_ node: FileTreeNode?, viaKeyboard: Bool = false) {
         guard let node, node.kind == .note else {
             phase = .none
             openFileIdentifier = nil
@@ -80,6 +117,7 @@ final class NoteOpenCoordinator {
         }
         phase = .loading(url: node.url)
         openFileIdentifier = node.fileIdentifier
+        pendingViaKeyboard = viaKeyboard
     }
 
     /// Drives the pane for a new sidebar selection. Called from the pane's
@@ -115,7 +153,12 @@ final class NoteOpenCoordinator {
 
         let load = self.load
         async let loaded = load(url)
-        let settled = (try? await settle()) != nil
+        let viaKeyboard = pendingViaKeyboard
+        var settled =
+            (try? await settle(viaKeyboard ? Self.keyboardSettle : Self.clickSettle)) != nil
+        while viaKeyboard, settled, !Task.isCancelled, navigationKeyHeld() {
+            settled = (try? await settle(Self.heldKeyRecheck)) != nil
+        }
         let snapshot = await loaded
         guard settled, !Task.isCancelled else { return }
         phase = .open(url: url, snapshot: snapshot, transcriptListReady: false)

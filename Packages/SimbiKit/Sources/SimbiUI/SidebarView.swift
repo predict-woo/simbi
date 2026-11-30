@@ -70,7 +70,12 @@ struct SidebarView: View {
     private var selectedNode: Binding<FileTreeNode?> {
         Binding(
             get: { model.selectedNode },
-            set: { model.selection = $0?.url }
+            // Runs inside the outline view's key or mouse handling, so the
+            // current event says whether a key press moved the selection.
+            set: {
+                model.selectFromSidebar(
+                    $0?.url, viaKeyboard: NoteOpenCoordinator.isKeyboardDriven(NSApp.currentEvent))
+            }
         )
     }
 

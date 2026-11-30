@@ -14,12 +14,30 @@ public final class FileTreeModel {
     public var selection: URL? {
         didSet {
             guard selection != oldValue else { return }
+            selectionViaKeyboard = nextSelectionViaKeyboard
             selectedFileIdentifier = selection.flatMap {
                 FileTreeNode.find($0, in: nodes)?.fileIdentifier ?? Self.fileIdentifier(at: $0)
             }
         }
     }
     public private(set) var bootstrapError: Error?
+
+    /// Whether the current selection came from a key press in the sidebar
+    /// (arrow keys, type-select), so the note view can wait for a pause
+    /// before building it. Only `selectFromSidebar` sets it; any selection
+    /// made in code (a new note, a rename) clears it. AppKit's
+    /// `currentEvent` can't be asked later: it stays the last event
+    /// received, e.g. the Return that confirmed the New Note prompt.
+    public private(set) var selectionViaKeyboard = false
+    private var nextSelectionViaKeyboard = false
+
+    /// The sidebar's selection binding: called inside the outline view's
+    /// own key or mouse handling, where the event origin is known.
+    public func selectFromSidebar(_ url: URL?, viaKeyboard: Bool) {
+        nextSelectionViaKeyboard = viaKeyboard
+        selection = url
+        nextSelectionViaKeyboard = false
+    }
 
     private var watcher: FileTreeWatcher?
     private var selectedFileIdentifier: Data?

@@ -79,7 +79,7 @@ struct NoteOpenCoordinatorTests {
                 await loadGate.wait()
                 return .empty
             },
-            settle: {}, nextTurn: {})
+            settle: { _ in }, nextTurn: {})
 
         let task = Task { await coordinator.select(a) }
         await Task.yield()
@@ -93,7 +93,7 @@ struct NoteOpenCoordinatorTests {
     func noteOpensInTwoStages() async {
         let turnGate = Gate()
         let coordinator = NoteOpenCoordinator(
-            load: immediate(LoadLog()), settle: {}, nextTurn: { await turnGate.wait() })
+            load: immediate(LoadLog()), settle: { _ in }, nextTurn: { await turnGate.wait() })
 
         let task = Task { await coordinator.select(a) }
         await until { coordinator.phase != .loading(url: a.url) && coordinator.phase != .none }
@@ -109,7 +109,7 @@ struct NoteOpenCoordinatorTests {
         let settleGate = Gate()
         let log = LoadLog()
         let coordinator = NoteOpenCoordinator(
-            load: immediate(log), settle: { await settleGate.wait() }, nextTurn: {})
+            load: immediate(log), settle: { _ in await settleGate.wait() }, nextTurn: {})
 
         let task = Task { await coordinator.select(a) }
         await until { await log.urls == [a.url] }
@@ -127,7 +127,7 @@ struct NoteOpenCoordinatorTests {
         var builds: [NoteOpenCoordinator.Phase] = []
         var coordinator: NoteOpenCoordinator!
         coordinator = NoteOpenCoordinator(
-            load: immediate(LoadLog()), settle: { await settleGate.wait() },
+            load: immediate(LoadLog()), settle: { _ in await settleGate.wait() },
             nextTurn: { builds.append(coordinator.phase) })
 
         let first = Task { await coordinator.select(a) }
@@ -156,7 +156,7 @@ struct NoteOpenCoordinatorTests {
                 if url.lastPathComponent == "B" { await loadGateB.wait() }
                 return .empty
             },
-            settle: {}, nextTurn: { await turnGate.wait() })
+            settle: { _ in }, nextTurn: { await turnGate.wait() })
 
         let first = Task { await coordinator.select(a) }
         await until {
@@ -184,7 +184,7 @@ struct NoteOpenCoordinatorTests {
                 if url == renamed.url { await renameGate.wait() }
                 return .empty
             },
-            settle: {}, nextTurn: {})
+            settle: { _ in }, nextTurn: {})
         await coordinator.select(a)
 
         let task = Task { await coordinator.select(renamed) }
@@ -199,7 +199,7 @@ struct NoteOpenCoordinatorTests {
 
     @Test("selecting a folder or nothing closes the note")
     func nonNoteSelectionCloses() async {
-        let coordinator = NoteOpenCoordinator(load: immediate(LoadLog()), settle: {}, nextTurn: {})
+        let coordinator = NoteOpenCoordinator(load: immediate(LoadLog()), settle: { _ in }, nextTurn: {})
         await coordinator.select(a)
 
         await coordinator.select(Self.node("Folder", id: 9, kind: .folder))
@@ -213,7 +213,7 @@ struct NoteOpenCoordinatorTests {
     @Test("reselecting the open note doesn't reload it")
     func reselectingOpenNoteIsNoOp() async {
         let log = LoadLog()
-        let coordinator = NoteOpenCoordinator(load: immediate(log), settle: {}, nextTurn: {})
+        let coordinator = NoteOpenCoordinator(load: immediate(log), settle: { _ in }, nextTurn: {})
         await coordinator.select(a)
 
         await coordinator.select(a)
@@ -232,7 +232,7 @@ struct NoteOpenCoordinatorTests {
                 if isFirst { await firstLoad.wait() }
                 return .empty
             },
-            settle: {}, nextTurn: {})
+            settle: { _ in }, nextTurn: {})
 
         let cancelled = Task { await coordinator.select(a) }
         await until { await log.urls == [a.url] }
@@ -244,6 +244,79 @@ struct NoteOpenCoordinatorTests {
         await coordinator.select(a)
 
         #expect(coordinator.phase == .open(url: a.url, snapshot: .empty, transcriptListReady: true))
+    }
+
+    @Test("a keyboard-driven selection waits longer before building")
+    func keyboardSelectionSettlesLonger() async {
+        var settles: [Duration] = []
+        let coordinator = NoteOpenCoordinator(
+            load: immediate(LoadLog()), settle: { settles.append($0) }, nextTurn: {})
+
+        coordinator.beginSelecting(a, viaKeyboard: true)
+        await coordinator.select(a)
+
+        #expect(settles == [NoteOpenCoordinator.keyboardSettle])
+    }
+
+    @Test("a click after keyboard navigation gets the short settle again")
+    func clickAfterKeyboardSettlesShort() async {
+        var settles: [Duration] = []
+        let coordinator = NoteOpenCoordinator(
+            load: immediate(LoadLog()), settle: { settles.append($0) }, nextTurn: {})
+        coordinator.beginSelecting(a, viaKeyboard: true)
+        await coordinator.select(a)
+
+        coordinator.beginSelecting(b)
+        await coordinator.select(b)
+
+        #expect(settles == [NoteOpenCoordinator.keyboardSettle, NoteOpenCoordinator.clickSettle])
+    }
+
+    @Test("a held arrow key keeps a keyboard selection waiting until it's released")
+    func heldKeyKeepsWaiting() async {
+        var settles: [Duration] = []
+        var held = [true, true, false]
+        let coordinator = NoteOpenCoordinator(
+            load: immediate(LoadLog()), settle: { settles.append($0) }, nextTurn: {},
+            navigationKeyHeld: { held.isEmpty ? false : held.removeFirst() })
+
+        coordinator.beginSelecting(a, viaKeyboard: true)
+        await coordinator.select(a)
+
+        #expect(
+            settles == [
+                NoteOpenCoordinator.keyboardSettle, NoteOpenCoordinator.heldKeyRecheck,
+                NoteOpenCoordinator.heldKeyRecheck,
+            ])
+        #expect(coordinator.phase == .open(url: a.url, snapshot: .empty, transcriptListReady: true))
+    }
+
+    @Test("a click never waits on held keys")
+    func clickIgnoresHeldKeys() async {
+        var settles: [Duration] = []
+        let coordinator = NoteOpenCoordinator(
+            load: immediate(LoadLog()), settle: { settles.append($0) }, nextTurn: {},
+            navigationKeyHeld: { true })
+
+        coordinator.beginSelecting(a)
+        await coordinator.select(a)
+
+        #expect(settles == [NoteOpenCoordinator.clickSettle])
+    }
+
+    @Test("only key events count as keyboard-driven")
+    func isKeyboardDrivenRecognizesKeyEvents() {
+        let key = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+            context: nil, characters: "\u{F701}", charactersIgnoringModifiers: "\u{F701}",
+            isARepeat: false, keyCode: 125)
+        let click = NSEvent.mouseEvent(
+            with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+
+        #expect(NoteOpenCoordinator.isKeyboardDriven(key))
+        #expect(!NoteOpenCoordinator.isKeyboardDriven(click))
+        #expect(!NoteOpenCoordinator.isKeyboardDriven(nil))
     }
 
     @Test("switching away from a note saves its unsaved edits")
