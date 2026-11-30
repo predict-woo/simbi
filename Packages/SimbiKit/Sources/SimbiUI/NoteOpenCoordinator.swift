@@ -48,8 +48,22 @@ final class NoteOpenCoordinator {
         event?.type == .keyDown
     }
 
-    /// The settle chosen for the selection being opened, by its origin.
-    private var pendingSettle: Duration = NoteOpenCoordinator.clickSettle
+    /// While a navigation key is still held when a keyboard selection's
+    /// settle ends, keep waiting in steps of this. Key repeat starts only
+    /// after the system's initial delay (often longer than
+    /// `keyboardSettle`), so without this the first note of a held-key run
+    /// would build and the first repeat would stall on tearing it down.
+    static let heldKeyRecheck: Duration = .milliseconds(50)
+
+    /// Whether a key that moves the sidebar selection when held (up/down
+    /// arrow, page up/down, home/end) is physically down right now.
+    nonisolated static func isNavigationKeyDown() -> Bool {
+        let keys: [CGKeyCode] = [126, 125, 116, 121, 115, 119]
+        return keys.contains { CGEventSource.keyState(.combinedSessionState, key: $0) }
+    }
+
+    /// Whether the selection being opened came from the keyboard.
+    private var pendingViaKeyboard = false
 
     /// The open (or opening) note's file identity: a selection that moves
     /// to a new path with the same identity is a rename/move, not a switch.
@@ -58,6 +72,7 @@ final class NoteOpenCoordinator {
     private let load: @Sendable (URL) async -> NoteOpenSnapshot
     private let settle: @MainActor (Duration) async throws -> Void
     private let nextTurn: @MainActor () async -> Void
+    private let navigationKeyHeld: @MainActor () -> Bool
 
     /// The defaults are production behavior; tests inject gates.
     /// `nextTurn` sleeps a millisecond so the run loop goes idle once
@@ -71,11 +86,14 @@ final class NoteOpenCoordinator {
         },
         nextTurn: @escaping @MainActor () async -> Void = {
             try? await Task.sleep(for: .milliseconds(1))
-        }
+        },
+        navigationKeyHeld: @escaping @MainActor () -> Bool = NoteOpenCoordinator
+            .isNavigationKeyDown
     ) {
         self.load = load
         self.settle = settle
         self.nextTurn = nextTurn
+        self.navigationKeyHeld = navigationKeyHeld
     }
 
     /// The synchronous half of a selection change: swaps the pane to the
@@ -99,7 +117,7 @@ final class NoteOpenCoordinator {
         }
         phase = .loading(url: node.url)
         openFileIdentifier = node.fileIdentifier
-        pendingSettle = viaKeyboard ? Self.keyboardSettle : Self.clickSettle
+        pendingViaKeyboard = viaKeyboard
     }
 
     /// Drives the pane for a new sidebar selection. Called from the pane's
@@ -135,7 +153,12 @@ final class NoteOpenCoordinator {
 
         let load = self.load
         async let loaded = load(url)
-        let settled = (try? await settle(pendingSettle)) != nil
+        let viaKeyboard = pendingViaKeyboard
+        var settled =
+            (try? await settle(viaKeyboard ? Self.keyboardSettle : Self.clickSettle)) != nil
+        while viaKeyboard, settled, !Task.isCancelled, navigationKeyHeld() {
+            settled = (try? await settle(Self.heldKeyRecheck)) != nil
+        }
         let snapshot = await loaded
         guard settled, !Task.isCancelled else { return }
         phase = .open(url: url, snapshot: snapshot, transcriptListReady: false)

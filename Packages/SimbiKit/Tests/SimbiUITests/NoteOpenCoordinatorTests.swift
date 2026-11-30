@@ -272,6 +272,38 @@ struct NoteOpenCoordinatorTests {
         #expect(settles == [NoteOpenCoordinator.keyboardSettle, NoteOpenCoordinator.clickSettle])
     }
 
+    @Test("a held arrow key keeps a keyboard selection waiting until it's released")
+    func heldKeyKeepsWaiting() async {
+        var settles: [Duration] = []
+        var held = [true, true, false]
+        let coordinator = NoteOpenCoordinator(
+            load: immediate(LoadLog()), settle: { settles.append($0) }, nextTurn: {},
+            navigationKeyHeld: { held.isEmpty ? false : held.removeFirst() })
+
+        coordinator.beginSelecting(a, viaKeyboard: true)
+        await coordinator.select(a)
+
+        #expect(
+            settles == [
+                NoteOpenCoordinator.keyboardSettle, NoteOpenCoordinator.heldKeyRecheck,
+                NoteOpenCoordinator.heldKeyRecheck,
+            ])
+        #expect(coordinator.phase == .open(url: a.url, snapshot: .empty, transcriptListReady: true))
+    }
+
+    @Test("a click never waits on held keys")
+    func clickIgnoresHeldKeys() async {
+        var settles: [Duration] = []
+        let coordinator = NoteOpenCoordinator(
+            load: immediate(LoadLog()), settle: { settles.append($0) }, nextTurn: {},
+            navigationKeyHeld: { true })
+
+        coordinator.beginSelecting(a)
+        await coordinator.select(a)
+
+        #expect(settles == [NoteOpenCoordinator.clickSettle])
+    }
+
     @Test("only key events count as keyboard-driven")
     func isKeyboardDrivenRecognizesKeyEvents() {
         let key = NSEvent.keyEvent(
