@@ -109,6 +109,11 @@ struct TranscriptView: View {
     var onUploadAudio: (() -> Void)? = nil
     /// A failed upload's message, shown under the empty-state caption.
     var uploadError: String? = nil
+    /// False during a note's first build stage: the cue list (one row per
+    /// cue, the costliest piece on long meetings) shows skeleton rows and
+    /// arrives a run-loop turn later, so a sidebar click is never stuck
+    /// behind it.
+    var listReady: Bool = true
 
     @State private var flashedRow: Int?
     @State private var renameTarget: RenameTarget?
@@ -138,7 +143,9 @@ struct TranscriptView: View {
 
     var body: some View {
         Group {
-            if let document = model.document, !document.entries.isEmpty {
+            if let document = model.document, !document.entries.isEmpty, !listReady {
+                TranscriptSkeleton()
+            } else if let document = model.document, !document.entries.isEmpty {
                 let activeRow = activeRow(in: document.entries)
                 let speakerSlots = Design.speakerSlots(names: speakers(in: document.entries))
                 ScrollViewReader { proxy in

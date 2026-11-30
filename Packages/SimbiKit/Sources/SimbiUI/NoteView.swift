@@ -4,7 +4,6 @@ import Foundation
 import Observation
 import SimbiAudio
 import SimbiKit
-import SplitViewKit
 import SwiftUI
 
 /// The note view: title, `note.md` editor, recording controls and the live
@@ -30,13 +29,35 @@ struct NoteView: View {
     /// sidebar order and selection follow the folder to its new URL.
     let renameNote: (String) -> Void
 
+    /// First build stage when false: the transcript's cue list shows
+    /// skeleton rows and arrives a run-loop turn later
+    /// (fast-note-switching spec).
+    let transcriptListReady: Bool
+
+    /// Reads the note synchronously; the root view opens notes through
+    /// `NoteOpenCoordinator` and the snapshot initializer instead.
     init(noteFolderURL: URL, renameNote: @escaping (String) -> Void) {
+        self.init(
+            noteFolderURL: noteFolderURL,
+            snapshot: NoteOpenSnapshot.read(noteFolderURL: noteFolderURL),
+            transcriptListReady: true, renameNote: renameNote)
+    }
+
+    /// Starts every disk-backed model from `snapshot` (read off the main
+    /// thread), so building the view does no file I/O or VTT parsing.
+    init(
+        noteFolderURL: URL, snapshot: NoteOpenSnapshot, transcriptListReady: Bool,
+        renameNote: @escaping (String) -> Void
+    ) {
         self.noteFolderURL = noteFolderURL
+        self.transcriptListReady = transcriptListReady
         self._document = State(
             initialValue: AutosavingDocument(
-                fileURL: noteFolderURL.appending(path: FileTreeScanner.noteMarkerName)))
+                fileURL: noteFolderURL.appending(path: FileTreeScanner.noteMarkerName),
+                preloaded: snapshot.note))
         self._recorder = State(initialValue: RecordingController.shared(noteFolderURL: noteFolderURL))
-        self._transcript = State(initialValue: TranscriptModel(noteFolderURL: noteFolderURL))
+        self._transcript = State(
+            initialValue: TranscriptModel(noteFolderURL: noteFolderURL, preloaded: snapshot.transcript))
         self._files = State(initialValue: FilesModel.shared(noteFolderURL: noteFolderURL))
         // Created on note open so a relaunch mid-import recovers (rollback
         // or background resume) without waiting for a files/ refresh.
@@ -47,158 +68,117 @@ struct NoteView: View {
             initialValue: TitleController.shared(noteFolderURL: noteFolderURL))
         self._aiDocument = State(
             initialValue: AutosavingDocument(
-                fileURL: NoteLayout.summaryURL(noteFolder: noteFolderURL)))
+                fileURL: NoteLayout.summaryURL(noteFolder: noteFolderURL),
+                preloaded: snapshot.summary))
         self.renameNote = renameNote
     }
 
-    /// Pane floors in points (converted to fractions for SplitViewKit) and
-    /// the initial divider position, matching the old 560/380 ideal split.
-    private static let editorMinWidth: CGFloat = 260
-    private static let transcriptMinWidth: CGFloat = 220
-    private static let initialEditorFraction: CGFloat = 0.6
-
-    /// The divider position, shared by every NoteView for the app
-    /// session so the ratio survives note switches (spec
-    /// 2026-08-11-shared-split-ratio). One stable instance is also what
-    /// SplitViewKit needs: it resets its internal fraction whenever the
-    /// holder's value changes between renders, so a holder rebuilt per
-    /// view (the old @State) snapped the divider back to 0.6 on every
-    /// note switch. Session-only by design — never persisted.
-    @MainActor private static let sharedSplitFraction = FractionHolder(
-        NoteView.initialEditorFraction)
-
     var body: some View {
-        // Vendored SplitViewKit (pure SwiftUI), not HSplitView: the
-        // macOS 26 NSSplitView bridge pins the window minimum at a bogus
-        // constant, draws its divider through the glass titlebar, and
-        // detaches from the trailing edge when the window shrinks after
-        // a divider drag. See Sources/SplitViewKit/VENDORED.md. The
-        // GeometryReader converts the pane floors (in points) to the
-        // fractions SplitViewKit expects; the 481 floor keeps the
-        // fractions sane before layout settles.
-        GeometryReader { geo in
-            let width = max(geo.size.width, 481)
-            HSplit(left: { editorPane }, right: { transcriptPane })
-                .fraction(Self.sharedSplitFraction)
-                .constraints(
-                    minPFraction: Self.editorMinWidth / width,
-                    minSFraction: Self.transcriptMinWidth / width
-                )
-                .styling(color: .hairline, inset: 0, visibleThickness: 1, invisibleThickness: 9)
-        }
-        // The rule under the glass toolbar, tucked 1pt up so it coincides
-        // with the titlebar scroll pocket's own bottom hairline. Content at
-        // the top edge keeps that pocket alive; drawing our rule in the
-        // same spot means exactly one 1pt line renders whether the pocket
-        // is present (its line, ours behind the backdrop) or not (ours).
-        .overlay(alignment: .top) {
-            Hairline().offset(y: -1)
-        }
-        .frame(minWidth: 480)
-        .navigationTitle(noteFolderURL.lastPathComponent)
-        // Clicking the toolbar title opens the same rename dialog as the
-        // sidebar's context menu. SwiftUI's binding navigationTitle is
-        // documented to make the title editable but does nothing on macOS,
-        // and replacing the title item wrecks the toolbar's flexible
-        // layout — so an AppKit click hook on the title view it is.
-        .background(
-            ToolbarTitleClickCatcher {
-                renameText = noteFolderURL.lastPathComponent
-                renameDialogShown = true
-            }
-        )
-        .renameAlert(isPresented: $renameDialogShown, name: $renameText) { name in
-            renameNote(name)
-        }
-        .toolbar {
-            ToolbarItem {
-                chatButton
-            }
-            ToolbarItem {
-                // Opening the folder itself (not selecting it in its
-                // parent) lands Finder inside the note's contents. Lives
-                // here, not in the root toolbar, so it exists only while
-                // a note is open (same as the chat button).
-                Button("Show in Finder", systemImage: "folder") {
-                    NSWorkspace.shared.open(noteFolderURL)
+        NoteSplit(editor: { editorPane }, transcript: { transcriptPane })
+            .navigationTitle(noteFolderURL.lastPathComponent)
+            // Clicking the toolbar title opens the same rename dialog as the
+            // sidebar's context menu. SwiftUI's binding navigationTitle is
+            // documented to make the title editable but does nothing on macOS,
+            // and replacing the title item wrecks the toolbar's flexible
+            // layout — so an AppKit click hook on the title view it is.
+            .background(
+                ToolbarTitleClickCatcher {
+                    renameText = noteFolderURL.lastPathComponent
+                    renameDialogShown = true
                 }
-                .help("Show this note's files in Finder")
+            )
+            .renameAlert(isPresented: $renameDialogShown, name: $renameText) { name in
+                renameNote(name)
             }
-        }
-        .onChange(of: document.text) {
-            document.scheduleAutosave()
-        }
-        .onChange(of: aiDocument.text) {
-            aiDocument.scheduleAutosave()
-        }
-        .onAppear {
-            // Both controllers are app-lifetime; reassigning is idempotent.
-            recorder.onRecordingStopped = { [weak summary, weak titleController] in
-                summary?.recordingDidStop()
-                titleController?.recordingDidStop()
+            .toolbar {
+                ToolbarItem {
+                    chatButton
+                }
+                ToolbarItem {
+                    // Opening the folder itself (not selecting it in its
+                    // parent) lands Finder inside the note's contents. Lives
+                    // here, not in the root toolbar, so it exists only while
+                    // a note is open (same as the chat button).
+                    Button("Show in Finder", systemImage: "folder") {
+                        NSWorkspace.shared.open(noteFolderURL)
+                    }
+                    .help("Show this note's files in Finder")
+                }
             }
-            // A finished import is a finished recording as far as AI notes
-            // and auto-titling are concerned — same triggers, same gating
-            // (both controllers check their own settings internally).
-            importer.onImportFinished = { [weak summary, weak titleController] in
-                summary?.recordingDidStop()
-                titleController?.recordingDidStop()
+            .onChange(of: document.text) {
+                document.scheduleAutosave()
             }
-            titleController.renameNote = renameNote
-            // All three controllers are app-lifetime singletons for this
-            // note, so capturing them here stays valid across view
-            // recreation; the auto-rename waits for both to finish.
-            titleController.noteIsQuiet = { [recorder, summary] in
-                TitleController.isQuiet(
-                    fixerStatus: recorder.fixerActivity.status,
-                    summaryWorking: summary.status == .working)
+            .onChange(of: aiDocument.text) {
+                aiDocument.scheduleAutosave()
             }
-            // Whatever triggers a generation (stop hook, regenerate, Try
-            // Again), the controller flushes this view's debounced
-            // autosaves before reading disk. Weak: once the view is gone
-            // its documents were flushed by onDisappear, and the next
-            // NoteView reassigns the hook with its own documents.
-            summary.flushEditorsBeforeGenerate = { [weak document, weak aiDocument] in
-                document?.saveNow()
-                aiDocument?.saveNow()
+            .onAppear {
+                // Both controllers are app-lifetime; reassigning is idempotent.
+                recorder.onRecordingStopped = { [weak summary, weak titleController] in
+                    summary?.recordingDidStop()
+                    titleController?.recordingDidStop()
+                }
+                // A finished import is a finished recording as far as AI notes
+                // and auto-titling are concerned — same triggers, same gating
+                // (both controllers check their own settings internally).
+                importer.onImportFinished = { [weak summary, weak titleController] in
+                    summary?.recordingDidStop()
+                    titleController?.recordingDidStop()
+                }
+                titleController.renameNote = renameNote
+                // All three controllers are app-lifetime singletons for this
+                // note, so capturing them here stays valid across view
+                // recreation; the auto-rename waits for both to finish.
+                titleController.noteIsQuiet = { [recorder, summary] in
+                    TitleController.isQuiet(
+                        fixerStatus: recorder.fixerActivity.status,
+                        summaryWorking: summary.status == .working)
+                }
+                // Whatever triggers a generation (stop hook, regenerate, Try
+                // Again), the controller flushes this view's debounced
+                // autosaves before reading disk. Weak: once the view is gone
+                // its documents were flushed by onDisappear, and the next
+                // NoteView reassigns the hook with its own documents.
+                summary.flushEditorsBeforeGenerate = { [weak document, weak aiDocument] in
+                    document?.saveNow()
+                    aiDocument?.saveNow()
+                }
+                // Opening a note that already has AI notes lands on them
+                // (spec §4) — unless a recording is underway.
+                if summary.summaryExists && recorder.status == .idle {
+                    selectedTab = .aiNotes
+                }
             }
-            // Opening a note that already has AI notes lands on them
-            // (spec §4) — unless a recording is underway.
-            if summary.summaryExists && recorder.status == .idle {
-                selectedTab = .aiNotes
+            // Starting a recording silences playback (speakers → mic feedback)
+            // and forces My Notes — that's where live note-taking happens.
+            .onChange(of: recorder.status) { _, status in
+                if status != .idle {
+                    playback.pause()
+                }
+                if status == .recording {
+                    selectedTab = .myNotes
+                }
             }
-        }
-        // Starting a recording silences playback (speakers → mic feedback)
-        // and forces My Notes — that's where live note-taking happens.
-        .onChange(of: recorder.status) { _, status in
-            if status != .idle {
-                playback.pause()
+            // A generation starting pulls the AI Notes tab forward (spec §4).
+            .onChange(of: summary.status) { _, status in
+                if status == .working {
+                    selectedTab = .aiNotes
+                }
             }
-            if status == .recording {
-                selectedTab = .myNotes
+            .onChange(of: summary.generationCount) {
+                // The summarizer thread just rewrote summary.md on disk;
+                // force an immediate refresh in addition to the live document's
+                // coalesced watcher. Safe: the editor is hit-disabled while working.
+                aiDocument.refreshFromDisk()
             }
-        }
-        // A generation starting pulls the AI Notes tab forward (spec §4).
-        .onChange(of: summary.status) { _, status in
-            if status == .working {
-                selectedTab = .aiNotes
+            // Recording deliberately continues if the view goes away (the
+            // controller is shared per note); only the Stop button ends it.
+            // Playback is view-local and does stop.
+            .onDisappear {
+                document.saveNow()
+                aiDocument.saveNow()
+                summary.clearFailureOnClose()
+                playback.stop()
             }
-        }
-        .onChange(of: summary.generationCount) {
-            // The summarizer thread just rewrote summary.md on disk;
-            // force an immediate refresh in addition to the live document's
-            // coalesced watcher. Safe: the editor is hit-disabled while working.
-            aiDocument.refreshFromDisk()
-        }
-        // Recording deliberately continues if the view goes away (the
-        // controller is shared per note); only the Stop button ends it.
-        // Playback is view-local and does stop.
-        .onDisappear {
-            document.saveNow()
-            aiDocument.saveNow()
-            summary.clearFailureOnClose()
-            playback.stop()
-        }
     }
 
     /// Spec §4: the strip exists once AI notes exist, are being generated,
@@ -440,7 +420,8 @@ struct NoteView: View {
                 },
                 flash: transcriptFlash,
                 onUploadAudio: canUploadAudio ? { uploadPickerShown = true } : nil,
-                uploadError: uploadErrorMessage
+                uploadError: uploadErrorMessage,
+                listReady: transcriptListReady
             )
             .fileImporter(
                 isPresented: $uploadPickerShown,
