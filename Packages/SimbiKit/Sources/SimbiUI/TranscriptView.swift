@@ -17,9 +17,44 @@ final class TranscriptModel {
     private let fileURL: URL
     private var watcher: FileTreeWatcher?
 
+    /// The transcript as parsed off the main thread at note open
+    /// (`NoteOpenSnapshot`), plus the file stamp it was read at.
+    struct Preload: Equatable, Sendable {
+        /// Nil when the file is missing or doesn't parse.
+        let document: VTTDocument?
+        let stamp: FileStamp?
+
+        /// Stamp first, then contents: a write racing the read leaves the
+        /// stamp stale (forcing a re-read), never falsely fresh.
+        nonisolated static func read(noteFolderURL: URL) -> Preload {
+            let url = VTT.fileURL(noteFolder: noteFolderURL)
+            let stamp = FileStamp.current(at: url)
+            let document = (try? String(contentsOf: url, encoding: .utf8))
+                .flatMap { try? VTTParser.parse($0) }
+            return Preload(document: document, stamp: stamp)
+        }
+    }
+
     init(noteFolderURL: URL) {
         self.fileURL = VTT.fileURL(noteFolder: noteFolderURL)
         refresh()
+        startWatching(noteFolderURL)
+    }
+
+    /// Starts from the transcript parsed off the main thread at note open;
+    /// if the file changed since (a live recording appending cues), re-reads
+    /// it instead, so nothing between the read and the watcher is lost.
+    init(noteFolderURL: URL, preloaded: Preload) {
+        self.fileURL = VTT.fileURL(noteFolder: noteFolderURL)
+        if FileStamp.current(at: fileURL) == preloaded.stamp {
+            document = preloaded.document
+        } else {
+            refresh()
+        }
+        startWatching(noteFolderURL)
+    }
+
+    private func startWatching(_ noteFolderURL: URL) {
         // Watch the note folder (the file may not exist yet at note-open).
         watcher = FileTreeWatcher.observing(url: noteFolderURL) { [weak self] in
             self?.refresh()
