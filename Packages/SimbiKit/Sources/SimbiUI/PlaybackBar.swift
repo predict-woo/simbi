@@ -60,6 +60,7 @@ struct PlaybackBar: View {
         .padding(.horizontal, Design.paneInset)
         .padding(.vertical, Design.stripPadding)
         .onAppear { playback.refreshDuration() }
+        .onDisappear { playback.stopRefreshingDuration() }
     }
 
     private var transcriptURL: URL {

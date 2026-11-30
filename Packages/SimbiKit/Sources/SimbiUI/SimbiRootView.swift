@@ -97,11 +97,6 @@ public struct SimbiRootView: View {
         // including older sessions' orphans — even if this session never
         // talks to codex. (No server is spawned by this; that stays lazy.)
         .task { _ = CodexServices.appServer }
-        // `.task(id:)` cancels the previous open on every selection change,
-        // so rapid clicking only ever builds the last-clicked note.
-        .task(id: model.selection) {
-            await opener.select(model.selectedNode)
-        }
         .task {
             model.start()
             // Load the diarizer + VAD models now so Record never waits on
@@ -227,6 +222,21 @@ struct NoteDetailPane: View {
     let model: FileTreeModel
 
     var body: some View {
+        content
+            // The skeleton swap happens inside the click's own update, so
+            // the frame the click produces never shows the previous note.
+            .onChange(of: model.selection) {
+                opener.beginSelecting(model.selectedNode)
+            }
+            // `.task(id:)` cancels the previous open on every selection
+            // change, so rapid clicking only ever builds the last note.
+            .task(id: model.selection) {
+                await opener.select(model.selectedNode)
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         switch opener.phase {
         case .loading(let url):
             NoteSkeletonView(title: url.lastPathComponent)

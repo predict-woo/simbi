@@ -121,6 +121,9 @@ struct NoteSkeletonView: View {
             Divider()
             TranscriptSkeleton()
         }
+        // The real transcript pane's surface, so the pane doesn't change
+        // shade when the note lands.
+        .background(.background.secondary)
     }
 }
 

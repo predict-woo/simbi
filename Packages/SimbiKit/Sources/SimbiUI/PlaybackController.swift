@@ -31,6 +31,9 @@ final class PlaybackController {
     private var playback: AudioPlayback?
     private var tickTask: Task<Void, Never>?
     private var durationTask: Task<Void, Never>?
+    /// True while the player bar is showing the duration: file changes
+    /// (recording stop, import, external replace) then re-measure it.
+    private var durationWanted = false
     private var audioRevision: AudioRevision?
     private var watcher: FileTreeWatcher?
 
@@ -56,6 +59,7 @@ final class PlaybackController {
     /// every note open. A result for a file revision that has since
     /// changed is dropped.
     func refreshDuration() {
+        durationWanted = true
         durationTask?.cancel()
         let revision = audioRevision
         let url = audioURL
@@ -66,6 +70,15 @@ final class PlaybackController {
             self.duration = measured
             self.durationKnown = true
         }
+    }
+
+    /// The player bar went away (e.g. a recording started): stop keeping
+    /// the duration current, so a growing file isn't re-indexed on every
+    /// watcher tick. The next `refreshDuration()` resumes it.
+    func stopRefreshingDuration() {
+        durationWanted = false
+        durationTask?.cancel()
+        durationTask = nil
     }
 
     /// The WebM's timeline length, read off the main thread; 0 when the
@@ -152,7 +165,10 @@ final class PlaybackController {
         durationKnown = false
         audioRevision = latest
         hasAudio = latest != nil
-        if hadPlayback && hasAudio { refreshDuration() }
+        // Opening a note no longer creates a player, so "a player existed"
+        // alone would leave a showing bar's total blank after a recording
+        // stops; a bar that is showing the duration re-measures too.
+        if (hadPlayback || durationWanted) && hasAudio { refreshDuration() }
     }
 
     private func ensurePlayback() throws -> AudioPlayback {

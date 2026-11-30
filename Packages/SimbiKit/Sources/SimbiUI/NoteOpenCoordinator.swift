@@ -59,15 +59,35 @@ final class NoteOpenCoordinator {
         self.nextTurn = nextTurn
     }
 
-    /// Drives the pane for a new sidebar selection. Called from the root
-    /// view's `.task(id:)`, which cancels the previous call on every
-    /// selection change; a cancelled call never touches `phase` again.
-    func select(_ node: FileTreeNode?) async {
+    /// The synchronous half of a selection change: swaps the pane to the
+    /// clicked note's skeleton (or to the no-note placeholder) right away.
+    /// Called from `.onChange(of: selection)`, inside the click's own
+    /// update, so the frame the click produces never shows the previous
+    /// note; a `.task(id:)` body only runs after that frame is committed.
+    /// Idempotent: `select(_:)` calls it again before doing the async work.
+    func beginSelecting(_ node: FileTreeNode?) {
         guard let node, node.kind == .note else {
             phase = .none
             openFileIdentifier = nil
             return
         }
+        if phase.url == node.url { return }
+        if case .open = phase, node.fileIdentifier != nil,
+            node.fileIdentifier == openFileIdentifier
+        {
+            // The open note itself moved: keep it up until it's rebuilt.
+            return
+        }
+        phase = .loading(url: node.url)
+        openFileIdentifier = node.fileIdentifier
+    }
+
+    /// Drives the pane for a new sidebar selection. Called from the pane's
+    /// `.task(id:)`, which cancels the previous call on every selection
+    /// change; a cancelled call never touches `phase` again.
+    func select(_ node: FileTreeNode?) async {
+        beginSelecting(node)
+        guard let node, node.kind == .note else { return }
         let url = node.url
 
         switch phase {
@@ -79,19 +99,20 @@ final class NoteOpenCoordinator {
             guard !Task.isCancelled else { return }
             phase = .open(url: url, snapshot: snapshot, transcriptListReady: true)
             return
-        case .open where node.fileIdentifier != nil && node.fileIdentifier == openFileIdentifier:
-            // The open note itself moved: keep it up until it's rebuilt.
+        case .open:
+            // The open note itself moved (`beginSelecting` kept it up):
+            // rebuild it at its new path without a skeleton.
             let load = self.load
             let snapshot = await load(url)
             guard !Task.isCancelled else { return }
             phase = .open(url: url, snapshot: snapshot, transcriptListReady: true)
             return
-        default:
+        case .loading(let loadingURL) where loadingURL == url:
             break
+        case .loading, .none:
+            return
         }
 
-        phase = .loading(url: url)
-        openFileIdentifier = node.fileIdentifier
         let load = self.load
         async let loaded = load(url)
         let settled = (try? await settle()) != nil
