@@ -17,7 +17,7 @@ enum ThreadViewerServices {
     )
 }
 
-/// Owns the per-thread viewer windows (live-view spec §4): plain AppKit
+/// Owns the per-thread viewer windows: plain AppKit
 /// windows like ChatWindow (macOS 26 scene machinery is hostile to
 /// terminal windows — see ChatWindowManager's doc comment), one window per
 /// thread, no tab grouping. Handles the archive dance for threads that

@@ -1,6 +1,6 @@
 import Foundation
 
-/// The offline sibling of `CutEngine` (media-import spec): turns the
+/// The offline sibling of `CutEngine`: turns the
 /// per-frame records of a whole imported file — one `{vadActive,
 /// dominantSlot}` per 80 ms frame — into a timeline of speaker-attributed
 /// blocks and gap entries. Pure and deterministic: records in, timeline out

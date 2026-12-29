@@ -1,7 +1,7 @@
 import Foundation
 
-/// Bounded wait between a clean pipeline stop and the AI-notes trigger
-/// (AI Notes spec §3): the final cues' transcriptions arrive
+/// Bounded wait between a clean pipeline stop and the AI-notes trigger:
+/// the final cues' transcriptions arrive
 /// asynchronously after `RecordingPipeline.stop()` returns, so the
 /// trigger polls the pipeline's read-only drain flag until every reserved
 /// cue has been rendered to transcript.vtt — or the bound expires.

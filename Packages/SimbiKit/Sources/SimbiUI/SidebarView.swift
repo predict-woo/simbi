@@ -4,7 +4,7 @@ import SimbiKit
 import SwiftUI
 
 /// The file tree over `~/Simbi`. Notes are leaves with a distinct icon;
-/// context menu offers the plain FS operations (SPEC.md §6).
+/// context menu offers the plain FS operations.
 ///
 /// Rendered with the vendored OutlineViewKit (`NSOutlineView`) rather than
 /// SwiftUI `List`/`OutlineGroup`, which on macOS supports neither dragging

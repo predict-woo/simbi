@@ -2,7 +2,7 @@ import Foundation
 
 /// The signed-in Codex account and its remaining usage, read from the
 /// app-server (`account/read` + `account/rateLimits/read`; shapes verified
-/// by live probe, see the 2026-08-12 status-window spec). Parsing is
+/// by live probe on 2026-08-12). Parsing is
 /// resilient the same way `CodexModels.list` is: missing fields degrade to
 /// nil/empty, they never throw.
 public struct CodexAccountStatus: Equatable, Sendable {

@@ -7,7 +7,7 @@ import SimbiKit
 import SwiftUI
 
 /// The note view: title, `note.md` editor, recording controls and the live
-/// transcript pane (SPEC.md §6).
+/// transcript pane.
 struct NoteView: View {
     let noteFolderURL: URL
     @State private var document: AutosavingDocument
@@ -30,8 +30,7 @@ struct NoteView: View {
     let renameNote: (String) -> Void
 
     /// First build stage when false: the transcript's cue list shows
-    /// skeleton rows and arrives a run-loop turn later
-    /// (fast-note-switching spec).
+    /// skeleton rows and arrives a run-loop turn later.
     let transcriptListReady: Bool
 
     /// Starts every disk-backed model from `snapshot` (read off the main
@@ -134,7 +133,7 @@ struct NoteView: View {
                     aiDocument?.saveNow()
                 }
                 // Opening a note that already has AI notes lands on them
-                // (spec §4) — unless a recording is underway.
+                // — unless a recording is underway.
                 if summary.summaryExists && recorder.status == .idle {
                     selectedTab = .aiNotes
                 }
@@ -149,7 +148,7 @@ struct NoteView: View {
                     selectedTab = .myNotes
                 }
             }
-            // A generation starting pulls the AI Notes tab forward (spec §4).
+            // A generation starting pulls the AI Notes tab forward.
             .onChange(of: summary.status) { _, status in
                 if status == .working {
                     selectedTab = .aiNotes
@@ -172,7 +171,7 @@ struct NoteView: View {
             }
     }
 
-    /// Spec §4: the strip exists once AI notes exist, are being generated,
+    /// The strip exists once AI notes exist, are being generated,
     /// or the last attempt failed; never before.
     private var tabStripVisible: Bool {
         Flags.uiPreview || summary.summaryExists || summary.status != .idle
@@ -251,14 +250,14 @@ struct NoteView: View {
         return "Update AI notes from the latest recording"
     }
 
-    /// The AI Notes tab's states (spec §5): a failed banner with retry, the
+    /// The AI Notes tab's states: a failed banner with retry, the
     /// first-generation placeholder, or the summary editor — read-only
     /// while an update is in flight (`allowsHitTesting(false)` is the whole
     /// read-only mechanism: the completion write may replace the text, so
     /// typing must be off).
     @ViewBuilder private var aiNotesPane: some View {
         if case .failed = summary.status {
-            // Try Again disappears while a recording runs (spec §3: no
+            // Try Again disappears while a recording runs (no
             // trigger while recording); the banner itself stays so the
             // failure remains explained.
             StatusBanner(
@@ -317,7 +316,7 @@ struct NoteView: View {
         """
 
     /// Timestamp-shaped wiki-link targets seek and flash; anything else is
-    /// reserved for future note links and ignored (AI Notes spec §6).
+    /// reserved for future note links and ignored.
     private func handleLinkClick(_ target: String) {
         guard let seconds = TimestampLink.parse(target) else { return }
         if let entries = transcript.document?.entries,
@@ -330,7 +329,7 @@ struct NoteView: View {
         }
     }
 
-    /// In-app chat (SPEC.md §5.4): a note's chats live as native tabs of
+    /// In-app chat: a note's chats live as native tabs of
     /// one window; reopening focuses it, new chats come from its + button.
     private var chatButton: some View {
         Button {
@@ -341,7 +340,7 @@ struct NoteView: View {
         .help("Chat with Codex about this note")
     }
 
-    /// §6 degraded states: recording works without Codex, but transcription
+    /// Degraded states: recording works without Codex, but transcription
     /// and agent features need the ChatGPT app + a signed-in auth.json.
     /// Observes the shared model, so the banner clears live on sign-in
     /// (and `SIMBI_UI_PREVIEW_CODEX` forces any state for screenshots).
@@ -430,8 +429,8 @@ struct NoteView: View {
         .background(.background.secondary)
     }
 
-    /// Upload is offered only for a note with no recording at all
-    /// (media-import spec, amended): the uploaded file becomes the note's
+    /// Upload is offered only for a note with no recording at all:
+    /// the uploaded file becomes the note's
     /// recording, so once any audio exists the timeline belongs to Record.
     private var canUploadAudio: Bool {
         guard recorder.status == .idle, !recorder.hasRecording, !playback.hasAudio else {

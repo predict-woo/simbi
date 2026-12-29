@@ -8,8 +8,7 @@ import Sparkle
 /// Everything opinionated lives elsewhere: `UpdateGate` (SimbiKit) decides
 /// when Simbi may interrupt, `UpdateModel` (SimbiUI) holds what the sidebar
 /// draws. This class translates between those and Sparkle's delegates, and
-/// enforces the one hard rule — a recording is never interrupted by an update
-/// (see docs/superpowers/specs/2026-07-27-github-auto-update-design.md).
+/// enforces the one hard rule — a recording is never interrupted by an update.
 /// Sparkle calls its delegate methods on the main thread and hands back plain
 /// Objective-C blocks, which Swift 6 sees as non-`Sendable`. Boxing one lets
 /// it cross into `MainActor.assumeIsolated` — safe precisely because the call

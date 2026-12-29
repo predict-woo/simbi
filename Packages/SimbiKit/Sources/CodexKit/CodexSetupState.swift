@@ -1,7 +1,6 @@
 import Foundation
 
-/// The first-run Codex setup ladder shown by the welcome pane
-/// (docs/superpowers/specs/2026-07-23-first-run-onboarding-design.md).
+/// The first-run Codex setup ladder shown by the welcome pane.
 /// Resolves from the same signals the sidebar footer trusts — the bundled
 /// binary and `~/.codex/auth.json` — no subprocess, no app-server probe.
 /// Raw values match the `SIMBI_UI_PREVIEW_CODEX` screenshot override.

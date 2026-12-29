@@ -2,7 +2,7 @@ import CodexKit
 import Foundation
 import SimbiKit
 
-/// The media-import pipeline actor (media-import spec): decodes one
+/// The media-import pipeline actor: decodes one
 /// `files/` media file into the note's `audio.webm` as a new session,
 /// analyzes it offline (VAD + Sortformer), builds speaker-attributed
 /// blocks, then transcribes them through the same outbox/pending contract
@@ -34,7 +34,7 @@ public actor ImportPipeline {
     private let outbox: TranscriptOutbox
     private var running = false
     private var progressContinuation: AsyncStream<Progress>.Continuation?
-    /// Optional end-of-import fixer (media-import spec, amended): one pass
+    /// Optional end-of-import fixer: one pass
     /// over the whole imported transcript after the upload drain; failures
     /// never affect the import (degraded mode: fixing just doesn't happen).
     private var fixer: TranscriptFixer?
@@ -91,7 +91,7 @@ public actor ImportPipeline {
         await fixer?.setHost(self)
     }
 
-    // MARK: - End-of-import fixer pass (media-import spec, amended)
+    // MARK: - End-of-import fixer pass
 
     /// One coalesced pass over cues 1..lastImportedCue: start (or resume)
     /// the note's fixer thread, mark every imported cue new, and wait for
@@ -257,10 +257,9 @@ public actor ImportPipeline {
 
     // MARK: - Phase 2 (reserve → encode → upload at 5 → drain)
 
-    // The upload worker deliberately mirrors RecordingPipeline's §9.2
-    // extension — same retry/backoff/auth-pause/failed-dir semantics, kept
-    // side-by-side comparable on purpose (see the media-import spec's reuse
-    // rationale) — at concurrency `ImportConstants.uploadMaxConcurrent`,
+    // The upload worker deliberately mirrors RecordingPipeline's
+    // upload-worker extension — same retry/backoff/auth-pause/failed-dir
+    // semantics, kept side-by-side comparable on purpose — at concurrency `ImportConstants.uploadMaxConcurrent`,
     // plus drain tracking so `run` can block until every cue is rendered.
 
     private var uploadQueue: [Int] = []
@@ -516,7 +515,7 @@ public enum ImportPipelineError: Error, Equatable {
     case resumePending
 }
 
-// MARK: - Fixer merge (SPEC.md §5.2 snapshot-and-replay, import edition)
+// MARK: - Fixer merge (snapshot-and-replay, import edition)
 
 extension ImportPipeline: TranscriptFixerHost {
     /// Copies the live transcript into the fixer's worktree and remembers

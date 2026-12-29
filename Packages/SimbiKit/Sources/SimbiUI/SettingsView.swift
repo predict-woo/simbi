@@ -113,7 +113,7 @@ final class SettingsDocument {
     }
 }
 
-/// App settings (SPEC.md §5.5, §6) as the standard macOS tabbed settings
+/// App settings as the standard macOS tabbed settings
 /// window: a TabView inside the `Settings` scene renders as native toolbar
 /// tabs. This parent owns the single settings value (save-on-change) and
 /// the app-server model list; the panes are private views over bindings.
@@ -323,7 +323,7 @@ private struct CodexSettingsPane: View {
         }
     }
 
-    /// One editable instruction file (SPEC.md §2.1): its role, a "…" menu
+    /// One editable instruction file: its role, a "…" menu
     /// with the file actions, and the editor button.
     private func instructionsRow(_ file: AgentInstructions) -> some View {
         LabeledContent(file.title) {
@@ -361,7 +361,7 @@ private struct CodexSettingsPane: View {
     }
 }
 
-/// Default recording sources (SPEC.md §3.1).
+/// Default recording sources.
 private struct RecordingSettingsPane: View {
     @Binding var settings: SimbiSettings
 
@@ -411,7 +411,7 @@ private struct RecordingSettingsPane: View {
             switch choice {
             case .off:
                 settings.micEnabled = false
-                // Something must still record (SPEC.md §3.1).
+                // Something must still record.
                 settings.systemAudioEnabled = true
             case .systemDefault:
                 settings.micEnabled = true

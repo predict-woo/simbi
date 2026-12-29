@@ -48,7 +48,7 @@ let package = Package(
             exclude: ["LICENSE.txt", "VENDORED.md"]
         ),
         // Vendored xiph/opus 1.5.2 (float, portable C — no arch-specific
-        // intrinsics, no dnn/). See SPEC.md §3.3 [decided: vendored].
+        // intrinsics, no dnn/). Vendored deliberately.
         .target(
             name: "CLibOpus",
             exclude: ["opus/COPYING"],
@@ -136,7 +136,7 @@ let package = Package(
         .executableTarget(
             name: "simbi-appserver-spike"
         ),
-        // M1 spike (SPEC.md §8): proves the vendored encoder's output is
+        // M1 spike: proves the vendored encoder's output is
         // accepted by backend-api/transcribe. Not shipped in the app.
         .executableTarget(
             name: "simbi-audio-spike",

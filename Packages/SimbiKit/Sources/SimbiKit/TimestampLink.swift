@@ -1,7 +1,7 @@
 import Foundation
 
-/// The `[[m:ss]]` / `[[h:mm:ss]]` note-timeline timestamps AI notes cite
-/// (AI Notes spec §6). The wiki-link TARGET (text between the brackets) is
+/// The `[[m:ss]]` / `[[h:mm:ss]]` note-timeline timestamps AI notes cite.
+/// The wiki-link TARGET (text between the brackets) is
 /// what parse/render speak; the editor supplies it via its link callback.
 public enum TimestampLink {
     /// Strict: 2 or 3 numeric components, seconds < 60, minutes < 60 when

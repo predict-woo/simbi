@@ -2,8 +2,7 @@ import SimbiAudio
 import SimbiKit
 import SwiftUI
 
-/// The per-note Pipeline Inspector window (spec
-/// docs/superpowers/specs/2026-07-22-pipeline-inspector-design.md):
+/// The per-note Pipeline Inspector window:
 /// a live view over the recording pipeline's internals. Styled like the
 /// rest of the app — system appearance, `Design` type scale, shared
 /// section labels and speaker chips. The app shell declares the matching

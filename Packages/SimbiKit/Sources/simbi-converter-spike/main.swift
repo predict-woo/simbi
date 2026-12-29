@@ -72,7 +72,7 @@ print("converting via real app-server (up to 15 min)…")
 do {
     try await converter.convert(fileName: "report.docx") { threadId in
         print("converter thread: \(threadId)")
-        // Same persistence path the app's FilesModel uses (§5.1: state.json
+        // Same persistence path the app's FilesModel uses (state.json
         // records thread ids).
         try? NoteRecordingState.update(noteFolder: noteFolder) {
             $0.conversions["report.docx"] = .init(status: .converting, threadId: threadId)

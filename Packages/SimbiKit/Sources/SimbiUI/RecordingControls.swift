@@ -88,7 +88,7 @@ struct RecordingBar: View {
             .foregroundStyle(isRecording ? .primary : .secondary)
     }
 
-    // Source menu (SPEC.md §3.1: mic device and system audio are chosen
+    // Source menu (mic device and system audio are chosen
     // independently; either can be off, never both). Locked while
     // recording — the mix can't change mid-session. Quiet icons: the
     // symbols carry the state so they don't compete with Record.
@@ -221,7 +221,7 @@ struct RecordingStatusStrip: View {
                 .lineLimit(2)
         }
 
-        // Fixer status/activity (SPEC.md §5.2): sparkles pulse while a pass
+        // Fixer status/activity: sparkles pulse while a pass
         // runs; clicking opens the live thread viewer. Recording-only: outside
         // a session the icon was the strip's lone occupant, and keeping the
         // strip up for it wasn't worth the row.

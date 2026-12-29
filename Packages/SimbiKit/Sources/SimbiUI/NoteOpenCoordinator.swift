@@ -3,8 +3,8 @@ import Foundation
 import Observation
 import SimbiKit
 
-/// Owns what the detail pane shows for the sidebar selection
-/// (fast-note-switching spec). A click on a different note shows its
+/// Owns what the detail pane shows for the sidebar selection.
+/// A click on a different note shows its
 /// skeleton in the same frame; its files load off the main thread while a
 /// short settle delay lets rapid clicks and held arrow keys coalesce; then
 /// the note builds in two stages a run-loop turn apart (everything but the

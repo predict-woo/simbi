@@ -2,8 +2,7 @@ import Testing
 
 @testable import SimbiAudio
 
-/// Unit tests for the v2 cuts/flushes/discards engine (guide §5), ported
-/// from the scenarios of docs/recording-algorithm-sim.py. Records are
+/// Unit tests for the v2 cuts/flushes/discards engine (guide §5). Records are
 /// synthesized directly — the engine is a pure function of the record
 /// stream. Discards emit no command; they are observed via `flushedUpTo`.
 @Suite("CutEngine v2")

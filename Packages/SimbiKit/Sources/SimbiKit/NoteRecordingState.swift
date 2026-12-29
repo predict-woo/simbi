@@ -1,10 +1,10 @@
 import Foundation
 
 /// `.simbi/state.json` inside a note folder: cue numbering, session
-/// bookkeeping and the timeline base (SPEC.md §2.2, guide §3/§10).
+/// bookkeeping and the timeline base.
 ///
 /// An `activeSession` still present when the note is opened means the app
-/// died mid-recording — the crash-recovery path (§10.3) closes it.
+/// died mid-recording — the crash-recovery path closes it.
 public struct NoteRecordingState: Codable, Equatable, Sendable {
     public struct ActiveSession: Codable, Equatable, Sendable {
         /// 1-based session number.
@@ -20,7 +20,7 @@ public struct NoteRecordingState: Codable, Equatable, Sendable {
         }
     }
 
-    /// One file-import conversion job (SPEC.md §5.3), keyed by the file's
+    /// One file-import conversion job, keyed by the file's
     /// name inside `files/`.
     public struct FileConversion: Codable, Equatable, Sendable {
         public enum Status: String, Codable, Sendable {
@@ -97,11 +97,11 @@ public struct NoteRecordingState: Codable, Equatable, Sendable {
     public var totalSamples: Int
     public var lastSessionEnd: Date?
     public var activeSession: ActiveSession?
-    /// The note's transcript-fixer Codex thread (SPEC.md §5.2), reused
+    /// The note's transcript-fixer Codex thread, reused
     /// across sessions and app restarts.
     public var fixerThreadId: String?
-    /// The fixer-instructions version the saved thread was created with
-    /// (SPEC.md §5.2). A thread from an older version — including 0, the
+    /// The fixer-instructions version the saved thread was created with.
+    /// A thread from an older version — including 0, the
     /// pre-worktree era whose instructions wrote the live file — is
     /// retired rather than resumed.
     public var fixerInstructionsVersion: Int
@@ -110,7 +110,7 @@ public struct NoteRecordingState: Codable, Equatable, Sendable {
     /// user-editable, so version alone can't tell an outdated thread —
     /// any text change retires the thread the same way a version bump does.
     public var fixerInstructionsHash: String?
-    /// File-import conversion jobs by `files/` file name (SPEC.md §5.3).
+    /// File-import conversion jobs by `files/` file name.
     public var conversions: [String: FileConversion]
     /// The media import in flight, if any (two-phase crash-recovery marker).
     public var activeImport: ActiveImport?
@@ -194,7 +194,7 @@ public struct NoteRecordingState: Codable, Equatable, Sendable {
     private static let ioLock = NSLock()
 
     /// Locked load → mutate → save, for writers that own only part of the
-    /// state (the file-import path's `conversions`, SPEC.md §5.3).
+    /// state (the file-import path's `conversions`).
     public static func update(
         noteFolder: URL, _ mutate: (inout NoteRecordingState) -> Void
     )

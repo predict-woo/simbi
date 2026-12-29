@@ -35,7 +35,7 @@ public final class RecordingActivity {
 
 /// What the app shell's Sparkle wiring must be able to do. Declared here so
 /// SimbiUI can drive updates without importing Sparkle — the framework is a
-/// binary XCFramework and stays in the Xcode target (SPEC.md §1).
+/// binary XCFramework and stays in the Xcode target.
 @MainActor
 public protocol UpdateCoordinating: AnyObject {
     /// User-initiated check; shows Sparkle's own progress and error UI.

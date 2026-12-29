@@ -1,7 +1,6 @@
 import Foundation
 
-/// First-run onboarding persistence
-/// (docs/superpowers/specs/2026-08-17-onboarding-wizard-design.md): the
+/// First-run onboarding persistence: the
 /// completion flag and the atomic apply that turns the wizard's draft into
 /// real state. The flag is a UserDefaults sibling of `homeRootPath`,
 /// outside the notes folder on purpose: it must be readable before a

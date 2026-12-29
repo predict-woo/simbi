@@ -2,7 +2,7 @@ import CodexKit
 import Foundation
 import SimbiKit
 
-/// The single writer for `transcript.vtt` (guide §9.1): an ordered queue of
+/// The single writer for `transcript.vtt`: an ordered queue of
 /// entries created synchronously by the pipeline in note-timeline order.
 /// NOTE entries are ready immediately; cues become ready when their
 /// transcription reaches a terminal state. The head is appended as soon as
@@ -41,7 +41,7 @@ public final class TranscriptOutbox {
         try drain()
     }
 
-    /// Reserves the ordering slot for a flushed cue (§6.3 step 8).
+    /// Reserves the ordering slot for a flushed cue.
     public func reserveCue(
         index: Int, start: TimeInterval, end: TimeInterval, speaker: String,
         continuation: Bool

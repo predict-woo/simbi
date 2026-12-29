@@ -1,8 +1,8 @@
 import Foundation
 import SimbiKit
 
-/// Maps thread turn-lifecycle notifications onto conversion-status effects
-/// (live-view spec §5): after the app's own job ends, status follows
+/// Maps thread turn-lifecycle notifications onto conversion-status effects:
+/// after the app's own job ends, status follows
 /// whatever turns the user runs on the thread from a viewer terminal, and
 /// the output file on disk is the truth. Pure decision logic — FilesModel
 /// applies the effects.

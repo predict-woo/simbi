@@ -106,7 +106,7 @@ final class AppServerJanitor: @unchecked Sendable {
     }
 }
 
-/// Long-lived `codex app-server` JSON-RPC client (SPEC.md §5.1). One child
+/// Long-lived `codex app-server` JSON-RPC client. One child
 /// process per app session, JSON-RPC over a loopback websocket
 /// (`--listen ws://127.0.0.1:0`); the port also serves viewer terminals
 /// (`endpoint()`); responses demuxed by id, notifications fanned out to a
@@ -207,7 +207,7 @@ public actor AppServerClient {
         let child = Process()
         child.executableURL = installation.binaryURL
         // Loopback websocket instead of stdio so viewer TUIs can attach as
-        // additional clients of the same server (live-view spec §3).
+        // additional clients of the same server.
         child.arguments = ["app-server", "--listen", "ws://127.0.0.1:0"]
         var environment = ProcessInfo.processInfo.environment
         environment["CODEX_HOME"] = installation.codexHomeURL.path  // mandatory
@@ -258,7 +258,7 @@ public actor AppServerClient {
             }
             return found
         }
-        // 10 s cap (live-view spec §3): same degraded state as a failed
+        // 10 s cap: same degraded state as a failed
         // stdio spawn today.
         let timeout = Task {
             try? await Task.sleep(for: .seconds(10))

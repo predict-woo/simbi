@@ -1,12 +1,12 @@
 import Foundation
 
 public enum NoteOperationError: Error, Equatable {
-    /// Note folders never nest inside other note folders (SPEC.md §2.2).
+    /// Note folders never nest inside other note folders.
     case insideNoteFolder
     case alreadyExists(URL)
 }
 
-/// Plain file-system operations behind the sidebar's context menu (SPEC.md §6).
+/// Plain file-system operations behind the sidebar's context menu.
 public enum NoteOperations {
     /// Creates a note folder: a plain folder plus the empty `note.md`
     /// marker that makes it a note. New notes are pinned to the top of the
@@ -55,7 +55,7 @@ public enum NoteOperations {
     }
 
     /// "report.pdf", "report 2.pdf", … — first file name not taken in
-    /// `directory`. Imports never overwrite (SPEC.md §5.3: originals are
+    /// `directory`. Imports never overwrite (originals are
     /// copied, untouched).
     public static func availableFileName(_ proposed: String, in directory: URL) -> String {
         let stem = (proposed as NSString).deletingPathExtension

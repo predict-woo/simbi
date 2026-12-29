@@ -8,7 +8,7 @@ public struct SimbiRootView: View {
     @State private var model = FileTreeModel()
     /// What the detail pane shows for the selection: a clicked note's
     /// skeleton at once, then the note built off a background load in two
-    /// short stages (fast-note-switching spec).
+    /// short stages.
     @State private var opener = NoteOpenCoordinator()
     /// How far the sidebar outline is scrolled past its resting top, in
     /// points. Drives the top fade so a first row at rest isn't dimmed.
@@ -188,7 +188,7 @@ private struct SidebarScrollProbe: NSViewRepresentable {
     }
 }
 
-/// Degraded-state indicator (SPEC.md §6): recording still works without
+/// Degraded-state indicator: recording still works without
 /// Codex; transcription and intelligence don't.
 private struct CodexStatusFooter: View {
     var body: some View {

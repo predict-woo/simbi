@@ -5,8 +5,8 @@ import Observation
 import SimbiAudio
 import SimbiKit
 
-/// Coordinator for the first-run wizard
-/// (docs/superpowers/specs/2026-08-17-onboarding-wizard-design.md): owns
+/// Coordinator for the first-run wizard:
+/// owns
 /// the pure flow, the draft, and the live gate sources; the views only
 /// render and call intents. Nothing persists until `finish()`.
 @MainActor @Observable

@@ -3,7 +3,7 @@ import Foundation
 /// The Simbi home directory (`~/Simbi` unless the user picked another folder
 /// in Settings): locating it, and first-launch bootstrap.
 ///
-/// Everything Simbi knows lives in plain files under this root (SPEC.md §2.1).
+/// Everything Simbi knows lives in plain files under this root.
 /// `bootstrap()` is idempotent: it creates the directory, a default
 /// `.simbi/settings.json`, and the agent instruction files (`AGENTS.md`,
 /// `FIXER.md`, `INGEST.md`, `CHAT.md`) — but never overwrites a file the
@@ -67,7 +67,7 @@ public struct SimbiHome: Sendable, Equatable {
         if !fm.fileExists(atPath: settingsFileURL.path) {
             try SimbiSettings.default.save(to: settingsFileURL)
         }
-        // Agent instruction files (SPEC.md §2.1): defaults on first launch,
+        // Agent instruction files: defaults on first launch,
         // then the user's — an existing file, however edited, is never
         // touched.
         for file in AgentInstructions.allCases {

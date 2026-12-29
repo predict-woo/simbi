@@ -32,7 +32,7 @@ struct SummaryControllerTests {
                 enabled: true, transcriptHasCues: true, codexAvailable: true,
                 alreadyWorking: true,
                 recordingActive: false))
-        // Spec §3: no trigger while recording, ever.
+        // No trigger while recording, ever.
         #expect(
             !SummaryController.shouldAutoGenerate(
                 enabled: true, transcriptHasCues: true, codexAvailable: true,
@@ -121,7 +121,7 @@ struct SummaryControllerTests {
             !SummaryController.shouldOfferFirstGeneration(
                 enabled: true, transcriptHasCues: true, summaryExists: false,
                 statusIdle: false, recordingActive: false))
-        // Spec §3: no trigger while recording, ever.
+        // No trigger while recording, ever.
         #expect(
             !SummaryController.shouldOfferFirstGeneration(
                 enabled: true, transcriptHasCues: true, summaryExists: false,

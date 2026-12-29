@@ -3,7 +3,7 @@ import SimbiKit
 import SwiftUI
 
 /// Player bar: play/pause, scrubber, position/duration readout. Shown
-/// whenever the note has audio and isn't recording (SPEC.md §6).
+/// whenever the note has audio and isn't recording.
 struct PlaybackBar: View {
     let playback: PlaybackController
     let noteFolderURL: URL

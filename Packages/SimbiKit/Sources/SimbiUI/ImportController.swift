@@ -7,8 +7,8 @@ import SimbiKit
 /// Owns the media-import pipeline for one note: uploaded files become the
 /// note's recording (decoded into audio.webm + transcript.vtt; the original
 /// is read in place, never copied into the note). One import at a time,
-/// mutual exclusion with the recorder in both directions (media-import
-/// spec). Shared per note like RecordingController.
+/// mutual exclusion with the recorder in both directions.
+/// Shared per note like RecordingController.
 @MainActor
 @Observable
 public final class ImportController {

@@ -1,7 +1,6 @@
 import Foundation
 
-/// WebVTT emission and strict parsing for `transcript.vtt`
-/// (SPEC.md §3.4, algorithm guide §9.3).
+/// WebVTT emission and strict parsing for `transcript.vtt`.
 ///
 /// The file is append-only: the header is written once, then each entry is
 /// one atomic append. NOTE payloads never contain `-->` (WebVTT forbids it
@@ -21,7 +20,7 @@ public enum VTT {
     /// copy, which mirrors the live file's name.
     public static let fileName = "transcript.vtt"
 
-    /// A note's transcript file (SPEC.md §2.2 note-folder layout).
+    /// A note's transcript file.
     public static func fileURL(noteFolder: URL) -> URL {
         noteFolder.appending(path: fileName)
     }
@@ -40,7 +39,7 @@ public enum VTT {
         }
     }
 
-    /// `HH:MM:SS.mmm`, milliseconds rounded (guide §1).
+    /// `HH:MM:SS.mmm`, milliseconds rounded.
     public static func timestamp(_ seconds: TimeInterval) -> String {
         let totalMs = Int((seconds * 1000).rounded())
         let ms = totalMs % 1000
@@ -60,8 +59,8 @@ public enum VTT {
         return TimeInterval(hours * 3600 + mins * 60 + secs) + TimeInterval(ms) / 1000
     }
 
-    /// Wall clocks render with the local UTC offset (SPEC.md §3.4:
-    /// `2026-07-15T13:40:00+09:00`). ISO8601DateFormatter is documented
+    /// Wall clocks render with the local UTC offset
+    /// (`2026-07-15T13:40:00+09:00`). ISO8601DateFormatter is documented
     /// thread-safe.
     nonisolated(unsafe) static let wallClockFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
@@ -116,7 +115,7 @@ public struct VTTDocument: Equatable, Sendable {
     }
 }
 
-/// Strict parser (SPEC.md §4): any malformed block throws, so the renderer
+/// Strict parser: any malformed block throws, so the renderer
 /// keeps its last good state and shows the "temporarily invalid" badge.
 public enum VTTParseError: Error, Equatable {
     case missingHeader

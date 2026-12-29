@@ -12,7 +12,7 @@ extension NoteOpenSnapshot {
         transcript: .init(document: nil, stamp: nil))
 }
 
-/// The open flow behind a sidebar click (fast-note-switching spec):
+/// The open flow behind a sidebar click:
 /// skeleton at once, then settle + off-main load, stage 1, one run-loop
 /// turn, stage 2; rapid clicks build only the last note; a rename of the
 /// open note never blanks it.

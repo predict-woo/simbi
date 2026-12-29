@@ -5,7 +5,7 @@ import Observation
 import SimbiKit
 import SwiftUI
 
-/// The app's one live source of Codex-connection truth (SPEC.md §6).
+/// The app's one live source of Codex-connection truth.
 /// Polls two cheap file checks (the bundled binary and `~/.codex/auth.json`)
 /// every 2 s, so every surface that observes `shared.state` — welcome card,
 /// onboarding, degraded banners, sidebar footer, the auto-summary/-title

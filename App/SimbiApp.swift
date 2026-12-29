@@ -3,7 +3,7 @@ import SimbiUI
 import SwiftUI
 
 /// Thin shell — all real logic lives in Packages/SimbiKit so that
-/// `swift build` / `swift test` work headless (docs/SPEC.md §1).
+/// `swift build` / `swift test` work headless.
 @main
 struct SimbiApp: App {
     init() {
@@ -37,7 +37,7 @@ struct SimbiApp: App {
                 }
             }
         }
-        // The per-note chat windows (docs/SPEC.md §5.4) are NOT here on
+        // The per-note chat windows are NOT here on
         // purpose: they are AppKit windows owned by ChatWindowManager
         // (SimbiUI). See its doc comment for why they must not be a
         // SwiftUI WindowGroup.

@@ -1,7 +1,7 @@
 import CoreAudio
 import Foundation
 
-/// A selectable audio input device (SPEC.md §3.1: the mic picker lists
+/// A selectable audio input device (the mic picker lists
 /// these). `id` is the CoreAudio device UID — stable across launches and
 /// unplugs, which is why it (not the transient AudioDeviceID) is persisted
 /// in settings.

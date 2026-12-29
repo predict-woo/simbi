@@ -1,7 +1,7 @@
 import Foundation
 import SimbiKit
 
-/// Shared helpers for the in-app chat (SPEC.md §5.4): the path helper used
+/// Shared helpers for the in-app chat: the path helper used
 /// by the terminal chat's developer instructions, and model discovery for
 /// the settings pickers.
 public enum CodexChat {
@@ -16,7 +16,7 @@ public enum CodexChat {
     }
 }
 
-/// Model discovery for the per-feature selectors (SPEC.md §5.5).
+/// Model discovery for the per-feature selectors.
 public enum CodexModels {
     /// One reasoning-effort level a model supports, as reported by
     /// `model/list` (`supportedReasoningEfforts` entries).

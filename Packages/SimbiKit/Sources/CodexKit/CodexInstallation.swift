@@ -1,11 +1,11 @@
 import Foundation
 
 /// Locates the Codex (ChatGPT desktop) installation Simbi piggybacks on:
-/// the bundled `codex` binary for the app-server (SPEC.md §5.1) and
-/// `~/.codex/auth.json` for transcription credentials (SPEC.md §3.3).
+/// the bundled `codex` binary for the app-server and
+/// `~/.codex/auth.json` for transcription credentials.
 ///
 /// Simbi stays fully functional for recording/diarization without either;
-/// the UI shows a degraded-state banner instead (SPEC.md §6).
+/// the UI shows a degraded-state banner instead.
 public struct CodexInstallation: Sendable, Equatable {
     public let binaryURL: URL
     /// The outer ChatGPT bundle, not the nested CodexCLI.app.

@@ -1,7 +1,7 @@
 import Foundation
 
 /// The four Codex worker roles that take per-feature model/effort
-/// overrides (SPEC.md §5.5). One source for the row order and labels the
+/// overrides. One source for the row order and labels the
 /// Settings pane and the onboarding wizard render.
 public enum AgentRole: String, CaseIterable, Identifiable, Sendable {
     case fixer, converter, summary, title
@@ -37,7 +37,7 @@ public struct ModelChoice: Equatable, Sendable {
     }
 }
 
-/// App-global settings, stored as `~/Simbi/.simbi/settings.json` (SPEC.md §2.1, §5.5).
+/// App-global settings, stored as `~/Simbi/.simbi/settings.json`.
 ///
 /// Model fields are `nil` for "Default" (don't override the thread's model).
 /// Decoding is resilient: missing keys fall back to defaults so old settings
@@ -55,7 +55,7 @@ public struct SimbiSettings: Codable, Equatable, Sendable {
     public var converterEffort: String?
     public var summaryEffort: String?
     public var titleEffort: String?
-    /// Default recording sources (SPEC.md §3.1). Mic and system audio are
+    /// Default recording sources. Mic and system audio are
     /// independent; at least one is kept enabled on load.
     public var micEnabled: Bool
     /// Specific input device UID; nil follows the system default.

@@ -11,7 +11,7 @@ public enum AudioPlaybackError: Error, Equatable {
     case pipelineFormatUnavailable
 }
 
-/// Plays a note's `audio.webm` (SPEC.md §3.1). AVFoundation can't read
+/// Plays a note's `audio.webm`. AVFoundation can't read
 /// WebM, so this is our own small path: cluster-index seek + libopus decode
 /// → PCM buffers scheduled on an `AVAudioPlayerNode` with bounded
 /// lookahead (a long recording never sits in memory whole).

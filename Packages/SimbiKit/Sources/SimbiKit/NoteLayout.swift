@@ -1,6 +1,6 @@
 import Foundation
 
-/// The note folder's on-disk contract (SPEC.md §3): every file and
+/// The note folder's on-disk contract: every file and
 /// directory name a note is made of, in one place. `transcript.vtt` stays
 /// with `VTT.fileURL` (the VTT module owns its own file); everything else
 /// resolves here so no module hardcodes a layout name.
@@ -70,7 +70,7 @@ public enum PersistedJSON {
     }
 }
 
-/// The `"Speaker N"` display convention (SPEC.md §5.3): written into cue
+/// The `"Speaker N"` display convention: written into cue
 /// voice tags by the pipeline, parsed back for stable speaker colors.
 /// Slots are 0-based internally; display numbers are 1-based.
 public enum SpeakerLabel {

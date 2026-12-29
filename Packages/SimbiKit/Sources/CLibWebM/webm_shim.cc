@@ -235,7 +235,7 @@ swebm_reader* swebm_reader_open(const char* path) {
     const long status = r->segment->LoadCluster(parse_pos, parse_len);
     if (status < 0) {
       // Truncated trailing cluster (e.g. after a crash): keep everything
-      // parsed so far and drop the tail (guide §10.3 step 1).
+      // parsed so far and drop the tail.
       break;
     }
     if (status != 0) break;  // 1 = reached end of segment

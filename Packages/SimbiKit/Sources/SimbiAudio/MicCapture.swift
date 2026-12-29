@@ -4,7 +4,7 @@
 import Foundation
 import ObjCExceptionCatcher
 
-/// Microphone capture (SPEC.md §3.1): AVAudioEngine input-node tap,
+/// Microphone capture: AVAudioEngine input-node tap,
 /// converted to the pipeline format (16 kHz mono Float32) and delivered as
 /// an AsyncStream of sample batches. `MixedCapture` mixes this stream with
 /// the system-audio tap's.

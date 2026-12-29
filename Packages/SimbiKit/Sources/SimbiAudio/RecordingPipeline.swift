@@ -47,7 +47,7 @@ public actor RecordingPipeline: TranscriptFixerHost {
     private var sortFrames = 0
     private var nextRecordFrame = 0
 
-    /// Upload queue (guide §9.2): ≤ 2 concurrent, 3 attempts each with
+    /// Upload queue: ≤ 2 concurrent, 3 attempts each with
     /// 1 s / 4 s backoff; missing/rejected auth pauses the whole queue
     /// (disk-backed — nothing is lost) and retries every 30 s.
     private var uploadQueue: [Int] = []
@@ -63,10 +63,10 @@ public actor RecordingPipeline: TranscriptFixerHost {
     private static let authRetryDelay: Duration = .seconds(30)
 
     private var liveContinuation: AsyncStream<RecordingLiveUpdate>.Continuation?
-    /// Inspector tap (spec 2026-07-22): with no subscriber every hook is
+    /// Inspector tap: with no subscriber every hook is
     /// a nil-check and the engine trace stays disabled.
     private var inspector = InspectorTap()
-    /// Optional transcript fixer (SPEC.md §5.2); failures never affect
+    /// Optional transcript fixer; failures never affect
     /// recording (degraded mode: fixing just doesn't happen).
     private var fixer: TranscriptFixer?
     /// The transcript content copied into the fixer's worktree at pass
@@ -146,7 +146,7 @@ public actor RecordingPipeline: TranscriptFixerHost {
         await fixer?.setHost(self)
     }
 
-    // MARK: - Start / resume (§10.2)
+    // MARK: - Start / resume
 
     public func start() async throws {
         guard !recording else { throw RecordingPipelineError.alreadyRecording }
@@ -258,7 +258,7 @@ public actor RecordingPipeline: TranscriptFixerHost {
         ring.append(samples)
         try encoder?.append(samples: samples)
         // Flush the muxer per batch: a crash then loses < 20 ms of tail
-        // audio (§11 promises 1–2 s; stdio flush per ~10 ms batch is cheap).
+        // audio (stdio flush per ~10 ms batch is cheap).
         try encoder?.flush()
         realSamples += samples.count
         vadVerdicts.append(contentsOf: try await vad.addAudio(samples))
@@ -271,7 +271,7 @@ public actor RecordingPipeline: TranscriptFixerHost {
     }
 
     /// Writes the session down on its first audio: the crash-recovery
-    /// marker (§10.3) before any of its audio reaches audio.webm, then the
+    /// marker before any of its audio reaches audio.webm, then the
     /// transcript's session-start note.
     private func commitSession() throws {
         state.activeSession = .init(
@@ -541,7 +541,7 @@ public actor RecordingPipeline: TranscriptFixerHost {
     }
 
     /// Reserves + enqueues every segment left in `.simbi/pending/`, in
-    /// cueIndex order (guide §9.2 / §11: the disk queue survives restarts;
+    /// cueIndex order (the disk queue survives restarts;
     /// smaller indices re-enter the outbox ahead of any new entries).
     /// Returns the number of re-enqueued segments.
     private func reenqueuePendingSegments() -> Int {
@@ -572,7 +572,7 @@ public actor RecordingPipeline: TranscriptFixerHost {
         return count
     }
 
-    // MARK: - Fixer merge (SPEC.md §5.2 snapshot-and-replay)
+    // MARK: - Fixer merge (snapshot-and-replay)
 
     /// Copies the live transcript into the fixer's worktree and remembers
     /// it as the diff base. The fixer edits the copy (its only writable
@@ -620,7 +620,7 @@ public actor RecordingPipeline: TranscriptFixerHost {
         }
     }
 
-    // MARK: - Crash recovery (§10.3)
+    // MARK: - Crash recovery
 
     private func recoverFromCrash() throws {
         guard let active = state.activeSession else { return }
@@ -670,7 +670,7 @@ public actor RecordingPipeline: TranscriptFixerHost {
     }
 }
 
-// MARK: - Upload workers (§9.2)
+// MARK: - Upload workers
 
 extension RecordingPipeline {
     private func enqueueUpload(_ cueIndex: Int) {
@@ -708,7 +708,7 @@ extension RecordingPipeline {
                 switch error {
                 case .authUnavailable, .authRejected:
                     // Not this segment's fault: requeue it, pause the whole
-                    // queue, retry after a delay (SPEC.md §7 — the queue is
+                    // queue, retry after a delay (the queue is
                     // disk-backed and drains on recovery).
                     pauseUploads(requeuing: cueIndex)
                     return

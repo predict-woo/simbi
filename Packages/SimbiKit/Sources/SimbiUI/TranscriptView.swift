@@ -5,7 +5,7 @@ import Observation
 import SimbiKit
 import SwiftUI
 
-/// Watches and re-parses `transcript.vtt` on every file change (SPEC.md §4).
+/// Watches and re-parses `transcript.vtt` on every file change.
 /// The parser is strict: on a malformed file the last good render is kept
 /// and a "temporarily invalid" badge shows.
 @MainActor
@@ -77,7 +77,7 @@ final class TranscriptModel {
     }
 }
 
-/// One externally requested "look here" flash (AI Notes spec §6): a fresh
+/// One externally requested "look here" flash: a fresh
 /// id per request so citing the same cue twice still re-fires.
 public struct CueFlash: Equatable {
     let row: Int
@@ -90,7 +90,7 @@ public struct CueFlash: Equatable {
 }
 
 /// Renders the live transcript: cues with per-speaker colors, gap and
-/// session markers, click-to-seek playback and speaker rename (SPEC.md §6).
+/// session markers, click-to-seek playback and speaker rename.
 struct TranscriptView: View {
     let model: TranscriptModel
     /// Current playback position: the cue containing it is highlighted
@@ -103,7 +103,7 @@ struct TranscriptView: View {
     var onRenameSpeaker: ((String, String) -> Void)?
     /// Externally requested scroll-and-flash of one cue row (nil = none).
     var flash: CueFlash? = nil
-    /// Empty-state "Upload Audio" action (media-import spec, amended):
+    /// Empty-state "Upload Audio" action:
     /// non-nil only when the note has no recording and no import is
     /// running — an uploaded file becomes the note's recording.
     var onUploadAudio: (() -> Void)? = nil
@@ -120,7 +120,7 @@ struct TranscriptView: View {
     @State private var renameText = ""
     @FocusState private var renameFieldFocused: Bool
 
-    /// Tail-following (SPEC.md §6): while the user is scrolled to the
+    /// Tail-following: while the user is scrolled to the
     /// bottom, new cues keep the view pinned there; once they scroll up to
     /// read something, growth must not yank them away. Tracked with
     /// `scrollPosition(id:anchor:)` — the row currently at the viewport
@@ -374,8 +374,7 @@ struct TranscriptView: View {
     }
 
     /// Deliberately fainter than the shared `Hairline` — a session break
-    /// is background texture, not a pane boundary (see the 2026-07-17
-    /// redesign README on marker loudness).
+    /// is background texture, not a pane boundary.
     private var hairline: some View {
         Rectangle()
             .fill(.quaternary)

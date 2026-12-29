@@ -1,7 +1,7 @@
 import Foundation
 import SimbiKit
 
-/// Runs the per-file converter jobs for one note (SPEC.md §5.3): each
+/// Runs the per-file converter jobs for one note: each
 /// imported file gets its own Codex thread (cwd = note folder,
 /// workspace-write sandbox) with one turn that converts `files/<name>` to
 /// `context/<name>.md`; the thread is archived when the job ends.
@@ -62,7 +62,7 @@ public actor FileConverter {
 
     /// Converts one imported file end-to-end; returns when `context/` holds
     /// the result. `onThreadStarted` fires as soon as the thread id is known
-    /// so the caller can persist it (SPEC.md §5.1: state.json records thread
+    /// so the caller can persist it (state.json records thread
     /// ids). The thread is archived on the way out, success or failure.
     public func convert(
         fileName: String, onThreadStarted: @Sendable (String) async -> Void = { _ in }

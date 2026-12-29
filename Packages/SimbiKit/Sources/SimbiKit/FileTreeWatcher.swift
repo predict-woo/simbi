@@ -3,8 +3,8 @@ import Foundation
 
 /// Recursive FSEvents watcher over the Simbi home directory. Fires `onChange`
 /// (coalesced by `latency`) on any file-system change below `url`, so external
-/// edits — Finder, Codex threads, git — show up in the tree immediately
-/// (SPEC.md §2.1). Callbacks arrive on a private queue; hop to your own actor.
+/// edits — Finder, Codex threads, git — show up in the tree immediately.
+/// Callbacks arrive on a private queue; hop to your own actor.
 public final class FileTreeWatcher {
     private final class Callback {
         let onChange: @Sendable () -> Void

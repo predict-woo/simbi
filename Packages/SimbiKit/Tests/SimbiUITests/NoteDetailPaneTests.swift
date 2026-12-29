@@ -5,8 +5,8 @@ import Testing
 
 @testable import SimbiUI
 
-/// The detail pane's contract with a sidebar click (fast-note-switching
-/// spec): the frame the click produces already shows the clicked note's
+/// The detail pane's contract with a sidebar click:
+/// the frame the click produces already shows the clicked note's
 /// skeleton; the previous note never survives into it.
 @MainActor
 @Suite("Note detail pane")

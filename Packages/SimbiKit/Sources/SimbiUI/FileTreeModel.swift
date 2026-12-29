@@ -105,7 +105,7 @@ public final class FileTreeModel {
         }
     }
 
-    /// "New Note" with a name prompt (SPEC.md §6): the dialog opens with
+    /// "New Note" with a name prompt: the dialog opens with
     /// the default name prefilled and selected, so typing replaces it;
     /// Return creates, Esc cancels.
     public func promptForNewNote(in folder: URL? = nil) {

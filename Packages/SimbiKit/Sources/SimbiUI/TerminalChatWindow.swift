@@ -17,7 +17,7 @@ enum TerminalChatServices {
     )
 }
 
-/// Owns every per-note chat window (SPEC.md §5.4). Chat windows are plain
+/// Owns every per-note chat window. Chat windows are plain
 /// AppKit `NSWindow`s hosting the ghostty `TerminalView` directly — the
 /// same proven shape as `simbi-terminal-spike` — NOT a SwiftUI WindowGroup,
 /// deliberately: on macOS 26 the scene machinery persists chat sessions in

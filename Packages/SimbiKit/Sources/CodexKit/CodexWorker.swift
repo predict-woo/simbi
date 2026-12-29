@@ -106,7 +106,7 @@ actor CodexWorkerTurnRunner {
         var turnTimeout: Duration
         /// Consulted when the run ends: false leaves the thread unarchived
         /// (a viewer window holds it open — its close handler archives
-        /// instead; live-view spec §6).
+        /// instead).
         var shouldArchiveOnEnd: @Sendable (String) async -> Bool = { _ in true }
     }
 
@@ -156,8 +156,8 @@ actor CodexWorkerTurnRunner {
 
     /// Runs one thread+turn end-to-end and returns the final agent message
     /// (nil when the turn produced none). `onThreadStarted` fires as soon
-    /// as the thread id is known so the caller can persist it (SPEC.md
-    /// §5.1: state.json records thread ids).
+    /// as the thread id is known so the caller can persist it
+    /// (state.json records thread ids).
     func run(
         instructions: String,
         threadName: String,

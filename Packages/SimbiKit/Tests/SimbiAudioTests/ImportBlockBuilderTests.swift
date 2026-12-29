@@ -2,7 +2,7 @@ import Testing
 
 @testable import SimbiAudio
 
-/// Offline block builder (media-import spec): speech regions between long
+/// Offline block builder: speech regions between long
 /// silences, speaker spans within regions, recursive silence-split for
 /// oversize blocks. Pure — records are synthesized directly.
 @Suite("ImportBlockBuilder")

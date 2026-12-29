@@ -3,8 +3,8 @@ import Observation
 import SimbiAudio
 import SimbiKit
 
-/// UI-facing playback state for one note's `audio.webm` (SPEC.md §6:
-/// player bar + click-to-seek playback in the transcript pane).
+/// UI-facing playback state for one note's `audio.webm`
+/// (player bar + click-to-seek playback in the transcript pane).
 @MainActor
 @Observable
 final class PlaybackController {

@@ -254,7 +254,7 @@ struct RecordingPipelineTests {
             at: noteFolder.appending(path: ".simbi/pending"), includingPropertiesForKeys: nil)
         #expect(pending.isEmpty)
 
-        // --- Resume (§10.2): session 2 appends, numbering continues. ---
+        // --- Resume: session 2 appends, numbering continues. ---
         // (Session-local chunk indices restart; chunks 0–7 read speech.)
         try await pipeline.start()
         try await pipeline.ingest(samples: tone(frames: 25))  // 2 s of A
@@ -285,7 +285,7 @@ struct RecordingPipelineTests {
         #expect(probe2.endMilliseconds == 14_000)
     }
 
-    @Test("crash recovery closes the unfinished session (§10.3)")
+    @Test("crash recovery closes the unfinished session")
     func crashRecovery() async throws {
         let noteFolder = try makeNoteFolder()
         defer { try? FileManager.default.removeItem(at: noteFolder) }

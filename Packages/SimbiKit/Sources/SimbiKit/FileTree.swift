@@ -1,7 +1,7 @@
 import Foundation
 
 /// One row in the sidebar tree. The tree mirrors the actual directory
-/// structure under `~/Simbi` (SPEC.md §2.1) — no database, no index.
+/// structure under `~/Simbi` — no database, no index.
 public struct FileTreeNode: Identifiable, Hashable, Sendable {
     public enum Kind: Sendable {
         /// An organizational folder (no `note.md`).
@@ -73,7 +73,7 @@ public struct FileTreeNode: Identifiable, Hashable, Sendable {
 
 /// Scans a directory into `FileTreeNode`s.
 ///
-/// Rules (SPEC.md §2.2):
+/// Rules:
 /// - a folder containing `note.md` is a note folder and a **leaf** — its
 ///   internals (`files/`, `context/`, `.simbi/`, …) are never children;
 /// - hidden entries are skipped;
@@ -83,7 +83,7 @@ public enum FileTreeScanner {
     public static let noteMarkerName = "note.md"
 
     /// App-managed files that never show in the sidebar: the agent
-    /// instruction files bootstrap writes to the home root (SPEC.md §2.1).
+    /// instruction files bootstrap writes to the home root.
     /// Edited from Settings, not the note list.
     static let reservedNames: Set<String> = Set(
         AgentInstructions.allCases.map(\.fileName))

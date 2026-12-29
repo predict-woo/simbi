@@ -4,7 +4,7 @@
 // cluster has an unknown size. Nothing needs finalizing, so the file is
 // valid after every flush (crash-tolerant) and appendable: a resumed
 // session opens the file with swebm_writer_append and just writes more
-// clusters (SPEC.md §3.1).
+// clusters.
 //
 // Reader: parses the same files back — builds a cluster index (time →
 // byte offset) for seeking and iterates Opus packets for decode.

@@ -37,7 +37,7 @@ public protocol DiarizerStream: AnyObject, Sendable {
     /// holds it until `release()`. Idempotent.
     func prepare() async throws
     /// Fresh streaming state for a new session — frame indices restart at 0
-    /// and slot numbering may reshuffle (§10.2 step 3).
+    /// and slot numbering may reshuffle.
     func resetSession()
     /// Feeds audio. Returns the frames it finalized — contiguous with the
     /// previous call's, in bursts of whole model chunks — or nil when none.

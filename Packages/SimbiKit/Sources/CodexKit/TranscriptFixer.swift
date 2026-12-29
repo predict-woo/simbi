@@ -24,7 +24,7 @@ public enum FixerEvent: Equatable, Sendable {
     case done
 }
 
-/// The per-note transcript-fixer thread (SPEC.md §5.2): a Codex worker
+/// The per-note transcript-fixer thread: a Codex worker
 /// thread that fixes ASR errors in newly appended cues and unifies speaker
 /// names. It works on a snapshot COPY of the transcript in
 /// `.simbi/fixer-worktree/` (its cwd and sole writable root) with plain
@@ -52,7 +52,7 @@ public actor TranscriptFixer {
 
     private let noteFolderURL: URL
     private let client: AppServerClient
-    /// Model override for fixer turns (SPEC.md §5.5); nil = thread default.
+    /// Model override for fixer turns; nil = thread default.
     private let model: String?
     /// Reasoning-effort override; nil = the model's own default.
     private let effort: String?

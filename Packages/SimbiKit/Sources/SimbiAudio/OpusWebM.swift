@@ -14,7 +14,7 @@ public enum OpusWebMError: Error, Equatable {
     case muxWriteFailed
 }
 
-/// Shared constants of Simbi's single audio format (SPEC.md §3.1/§3.3):
+/// Shared constants of Simbi's single audio format:
 /// 16 kHz mono Float32 in, Opus ~24 kbps VBR in live-mode WebM out.
 public enum OpusWebMFormat {
     public static let sampleRate = Int32(CutConstants.sampleRate)
@@ -253,7 +253,7 @@ public final class OpusWebMDecoder {
         return (samples, firstTime ?? 0)
     }
 
-    /// Incremental decode for playback (SPEC.md §3.1): packets from the
+    /// Incremental decode for playback: packets from the
     /// cluster containing `startTime`, decoded in bounded chunks so a long
     /// recording never has to sit in memory whole.
     public func packets(from startTime: TimeInterval = 0) throws -> PacketIterator {

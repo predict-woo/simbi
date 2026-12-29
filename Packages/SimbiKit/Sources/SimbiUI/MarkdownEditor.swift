@@ -5,8 +5,8 @@ import MarkdownEngineLatex
 import SimbiKit
 import SwiftUI
 
-/// The note editor: MarkdownEngine's TextKit 2 view with live styling
-/// (SPEC.md §1). Replaces the M0 STTextView + Neon source editor —
+/// The note editor: MarkdownEngine's TextKit 2 view with live styling.
+/// Replaces the M0 STTextView + Neon source editor —
 /// markdown renders in place (headings, lists, tables, task checkboxes)
 /// while staying editable, with highlighted code blocks and LaTeX.
 public struct MarkdownEditor: View {

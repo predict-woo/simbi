@@ -87,7 +87,7 @@ targets:
         # Until then Sparkle refuses every update, which is the safe failure.
         SPARKLE_PUBLIC_ED_KEY: "ZsYijCb8MDRcgW5HoikpRVQvjicU/mC+7F8+sQLqczE="
         ENABLE_HARDENED_RUNTIME: YES
-        # App Sandbox off (docs/SPEC.md §1): we spawn the codex binary, read
+        # App Sandbox off: we spawn the codex binary, read
         # ~/.codex/auth.json, and write ~/Simbi.
         ENABLE_APP_SANDBOX: NO
         CODE_SIGN_STYLE: Automatic
@@ -106,7 +106,7 @@ targets:
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        # Auto-update (docs/superpowers/specs/2026-07-27-github-auto-update-design.md).
+        # Auto-update.
         # The feed URL is permanent — it ships in every build ever released,
         # so it must never move. Binaries live on GitHub Releases; only this
         # small XML is served from Pages.

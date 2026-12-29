@@ -1,8 +1,8 @@
 import CryptoKit
 import Foundation
 
-/// The user-editable agent instruction files at the `~/Simbi` root
-/// (SPEC.md §2.1): one markdown file per Codex role, bootstrapped with the
+/// The user-editable agent instruction files at the `~/Simbi` root:
+/// one markdown file per Codex role, bootstrapped with the
 /// built-in default and thereafter owned by the user. Dynamic parts are
 /// `{{ variable }}` placeholders the app substitutes at use time, so users
 /// can move them around freely.

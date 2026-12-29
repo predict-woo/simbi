@@ -2,7 +2,7 @@ import Foundation
 import SimbiKit
 import os
 
-/// Mixes the two 16 kHz mono capture streams into ONE (SPEC.md §3.1: simple
+/// Mixes the two 16 kHz mono capture streams into ONE (simple
 /// sum with per-source gain, soft-clip limiter). The mic stream is the
 /// clock: each mic batch pulls matching system-audio samples from a bounded
 /// FIFO — zeros when the system side runs short, and backlog beyond
@@ -62,12 +62,12 @@ public struct AudioMixer: Sendable {
 }
 
 /// Owns the capture sources for one recording and exposes the single mixed
-/// 16 kHz mono stream the pipeline ingests (SPEC.md §3.1). When the mic is
+/// 16 kHz mono stream the pipeline ingests. When the mic is
 /// on and system-audio capture can't start (permission denied, pre-14.4
 /// macOS), capture degrades to mic-only and the failure is surfaced for the
-/// UI banner (SPEC.md §7); with no mic to fall back on, the failure throws.
+/// UI banner; with no mic to fall back on, the failure throws.
 public final class MixedCapture: @unchecked Sendable {
-    /// Which sources feed the recording (SPEC.md §3.1). Each is independent;
+    /// Which sources feed the recording. Each is independent;
     /// at least one must be enabled.
     public struct Config: Sendable, Equatable {
         public var micEnabled: Bool
@@ -114,7 +114,7 @@ public final class MixedCapture: @unchecked Sendable {
     }
 
     public enum MixedCaptureError: Error {
-        /// System-audio capture needs macOS 14.4+ (SPEC.md §3.1).
+        /// System-audio capture needs macOS 14.4+.
         case systemAudioUnsupported
         /// Config had every source disabled — nothing to record.
         case noSourcesEnabled

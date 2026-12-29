@@ -1,6 +1,6 @@
 import Foundation
 
-/// Speaker rename (SPEC.md §6): rewrites `<v Name>` tags consistently
+/// Speaker rename: rewrites `<v Name>` tags consistently
 /// across the whole transcript — the same rename the fixer thread performs,
 /// but user-driven. Only the tags change; everything else is preserved
 /// byte-for-byte, and the result is re-parsed before it replaces the file.

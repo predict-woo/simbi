@@ -6,7 +6,7 @@ import SimbiAudio
 import SimbiKit
 
 /// Owns the mic capture and recording pipeline for one open note and
-/// exposes UI-facing state (SPEC.md §6: Record/Stop/Resume with live
+/// exposes UI-facing state (Record/Stop/Resume with live
 /// elapsed time and speaker indicator).
 @MainActor
 @Observable
@@ -28,7 +28,7 @@ public final class RecordingController {
 
     /// True while THIS note is capturing. Read-only — never creates a
     /// controller as a side effect. The summary controller uses it to
-    /// refuse generation triggers mid-recording (AI Notes spec §3).
+    /// refuse generation triggers mid-recording.
     static func isCapturing(noteFolderURL: URL) -> Bool {
         controllers[noteFolderURL]?.status.isCapturing ?? false
     }
@@ -62,7 +62,7 @@ public final class RecordingController {
     private(set) var tentativeSpeaker: Int?
     /// True when the note already has a recording (button says Resume).
     private(set) var hasRecording: Bool
-    /// Recording sources (SPEC.md §3.1: mic and system audio are chosen
+    /// Recording sources (mic and system audio are chosen
     /// independently; at least one stays on — the UI disables the last
     /// active option). Defaults come from settings.json and changes persist
     /// back as the new default.
@@ -78,7 +78,7 @@ public final class RecordingController {
     }
     /// Set when a requested source degraded at start (system tap couldn't
     /// start, saved mic not connected) — recording proceeds with what's
-    /// left under this banner (SPEC.md §7).
+    /// left under this banner.
     private(set) var systemAudioBanner: String?
 
     /// Input devices for the source menu, re-read on each open so plugging
@@ -91,7 +91,7 @@ public final class RecordingController {
     let fixerActivity = FixerActivityModel()
 
     /// Fired after a clean stop (status back to .idle) so the summary
-    /// controller can generate AI notes (AI Notes spec §3). Assigned by
+    /// controller can generate AI notes. Assigned by
     /// the note view; both controllers are app-lifetime singletons.
     var onRecordingStopped: (() -> Void)?
 
@@ -158,7 +158,7 @@ public final class RecordingController {
 
     /// The header's sparkles button: open the note's fixer thread in the
     /// live thread viewer. Fixer viewers never archive on close; the thread
-    /// stays resumable with full context (spec 2026-08-09).
+    /// stays resumable with full context.
     func openFixerViewer() {
         guard let threadId = NoteRecordingState.current(noteFolder: noteFolderURL).fixerThreadId
         else { return }
@@ -209,7 +209,7 @@ public final class RecordingController {
         // after that point closes it again (see the catch below).
         var pipelineStarted = false
         do {
-            // Fixer (SPEC.md §5.2): reuses the note's saved thread if any.
+            // Fixer: reuses the note's saved thread if any.
             // A thread created under older instructions — a contract
             // version bump or a user edit to FIXER.md — is retired; a
             // fresh thread with the current prompt starts instead.
@@ -242,7 +242,7 @@ public final class RecordingController {
             // Refresh right after pipeline.start(): that's where the fixer
             // thread is (or isn't) created. When codex is unavailable no
             // thread exists, the status stays .off, and the sparkles button
-            // stays hidden (degraded state, SPEC.md §8).
+            // stays hidden (degraded state).
             if settings.transcriptFixerEnabled {
                 hasFixerThread =
                     NoteRecordingState.current(noteFolder: noteFolderURL).fixerThreadId != nil
@@ -354,7 +354,7 @@ public final class RecordingController {
     }
 
     /// Fires `onRecordingStopped` only after the pending-upload queue has
-    /// drained (bounded — AI Notes spec §3): `pipeline.stop()` returns
+    /// drained (bounded): `pipeline.stop()` returns
     /// while the final cues' transcriptions are still in flight, and the
     /// summary must not be generated from a transcript missing its last
     /// utterances. Degraded recordings never drain; when the bound

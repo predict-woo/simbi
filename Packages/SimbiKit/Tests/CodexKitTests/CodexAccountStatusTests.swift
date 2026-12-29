@@ -3,8 +3,7 @@ import Testing
 
 @testable import CodexKit
 
-/// Fixtures captured from a live `codex app-server` probe (2026-08-12);
-/// see docs/superpowers/specs/2026-08-12-codex-status-window-design.md.
+/// Fixtures captured from a live `codex app-server` probe (2026-08-12).
 @Suite("CodexAccountStatus")
 struct CodexAccountStatusTests {
     private let accountJSON = Data(

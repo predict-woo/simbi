@@ -3,7 +3,7 @@ import Foundation
 /// Support types for `RecordingPipeline` (split out for file size only).
 
 /// Sidecar metadata persisted next to each pending segment upload
-/// (`.simbi/pending/{cueIndex}.json`, guide §6.3 step 7).
+/// (`.simbi/pending/{cueIndex}.json`).
 public struct PendingSegment: Codable, Equatable, Sendable {
     public var cueIndex: Int
     public var startSec: TimeInterval

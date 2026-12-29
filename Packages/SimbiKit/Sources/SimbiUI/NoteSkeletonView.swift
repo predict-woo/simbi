@@ -45,8 +45,8 @@ struct NoteSplit<Editor: View, Transcript: View>: View {
 }
 
 /// The divider position, shared by every note view (and its skeleton) for
-/// the app session so the ratio survives note switches (spec
-/// 2026-08-11-shared-split-ratio). One stable instance is also what
+/// the app session so the ratio survives note switches.
+/// One stable instance is also what
 /// SplitViewKit needs: it resets its internal fraction whenever the
 /// holder's value changes between renders, so a holder rebuilt per view
 /// (the old @State) snapped the divider back to 0.6 on every note switch.
@@ -56,7 +56,7 @@ enum NoteSplitFraction {
     static let shared = FractionHolder(0.6)
 }
 
-/// What a clicked note shows while it loads (fast-note-switching spec):
+/// What a clicked note shows while it loads:
 /// rounded, static shapes standing exactly where the real note's elements
 /// land (player bar, session divider, cue rows; tab strip, heading,
 /// paragraphs, bullets), titled with the clicked note, so the previous

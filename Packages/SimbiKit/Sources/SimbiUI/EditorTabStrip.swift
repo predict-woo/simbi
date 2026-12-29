@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// Which document the editor pane shows (AI Notes spec §4).
+/// Which document the editor pane shows.
 enum EditorTab: Hashable {
     case aiNotes
     case myNotes
 }
 
 /// Editorial text tabs: quiet labels, an accent underline that slides to
-/// the active one. Deliberately not a segmented control (spec §4).
+/// the active one. Deliberately not a segmented control.
 struct EditorTabStrip: View {
     @Binding var selected: EditorTab
     let showRegenerate: Bool

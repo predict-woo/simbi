@@ -1,6 +1,6 @@
 import Foundation
 
-/// PCM ring buffer with absolute session-local sample indexing (guide §8).
+/// PCM ring buffer with absolute session-local sample indexing.
 /// `slice` must never fail for any range the buffer manager requests — the
 /// eviction floor guarantees referenced samples are retained, and the ring
 /// grows rather than ever evicting above the floor.
@@ -41,7 +41,7 @@ public struct SampleRingBuffer: Sendable {
         return Array(storage[lo..<hi])
     }
 
-    /// Oldest absolute sample index that must be retained (§8). Samples
+    /// Oldest absolute sample index that must be retained. Samples
     /// below it may be evicted once retention exceeds the target.
     public mutating func setEvictionFloor(_ floor: Int) {
         evictionFloor = floor

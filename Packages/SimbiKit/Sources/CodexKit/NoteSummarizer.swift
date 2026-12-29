@@ -1,7 +1,7 @@
 import Foundation
 import SimbiKit
 
-/// Generates a note's AI notes (AI Notes spec §3): one fresh thread per
+/// Generates a note's AI notes: one fresh thread per
 /// generation (cwd = note folder, workspace-write sandbox), one turn whose
 /// input is the SUMMARY.md instructions. The thread reads note.md,
 /// transcript.vtt, context/*.md, and any current summary.md from its own

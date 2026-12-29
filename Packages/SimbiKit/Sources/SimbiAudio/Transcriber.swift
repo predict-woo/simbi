@@ -5,7 +5,7 @@ import Foundation
 /// `backend-api/transcribe`; tests script their own fakes.
 public protocol Transcriber: Sendable {
     /// Returns the transcription text for one encoded WebM/Opus segment.
-    /// Single attempt; the pipeline owns retry/backoff (guide §9.2).
+    /// Single attempt; the pipeline owns retry/backoff.
     func transcribe(webmFile: URL) async throws -> String
 }
 

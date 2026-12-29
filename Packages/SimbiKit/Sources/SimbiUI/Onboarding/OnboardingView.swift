@@ -1,8 +1,7 @@
 import SwiftUI
 
 /// The first-run wizard, rendered as the main window's entire content
-/// until setup completes
-/// (docs/superpowers/specs/2026-08-17-onboarding-wizard-design.md).
+/// until setup completes.
 /// Layout follows the Whisky/TRex survey: title over subtitle, centered
 /// content, fixed footer with progress dots and system-styled buttons.
 struct OnboardingView: View {

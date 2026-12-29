@@ -3,7 +3,7 @@ import SimbiKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The note view's files section (SPEC.md §6): drag-drop target + file
+/// The note view's files section: drag-drop target + file
 /// picker, one thumbnail tile per `files/` entry with conversion status
 /// and actions in a context menu.
 struct FilesSection: View {

@@ -3,8 +3,7 @@ import Foundation
 import Observation
 import SimbiKit
 
-/// Warm-up progress for the onboarding download step
-/// (docs/superpowers/specs/2026-08-17-onboarding-wizard-design.md).
+/// Warm-up progress for the onboarding download step.
 /// `SpeechModelPool.warmUp()` is the only writer; views observe. Late
 /// progress callbacks after `ready` are dropped so a background diarizer
 /// load can never resurrect the download UI.
@@ -69,7 +68,7 @@ public enum SpeechModelError: Error, CustomStringConvertible, CustomDebugStringC
 
 /// Process-wide pool of loaded speech models. `warmUp()` runs at app
 /// launch so that `prepare()` at record time is a cache hit instead of a
-/// model load — pressing Record must not wait on models (SPEC.md §6).
+/// model load — pressing Record must not wait on models.
 ///
 /// The Silero VAD manager is an actor whose streaming calls take explicit
 /// state, so one shared instance serves every stream. A Nemotron diarizer

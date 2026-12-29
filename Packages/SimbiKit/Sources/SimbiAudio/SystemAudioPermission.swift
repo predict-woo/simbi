@@ -1,7 +1,6 @@
 import Foundation
 
-/// Silent one-shot probe of the system-audio-recording TCC permission
-/// (docs/superpowers/specs/2026-08-17-onboarding-wizard-design.md).
+/// Silent one-shot probe of the system-audio-recording TCC permission.
 /// macOS has no request API for this permission: creating a process tap
 /// makes the OS show its prompt on first ask, and fails once denied. The
 /// tap is torn down immediately; no samples are read, recorded, or played.

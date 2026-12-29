@@ -4,8 +4,7 @@ import SimbiAudio
 import SimbiKit
 import SwiftUI
 
-/// The wizard's seven steps
-/// (docs/superpowers/specs/2026-08-17-onboarding-wizard-design.md § Steps).
+/// The wizard's seven steps.
 /// Every step shares one scaffold; permission and Codex rows follow the
 /// Ice pattern where the button itself is the status.
 

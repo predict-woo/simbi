@@ -4,7 +4,7 @@ import SimbiKit
 import SwiftUI
 
 /// First-run welcome pane, shown in the detail area whenever the library
-/// has zero notes (spec: 2026-07-23-first-run-onboarding-design.md).
+/// has zero notes.
 /// No stored state — it disappears the moment a note exists and returns
 /// only if the library is ever empty again.
 /// `SIMBI_UI_PREVIEW=1 SIMBI_UI_PREVIEW_WELCOME=1` forces it for design

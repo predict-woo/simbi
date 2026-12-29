@@ -1,5 +1,4 @@
-/// Wizard steps in presentation order
-/// (docs/superpowers/specs/2026-08-17-onboarding-wizard-design.md).
+/// Wizard steps in presentation order.
 enum OnboardingStep: Int, CaseIterable, Equatable {
     case welcome, folder, permissions, codex, agents, download, star
 }

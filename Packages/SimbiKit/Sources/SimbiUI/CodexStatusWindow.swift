@@ -4,8 +4,8 @@ import Observation
 import SimbiKit
 import SwiftUI
 
-/// Account, plan, and remaining usage for the signed-in Codex account
-/// (2026-08-12 status-window spec). Reloaded on every window open and
+/// Account, plan, and remaining usage for the signed-in Codex account.
+/// Reloaded on every window open and
 /// from the refresh button; degraded states mirror the app's usual
 /// messaging — never an error dialog.
 @MainActor

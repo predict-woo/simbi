@@ -1,7 +1,6 @@
 import Foundation
 
-/// Pipeline Inspector data model (spec:
-/// docs/superpowers/specs/2026-07-22-pipeline-inspector-design.md).
+/// Pipeline Inspector data model.
 /// `InspectorUpdate` is what `RecordingPipeline.inspectorUpdates()` emits —
 /// small value snapshots plus incremental events, never audio.
 /// `InspectorTimelineState` is the pure reducer the UI model wraps; it

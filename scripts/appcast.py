@@ -9,7 +9,7 @@ one release. This appends a single item with the correct per-tag URL instead,
 leaving the signing to Sparkle's own `sign_update`.
 
 Tradeoff: no delta updates, which `generate_appcast` computes from the build
-directory. See docs/superpowers/specs/2026-07-27-github-auto-update-design.md.
+directory.
 """
 
 import argparse

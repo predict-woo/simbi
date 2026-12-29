@@ -3,7 +3,7 @@ import Foundation
 import Observation
 import SimbiKit
 
-/// Owns AI-notes generation for one note (AI Notes spec §3): triggers the
+/// Owns AI-notes generation for one note: triggers the
 /// NoteSummarizer and exposes tab-strip state. summary.md is written by
 /// the summarizer thread directly (deliberate, for extensibility; user
 /// decision 2026-08-10); AutosavingDocument watches and reloads it, while
@@ -88,9 +88,9 @@ public final class SummaryController {
         CodexSetupModel.shared.state == .connected
     }
 
-    /// Degraded or empty recordings never auto-generate (spec §3); a run
+    /// Degraded or empty recordings never auto-generate; a run
     /// already in flight is never doubled; an active recording never
-    /// triggers (spec §3: no trigger while recording).
+    /// triggers (no trigger while recording).
     nonisolated static func shouldAutoGenerate(
         enabled: Bool, transcriptHasCues: Bool, codexAvailable: Bool, alreadyWorking: Bool,
         recordingActive: Bool
@@ -144,7 +144,7 @@ public final class SummaryController {
     }
 
     /// The tab strip's regenerate button and the failed banner's Try
-    /// Again. Refuses while this note is recording (spec §3) — the view
+    /// Again. Refuses while this note is recording — the view
     /// gates its buttons too, but the guard here holds regardless.
     ///
     /// Manual regeneration starts over (user decision 2026-08-10): the old
@@ -167,7 +167,7 @@ public final class SummaryController {
     }
 
     /// A failed attempt keeps the strip (and its retry) alive only while
-    /// the note stays open (spec §4).
+    /// the note stays open.
     func clearFailureOnClose() {
         if case .failed = status {
             status = .idle

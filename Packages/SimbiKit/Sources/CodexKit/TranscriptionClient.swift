@@ -1,13 +1,13 @@
 import Foundation
 
-/// Client for `POST https://chatgpt.com/backend-api/transcribe` (SPEC.md
-/// §3.3): uploads WebM/Opus segments byte-identical in form to Codex
+/// Client for `POST https://chatgpt.com/backend-api/transcribe`:
+/// uploads WebM/Opus segments byte-identical in form to Codex
 /// Desktop's own traffic, with credentials from `~/.codex/auth.json`.
 /// Validated end-to-end in the M1 spike.
 public struct TranscriptionClient: Sendable {
     public enum TranscriptionError: Error, Equatable {
-        /// No usable ChatGPT login — recording continues, uploads queue
-        /// (SPEC.md §7). Retrying later may succeed (user logs in).
+        /// No usable ChatGPT login — recording continues, uploads queue.
+        /// Retrying later may succeed (user logs in).
         case authUnavailable
         /// The server rejected the credentials (401/403) — same recovery.
         case authRejected(status: Int)
@@ -28,7 +28,7 @@ public struct TranscriptionClient: Sendable {
     }
 
     /// Uploads one encoded segment and returns its transcription text.
-    /// Single attempt — the caller owns retry/backoff policy (guide §9.2).
+    /// Single attempt — the caller owns retry/backoff policy.
     public func transcribe(webmData: Data) async throws -> String {
         guard let auth = try? CodexAuth.load(from: installation.authFileURL) else {
             throw TranscriptionError.authUnavailable

@@ -4,13 +4,13 @@
 import CoreAudio
 import Foundation
 
-/// System-audio capture (SPEC.md §3.1): a CoreAudio process tap
+/// System-audio capture: a CoreAudio process tap
 /// (`CATapDescription` + private aggregate device, macOS 14.4+) capturing
 /// system-wide output, converted to the pipeline format (16 kHz mono
 /// Float32) and delivered as an AsyncStream of sample batches.
 ///
 /// Requires the system-audio-recording TCC permission; a denial surfaces as
-/// `tapCreationFailed` and the caller proceeds mic-only (SPEC.md §7).
+/// `tapCreationFailed` and the caller proceeds mic-only.
 @available(macOS 14.4, *)
 public final class SystemAudioCapture: @unchecked Sendable {
     public struct Options: Sendable {

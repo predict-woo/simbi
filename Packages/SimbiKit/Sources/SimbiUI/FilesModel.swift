@@ -3,7 +3,7 @@ import Foundation
 import Observation
 import SimbiKit
 
-/// Owns file import + conversion for one note (SPEC.md §5.3): copies
+/// Owns file import + conversion for one note: copies
 /// dropped/picked files into `files/`, dispatches one converter thread per
 /// file, and exposes per-row status for the UI. Shared per note (like
 /// RecordingController) so conversions survive view recreation.
@@ -96,7 +96,7 @@ final class FilesModel {
         }
     }
 
-    /// Live-view spec §5: status follows the thread. turn/started on a
+    /// Status follows the thread. turn/started on a
     /// known converter thread shows converting; turn/completed re-verifies
     /// the output file — done when context/<name>.md is non-empty, failed
     /// otherwise. App-owned jobs (activeJobs) keep their own bookkeeping.
@@ -141,7 +141,7 @@ final class FilesModel {
     }
 
     /// Right-click → View Codex Thread: attach a viewer terminal to the
-    /// file's conversion thread (live-view spec §4).
+    /// file's conversion thread.
     func openThreadViewer(_ name: String) {
         let state = NoteRecordingState.current(noteFolder: noteFolderURL)
         guard let threadId = state.conversions[name]?.threadId else { return }
