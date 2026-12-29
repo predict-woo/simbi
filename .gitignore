@@ -30,5 +30,6 @@ docs/
 references/
 .agents/
 .claude/
+AGENTS.md
 CLAUDE.md
 .worktrees/

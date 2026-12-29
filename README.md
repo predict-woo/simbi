@@ -190,10 +190,7 @@ Packages/SimbiKit/Sources/
 project.yml                       source of truth for the generated Xcode project
 ```
 
-The package-first layout keeps almost all work testable with SwiftPM. For the
-deeper contracts, start with [the product specification](docs/SPEC.md), the
-[recording algorithm](docs/recording-algorithm.md), and the
-[design system](docs/design-system.md).
+The package-first layout keeps almost all work testable with SwiftPM.
 
 ## Contributing
 
