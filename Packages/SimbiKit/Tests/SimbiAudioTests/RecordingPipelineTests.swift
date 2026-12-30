@@ -1,3 +1,4 @@
+import CodexKit
 import Foundation
 import Testing
 
@@ -324,6 +325,105 @@ struct RecordingPipelineTests {
             return false
         }
         #expect(sessionEnds.count == 2)
+    }
+
+    /// Never signed in: every upload pauses the queue, so cues stay on disk.
+    private struct SignedOutTranscriber: Transcriber {
+        func transcribe(webmFile: URL) async throws -> String {
+            throw TranscriptionClient.TranscriptionError.authUnavailable
+        }
+    }
+
+    private func relaunchedPipeline(_ noteFolder: URL) -> RecordingPipeline {
+        RecordingPipeline(
+            noteFolderURL: noteFolder, transcriber: FakeTranscriber(),
+            diarizer: FakeDiarizer { _ in .speech(slot: 0) }, vad: FakeVad { _ in true })
+    }
+
+    private func count(_ document: VTTDocument) -> (cues: Int, ends: Int) {
+        document.entries.reduce(into: (cues: 0, ends: 0)) { result, entry in
+            switch entry {
+            case .cue: result.cues += 1
+            case .sessionEnd: result.ends += 1
+            default: break
+            }
+        }
+    }
+
+    @Test("cues left by a signed-out recording finish after a relaunch, without recording again")
+    func resumesPendingTranscription() async throws {
+        let noteFolder = try makeNoteFolder()
+        defer { try? FileManager.default.removeItem(at: noteFolder) }
+        let signedOut = RecordingPipeline(
+            noteFolderURL: noteFolder, transcriber: SignedOutTranscriber(),
+            diarizer: FakeDiarizer { _ in .speech(slot: 0) }, vad: FakeVad { _ in true })
+        try await signedOut.start()
+        try await signedOut.ingest(samples: tone(frames: 30))
+        try await signedOut.stop()
+        let before = try NoteRecordingState.load(noteFolder: noteFolder)
+
+        let relaunched = relaunchedPipeline(noteFolder)
+        try await relaunched.resumePendingTranscription()
+        // Opening the note again must not queue the same cues twice.
+        try await relaunched.resumePendingTranscription()
+
+        let vttURL = noteFolder.appending(path: "transcript.vtt")
+        let document = try await waitForTranscript(vttURL, entryCount: 3)
+        #expect(count(document) == (cues: 1, ends: 1))
+        #expect(try NoteRecordingState.load(noteFolder: noteFolder) == before)
+
+        // The next recording continues as session 2 and closes session 1 only once.
+        try await relaunched.start()
+        try await relaunched.ingest(samples: tone(frames: 30))
+        try await relaunched.stop()
+        let final = try await waitForTranscript(vttURL, entryCount: 6)
+        #expect(count(final) == (cues: 2, ends: 2))
+    }
+
+    @Test("resuming closes a crashed session without recording again")
+    func resumeRecoversCrash() async throws {
+        let noteFolder = try makeNoteFolder()
+        defer { try? FileManager.default.removeItem(at: noteFolder) }
+        let crashed = relaunchedPipeline(noteFolder)
+        try await crashed.start()
+        try await crashed.ingest(samples: tone(frames: 30))
+
+        try await relaunchedPipeline(noteFolder).resumePendingTranscription()
+
+        let state = try NoteRecordingState.load(noteFolder: noteFolder)
+        #expect(state.activeSession == nil)
+        #expect(state.sessionCount == 1)
+        #expect(state.totalSamples >= 30 * 1280)
+        let document = try await waitForTranscript(
+            noteFolder.appending(path: "transcript.vtt"), entryCount: 2)
+        #expect(count(document) == (cues: 0, ends: 1))
+    }
+
+    @Test("resuming leaves a live recording and an unfinished import alone")
+    func resumeLeavesActiveWorkAlone() async throws {
+        let noteFolder = try makeNoteFolder()
+        defer { try? FileManager.default.removeItem(at: noteFolder) }
+        let live = relaunchedPipeline(noteFolder)
+        try await live.start()
+        try await live.ingest(samples: tone(frames: 30))
+        try await live.resumePendingTranscription()
+        #expect(try NoteRecordingState.load(noteFolder: noteFolder).activeSession != nil)
+        try await live.stop()
+
+        let importFolder = try makeNoteFolder()
+        defer { try? FileManager.default.removeItem(at: importFolder) }
+        try NoteRecordingState(
+            nextCueIndex: 2, sessionCount: 1, totalSamples: 16_000,
+            activeImport: .init(fileName: "a.mp3", n: 1, baseSamples: 0, phase: 2)
+        ).save(noteFolder: importFolder)
+        let pending = NoteLayout.pendingDirURL(noteFolder: importFolder)
+        try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
+        let sidecar = PendingSegment(
+            cueIndex: 1, startSec: 0, endSec: 1, speaker: 0, continuation: false)
+        try PersistedJSON.encoder().encode(sidecar).write(to: pending.appending(path: "1.json"))
+        let idle = relaunchedPipeline(importFolder)
+        try await idle.resumePendingTranscription()
+        #expect(await idle.isTranscriptDrained)
     }
 
     @Test("the diarizer is held only while a session runs")

@@ -132,6 +132,7 @@ struct NoteView: View {
                     document?.saveNow()
                     aiDocument?.saveNow()
                 }
+                recorder.resumePendingTranscription()
                 // Opening a note that already has AI notes lands on them
                 // — unless a recording is underway.
                 if summary.summaryExists && recorder.status == .idle {

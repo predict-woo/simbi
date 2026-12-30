@@ -137,6 +137,22 @@ public final class RecordingController {
         elapsed = TimeInterval(state.totalSamples) / TimeInterval(CutConstants.sampleRate)
     }
 
+    /// Called when the note opens: transcribes cues an earlier run left on
+    /// disk (signed out, or quit before the uploads finished).
+    func resumePendingTranscription() {
+        switch status {
+        case .idle, .failed: break
+        case .preparing, .recording, .stopping: return
+        }
+        Task { [pipeline] in
+            do {
+                try await pipeline.resumePendingTranscription()
+            } catch {
+                Log.recording.error("resuming leftover transcription failed: \(error)")
+            }
+        }
+    }
+
     private func persistSources() {
         let home = SimbiHome()
         var settings = SimbiSettings.current(home: home)

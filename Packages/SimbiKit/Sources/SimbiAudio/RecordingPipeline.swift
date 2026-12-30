@@ -22,6 +22,9 @@ public actor RecordingPipeline: TranscriptFixerHost {
     private var sessionBaseSamples = 0
     private var sessionNumber = 0
     private var recording = false
+    /// `stop()` is suspended between clearing `recording` and closing the
+    /// session; its `activeSession` is not a crash.
+    private var stopping = false
     /// A started session is only written down (state.json `activeSession`,
     /// the `NOTE session start`) once its first audio arrives, so a start
     /// that never captures anything leaves no trace (see `stop()`).
@@ -162,24 +165,7 @@ public actor RecordingPipeline: TranscriptFixerHost {
 
     private func beginSession() async throws {
         try await vad.prepare()
-        state = NoteRecordingState.current(noteFolder: noteFolderURL)
-
-        if state.activeSession != nil {
-            try recoverFromCrash()
-        } else {
-            // Pending segments from a previous run (auth outage, quit before
-            // the queue drained): their cues — and the session-end note that
-            // was queued behind them — were never rendered. Re-enqueue in
-            // cueIndex order, then close the old session in the transcript.
-            let reenqueued = reenqueuePendingSegments()
-            if reenqueued > 0, state.sessionCount > 0 {
-                try outbox.append(
-                    .sessionEnd(
-                        n: state.sessionCount,
-                        wallClock: state.lastSessionEnd ?? .now,
-                        offset: Self.seconds(state.totalSamples)))
-            }
-        }
+        try recoverPreviousSessions()
 
         sessionNumber = state.sessionCount + 1
         sessionBaseSamples = state.totalSamples
@@ -243,6 +229,37 @@ public actor RecordingPipeline: TranscriptFixerHost {
                     Log.recording.error("saving fixer thread id to state.json failed: \(error)")
                 }
             }
+        }
+    }
+
+    /// Finishes what an earlier run of the app left behind, without starting
+    /// a recording: closes a crashed session and uploads its waiting cues.
+    /// Called when the note opens. Does nothing during a recording, or while
+    /// an unfinished import owns `.simbi/pending/`; repeat calls are no-ops.
+    public func resumePendingTranscription() throws {
+        guard !recording, !stopping,
+            NoteRecordingState.current(noteFolder: noteFolderURL).activeImport == nil
+        else { return }
+        try recoverPreviousSessions()
+    }
+
+    private func recoverPreviousSessions() throws {
+        state = NoteRecordingState.current(noteFolder: noteFolderURL)
+        if state.activeSession != nil {
+            try recoverFromCrash()
+            return
+        }
+        // Pending segments from a previous run (auth outage, quit before
+        // the queue drained): their cues — and the session-end note that
+        // was queued behind them — were never rendered. Re-enqueue in
+        // cueIndex order, then close the old session in the transcript.
+        let reenqueued = reenqueuePendingSegments()
+        if reenqueued > 0, state.sessionCount > 0 {
+            try outbox.append(
+                .sessionEnd(
+                    n: state.sessionCount,
+                    wallClock: state.lastSessionEnd ?? .now,
+                    offset: Self.seconds(state.totalSamples)))
         }
     }
 
@@ -434,9 +451,13 @@ public actor RecordingPipeline: TranscriptFixerHost {
     public func stop() async throws {
         guard recording else { throw RecordingPipelineError.notRecording }
         recording = false
+        stopping = true
         // Hand the model back however the stop ends; the next start()
         // checks one out again.
-        defer { diarizer.release() }
+        defer {
+            stopping = false
+            diarizer.release()
+        }
 
         guard sessionCommitted else {
             abandonUncommittedSession()
