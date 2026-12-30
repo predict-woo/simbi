@@ -29,7 +29,7 @@ struct StatusBanner: View {
                 .font(.meta)
             Text(message)
                 .font(.meta)
-                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
