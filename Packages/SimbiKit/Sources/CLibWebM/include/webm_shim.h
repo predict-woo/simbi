@@ -69,6 +69,10 @@ int swebm_writer_close(swebm_writer* w);
 // failure.
 swebm_reader* swebm_reader_open(const char* path);
 
+// Byte offset right after the last complete packet: anything beyond it was
+// cut off by a crash. -1 if the file has no packet.
+int64_t swebm_reader_end_offset(const swebm_reader* r);
+
 // Number of clusters in the file.
 size_t swebm_reader_cluster_count(const swebm_reader* r);
 

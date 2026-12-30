@@ -66,7 +66,9 @@ public final class FileTreeWatcher {
         url: URL, latency: TimeInterval = 0.3,
         handler: @escaping @MainActor () -> Void
     ) -> FileTreeWatcher? {
-        let (events, continuation) = AsyncStream.makeStream(of: Void.self)
+        // One waiting event stands for any number of changes.
+        let (events, continuation) = AsyncStream.makeStream(
+            of: Void.self, bufferingPolicy: .bufferingNewest(1))
         guard
             let watcher = FileTreeWatcher(
                 url: url, latency: latency,

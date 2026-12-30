@@ -16,18 +16,26 @@ final class FilesModel {
         let fileIdentifier: Data?
     }
 
-    struct Row: Identifiable {
+    struct Row: Identifiable, Equatable {
+        enum Status {
+            /// Not converted yet: ChatGPT is missing or signed out.
+            case waiting
+            case converting
+            case done
+            case failed
+        }
+
         let name: String
-        let status: NoteRecordingState.FileConversion.Status
+        let status: Status
         let threadId: String?
         let fileRevision: FileRevision
         var id: String { name }
     }
 
-    private static let models = PerNoteRegistry<FilesModel>()
+    static let registry = PerNoteRegistry<FilesModel>()
 
     static func shared(noteFolderURL: URL) -> FilesModel {
-        models.value(for: noteFolderURL) { FilesModel(noteFolderURL: $0) }
+        registry.value(for: noteFolderURL) { FilesModel(noteFolderURL: $0) }
     }
 
     private(set) var rows: [Row] = []
@@ -35,6 +43,7 @@ final class FilesModel {
 
     private let noteFolderURL: URL
     private let converter: FileConverter
+    private let isConnected: @MainActor () -> Bool
     private var activeJobs: Set<String> = []
     /// Files whose conversion thread is running a turn the app did not
     /// start (typed in a viewer terminal). Suppresses refresh()'s
@@ -42,6 +51,15 @@ final class FilesModel {
     /// relaunch, so crash recovery behaves exactly as before.
     private var externalTurns: Set<String> = []
     private var watcher: FileTreeWatcher?
+    private var threadEvents: Task<Void, Never>?
+
+    private var runningCopies = 0
+
+    /// Files are being copied into the note right now.
+    var isAddingFiles: Bool { runningCopies > 0 }
+
+    /// Codex is writing into the note's `context/` right now.
+    var isConverting: Bool { !activeJobs.isEmpty || !externalTurns.isEmpty }
 
     private var filesURL: URL { NoteLayout.filesDirURL(noteFolder: noteFolderURL) }
 
@@ -66,11 +84,17 @@ final class FilesModel {
         }
     }
 
-    private init(noteFolderURL: URL) {
+    init(
+        noteFolderURL: URL, server: any CodexServer = CodexServices.appServer,
+        isConnected: @escaping @MainActor () -> Bool = {
+            CodexSetupModel.shared.state == .connected
+        }
+    ) {
         self.noteFolderURL = noteFolderURL
+        self.isConnected = isConnected
         let choice = SimbiSettings.current()[.converter]
         self.converter = FileConverter(
-            noteFolderURL: noteFolderURL, client: CodexServices.appServer,
+            noteFolderURL: noteFolderURL, client: server,
             model: choice.model, effort: choice.effort,
             anydocPath: FileConverter.bundledAnydocPath,
             shouldArchiveOnJobEnd: { threadId in
@@ -86,13 +110,27 @@ final class FilesModel {
         watcher = FileTreeWatcher.observing(url: noteFolderURL) { [weak self] in
             self?.refresh()
         }
-        Task { [weak self] in
-            await CodexServices.appServer.addNotificationHandler { [weak self] method, params in
-                guard method == "turn/started" || method == "turn/completed" else { return }
-                Task { @MainActor [weak self] in
-                    self?.handleThreadEvent(method: method, params: params)
-                }
+        threadEvents = Task { [weak self] in
+            for await event in await server.events(of: ConversionThreadEvents.methods) {
+                self?.handle(event)
             }
+        }
+    }
+
+    /// The note folder is about to move: see `NoteControllers.retire`.
+    func retire() {
+        watcher = nil
+        threadEvents?.cancel()
+    }
+
+    private func handle(_ event: CodexServerEvent) {
+        switch event {
+        case .notification(let method, let params):
+            handleThreadEvent(method: method, params: params)
+        case .connectionLost:
+            guard !externalTurns.isEmpty else { return }
+            externalTurns = []
+            refresh()
         }
     }
 
@@ -126,18 +164,37 @@ final class FilesModel {
     /// Copies files into `files/` under collision-free names; the originals
     /// are never modified. Conversion is dispatched by the refresh pass.
     func importFiles(_ urls: [URL]) {
-        do {
-            try FileManager.default.createDirectory(
-                at: filesURL, withIntermediateDirectories: true)
-            for url in urls {
-                let name = NoteOperations.availableFileName(url.lastPathComponent, in: filesURL)
-                try FileManager.default.copyItem(at: url, to: filesURL.appending(path: name))
+        runningCopies += 1
+        Task {
+            defer { runningCopies -= 1 }
+            do {
+                try await Self.copy(urls, into: filesURL, noteFolder: noteFolderURL)
+                importError = nil
+            } catch {
+                importError = error.localizedDescription
             }
-            importError = nil
-        } catch {
-            importError = error.localizedDescription
+            refresh()
         }
-        refresh()
+    }
+
+    /// Off the main actor: a large file, or one on a slow disk, takes a
+    /// while. Each copy arrives under a hidden name and is then renamed, so
+    /// the watcher never sees (and converts) half a file.
+    @concurrent private nonisolated static func copy(
+        _ urls: [URL], into directory: URL, noteFolder: URL
+    ) async throws {
+        try NoteLayout.createDirectory(directory, inNote: noteFolder)
+        for url in urls {
+            let partial = directory.appending(path: ".\(UUID().uuidString)")
+            do {
+                try FileManager.default.copyItem(at: url, to: partial)
+                let name = NoteOperations.availableFileName(url.lastPathComponent, in: directory)
+                try FileManager.default.moveItem(at: partial, to: directory.appending(path: name))
+            } catch {
+                try? FileManager.default.removeItem(at: partial)
+                throw error
+            }
+        }
     }
 
     /// Right-click → View Codex Thread: attach a viewer terminal to the
@@ -179,6 +236,12 @@ final class FilesModel {
         refresh()
     }
 
+    /// Converts what was added while ChatGPT was missing or signed out.
+    func convertWaiting() {
+        guard isConnected(), rows.contains(where: { $0.status == .waiting }) else { return }
+        refresh()
+    }
+
     func refresh() {
         let names =
             ((try? FileManager.default.contentsOfDirectory(atPath: filesURL.path)) ?? [])
@@ -186,32 +249,29 @@ final class FilesModel {
             .sorted()
         let state = NoteRecordingState.current(noteFolder: noteFolderURL)
         rows = names.map { name in
-            let fileRevision = Self.fileRevision(at: fileURL(for: name))
-            let hasContext = FileManager.default.fileExists(
-                atPath: contextURL(for: name).path)
-            let threadId = state.conversions[name]?.threadId
-            if activeJobs.contains(name) || externalTurns.contains(name) {
-                return Row(
-                    name: name, status: .converting, threadId: threadId,
-                    fileRevision: fileRevision)
-            }
-            switch state.conversions[name]?.status {
-            case .failed:
-                return Row(
-                    name: name, status: .failed, threadId: threadId,
-                    fileRevision: fileRevision)
-            case .done where hasContext:
-                return Row(
-                    name: name, status: .done, threadId: threadId,
-                    fileRevision: fileRevision)
-            default:
-                // New file, a "converting" record from a run that died, or a
-                // done record whose context file was deleted → (re)convert.
-                dispatch(name)
-                return Row(
-                    name: name, status: .converting, threadId: threadId,
-                    fileRevision: fileRevision)
-            }
+            Row(
+                name: name, status: status(of: name, record: state.conversions[name]?.status),
+                threadId: state.conversions[name]?.threadId,
+                fileRevision: Self.fileRevision(at: fileURL(for: name)))
+        }
+    }
+
+    /// Starts the conversion of a file that still needs one.
+    private func status(
+        of name: String, record: NoteRecordingState.FileConversion.Status?
+    ) -> Row.Status {
+        if activeJobs.contains(name) || externalTurns.contains(name) { return .converting }
+        switch record {
+        case .failed:
+            return .failed
+        case .done where FileManager.default.fileExists(atPath: contextURL(for: name).path):
+            return .done
+        default:
+            // New file, a "converting" record from a run that died, or a
+            // done record whose context file was deleted → (re)convert.
+            guard isConnected() else { return .waiting }
+            dispatch(name)
+            return .converting
         }
     }
 

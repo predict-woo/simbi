@@ -3,37 +3,44 @@
 @preconcurrency import AVFoundation
 import Foundation
 import ObjCExceptionCatcher
+import os
 
 /// Microphone capture: AVAudioEngine input-node tap,
 /// converted to the pipeline format (16 kHz mono Float32) and delivered as
 /// an AsyncStream of sample batches. `MixedCapture` mixes this stream with
-/// the system-audio tap's.
-public final class MicCapture: @unchecked Sendable {
-    public enum CaptureError: Error, CustomStringConvertible {
+/// the system-audio tap's. One instance covers one stretch of capture, see
+/// `CaptureSource`.
+final class MicCapture: CaptureSource, @unchecked Sendable {
+    enum CaptureError: LocalizedError {
         case converterUnavailable
         /// The requested device UID isn't connected (or refused selection).
         case deviceUnavailable
         /// AVAudioEngine refused the input tap; carries its reason.
         case tapRejected(String)
 
-        public var description: String {
+        var errorDescription: String? {
             switch self {
-            case .converterUnavailable: "the microphone's audio format can't be converted"
-            case .deviceUnavailable: "the microphone isn't available"
-            case .tapRejected(let reason): "the microphone refused its audio format (\(reason))"
+            case .deviceUnavailable:
+                "The microphone isn't available. Choose another one next to the Record button."
+            case .converterUnavailable, .tapRejected:
+                "The microphone can't be recorded. Reconnect it, or choose another one next to the Record button."
             }
         }
     }
 
+    private let deviceUID: String?
     private let engine = AVAudioEngine()
-    private var continuation: AsyncStream<[Float]>.Continuation?
+    private let continuation = OSAllocatedUnfairLock<AsyncStream<[Float]>.Continuation?>(
+        uncheckedState: nil)
+    private var configurationObserver: (any NSObjectProtocol)?
 
-    public init() {}
+    /// `deviceUID` selects a specific input device; nil follows the system
+    /// default.
+    init(deviceUID: String? = nil) {
+        self.deviceUID = deviceUID
+    }
 
-    /// Starts the tap and returns the 16 kHz mono batch stream. The stream
-    /// finishes when `stop()` is called. `deviceUID` selects a specific
-    /// input device; nil follows the system default.
-    public func start(deviceUID: String? = nil) throws -> AsyncStream<[Float]> {
+    func start() throws -> AsyncStream<[Float]> {
         let input = engine.inputNode
         if let deviceUID {
             // Must happen before the first format query — selecting the
@@ -58,18 +65,16 @@ public final class MicCapture: @unchecked Sendable {
         }
 
         let (stream, continuation) = AsyncStream.makeStream(of: [Float].self)
-        self.continuation = continuation
         let resampler = TapResampler(target: targetFormat)
 
         do {
             try SimbiObjC.catchException {
-                input.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) { [weak self] buffer, _ in
-                    guard let self, let samples = resampler.convert(buffer) else { return }
-                    self.continuation?.yield(samples)
+                input.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) { buffer, _ in
+                    guard let samples = resampler.convert(buffer) else { return }
+                    continuation.yield(samples)
                 }
             }
         } catch {
-            abandon()
             throw CaptureError.tapRejected(error.localizedDescription)
         }
 
@@ -78,24 +83,38 @@ public final class MicCapture: @unchecked Sendable {
             try engine.start()
         } catch {
             input.removeTap(onBus: 0)
-            abandon()
             throw error
+        }
+        self.continuation.withLock { $0 = continuation }
+        // The engine stops itself when the input device changes or goes
+        // away. (Only then: it also posts this while running on.) Ending the
+        // stream is all that is safe to do from inside the notification.
+        configurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+        ) { [weak self] _ in
+            guard let self, !engine.isRunning else { return }
+            finishStream()
         }
         return stream
     }
 
     /// Stops the tap and finishes the stream (delivering everything already
     /// yielded first — the pipeline drains before its stop sequence).
-    public func stop() {
+    func stop() {
+        if let configurationObserver {
+            NotificationCenter.default.removeObserver(configurationObserver)
+        }
+        configurationObserver = nil
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
-        continuation?.finish()
-        continuation = nil
+        finishStream()
     }
 
-    private func abandon() {
-        continuation?.finish()
-        continuation = nil
+    private func finishStream() {
+        continuation.withLock { continuation in
+            continuation?.finish()
+            continuation = nil
+        }
     }
 
     /// The input tap's format: the input node's client format, unless its

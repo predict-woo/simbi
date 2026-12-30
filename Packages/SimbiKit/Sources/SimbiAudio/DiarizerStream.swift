@@ -73,13 +73,25 @@ public final class NemotronStream: DiarizerStream, @unchecked Sendable {
     }
 
     public func push(_ samples: [Float]) throws -> DiarizerFrames? {
-        guard let loaded else { throw DiarizerStreamError.notPrepared }
-        return pooler.absorb(try loaded.diarizer.push(samples))
+        pooler.absorb(try run { try $0.push(samples) })
     }
 
     public func finish() throws -> DiarizerFrames? {
+        pooler.absorb(try run { try $0.finish() }, isFinal: true)
+    }
+
+    /// A diarizer that failed is let go, so it can't fail the next recording
+    /// as well.
+    private func run(
+        _ step: (StreamingDiarizer) throws -> StreamingDiarizer.Output
+    ) throws -> StreamingDiarizer.Output {
         guard let loaded else { throw DiarizerStreamError.notPrepared }
-        return pooler.absorb(try loaded.diarizer.finish(), isFinal: true)
+        do {
+            return try step(loaded.diarizer)
+        } catch {
+            self.loaded = nil
+            throw error
+        }
     }
 
     public func release() {

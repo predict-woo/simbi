@@ -423,7 +423,8 @@ struct RecordingPipelineTests {
         try PersistedJSON.encoder().encode(sidecar).write(to: pending.appending(path: "1.json"))
         let idle = relaunchedPipeline(importFolder)
         try await idle.resumePendingTranscription()
-        #expect(await idle.isTranscriptDrained)
+        var status = await idle.transcriptionUpdates().makeAsyncIterator()
+        #expect(await status.next()?.isComplete == true)
     }
 
     @Test("the diarizer is held only while a session runs")

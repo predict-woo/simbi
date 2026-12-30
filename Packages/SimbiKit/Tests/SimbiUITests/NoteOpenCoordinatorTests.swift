@@ -9,7 +9,7 @@ extension NoteOpenSnapshot {
     static let empty = NoteOpenSnapshot(
         note: .init(contents: .missing, stamp: nil),
         summary: .init(contents: .missing, stamp: nil),
-        transcript: .init(document: nil, stamp: nil))
+        transcript: .init(contents: .missing, stamp: nil))
 }
 
 /// The open flow behind a sidebar click:
@@ -125,10 +125,11 @@ struct NoteOpenCoordinatorTests {
     func rapidSelectionsBuildOnlyTheLast() async {
         let settleGate = Gate()
         var builds: [NoteOpenCoordinator.Phase] = []
-        var coordinator: NoteOpenCoordinator!
-        coordinator = NoteOpenCoordinator(
+        weak var opened: NoteOpenCoordinator?
+        let coordinator = NoteOpenCoordinator(
             load: immediate(LoadLog()), settle: { _ in await settleGate.wait() },
-            nextTurn: { builds.append(coordinator.phase) })
+            nextTurn: { if let phase = opened?.phase { builds.append(phase) } })
+        opened = coordinator
 
         let first = Task { await coordinator.select(a) }
         await Task.yield()

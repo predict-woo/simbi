@@ -3,92 +3,127 @@ import Observation
 import SimbiAudio
 import SimbiKit
 
+/// What `PlaybackController` needs from a player for one version of a file.
+/// `AudioPlayback`, or a silent stand-in in tests.
+protocol AudioPlaying: AnyObject, Sendable {
+    var duration: TimeInterval { get }
+    var position: TimeInterval { get }
+    var isPlaying: Bool { get }
+    var onEnded: (@Sendable () -> Void)? { get set }
+    func play(from time: TimeInterval) throws
+    func stop()
+}
+
+extension AudioPlayback: AudioPlaying {}
+
 /// UI-facing playback state for one note's `audio.webm`
 /// (player bar + click-to-seek playback in the transcript pane).
 @MainActor
 @Observable
 final class PlaybackController {
-    private struct AudioRevision: Equatable {
-        let modifiedAt: Date?
-        let size: UInt64?
-        let fileIdentifier: UInt64?
-    }
-
     private(set) var isPlaying = false
     /// Timeline seconds — polled while playing, the resume point while
     /// paused.
     private(set) var position: TimeInterval = 0
-    /// Total timeline seconds; refreshed on play and `refreshDuration`
-    /// (the file grows while recording).
     private(set) var duration: TimeInterval = 0
-    /// False until `duration` has been measured for the current file
-    /// revision; the player bar shows a placeholder total until then.
+    /// False until the current version of the file has been read; the player
+    /// bar shows a placeholder total until then.
     private(set) var durationKnown = false
-    private(set) var hasAudio: Bool
+    var hasAudio: Bool { fileStamp != nil }
 
     private let audioURL: URL
-    private let measureDuration: @Sendable (URL) async -> TimeInterval
-    private var playback: AudioPlayback?
+    private let openPlayer: @Sendable (URL) async -> (any AudioPlaying)?
+    /// Belongs to one version of the file and never outlives it: audio can
+    /// be created, replaced or removed outside Simbi.
+    private var player: (any AudioPlaying)?
+    private var fileStamp: FileStamp?
+    private var loadTask: Task<Void, Never>?
+    /// Where to start once the player is loaded.
+    private var pendingStart: TimeInterval?
+    /// True while the player bar is showing: a changed file is then read
+    /// again right away.
+    private var isShown = false
     private var tickTask: Task<Void, Never>?
-    private var durationTask: Task<Void, Never>?
-    /// True while the player bar is showing the duration: file changes
-    /// (recording stop, import, external replace) then re-measure it.
-    private var durationWanted = false
-    private var audioRevision: AudioRevision?
     private var watcher: FileTreeWatcher?
 
-    /// `measureDuration` is a test seam; production reads the WebM's
-    /// cluster index off the main thread.
+    /// `openPlayer` is a test seam. Opening indexes the whole file, hundreds
+    /// of milliseconds for a long recording, so it runs off the main thread.
     init(
         noteFolderURL: URL,
-        measureDuration: @escaping @Sendable (URL) async -> TimeInterval =
-            PlaybackController.measureDurationOffMain
+        openPlayer: @escaping @Sendable (URL) async -> (any AudioPlaying)? = { url in
+            await Task.detached(priority: .userInitiated) {
+                do {
+                    return try AudioPlayback(fileURL: url)
+                } catch {
+                    Log.ui.error("opening audio.webm failed: \(error)")
+                    return nil
+                }
+            }.value
+        }
     ) {
-        self.audioURL = NoteLayout.audioURL(noteFolder: noteFolderURL)
-        self.measureDuration = measureDuration
-        let revision = Self.revision(at: audioURL)
-        self.audioRevision = revision
-        self.hasAudio = revision != nil
+        audioURL = NoteLayout.audioURL(noteFolder: noteFolderURL)
+        self.openPlayer = openPlayer
+        fileStamp = FileStamp.current(at: audioURL)
         watcher = FileTreeWatcher.observing(url: noteFolderURL) { [weak self] in
             self?.refreshFileState()
         }
     }
 
-    /// Measures the file's length without blocking the caller: indexing a
-    /// long recording takes hundreds of milliseconds, which used to stall
-    /// every note open. A result for a file revision that has since
-    /// changed is dropped.
-    func refreshDuration() {
-        durationWanted = true
-        durationTask?.cancel()
-        let revision = audioRevision
-        let url = audioURL
-        let measure = measureDuration
-        durationTask = Task { [weak self] in
-            let measured = await measure(url)
-            guard !Task.isCancelled, let self, self.audioRevision == revision else { return }
-            self.duration = measured
-            self.durationKnown = true
+    // MARK: - The file
+
+    /// The player bar appeared: reads the file, for its length and so that
+    /// Play starts at once.
+    func show() {
+        isShown = true
+        load()
+    }
+
+    /// The player bar went away, for example because a recording started: a
+    /// growing file isn't worth reading on every change.
+    func hide() {
+        isShown = false
+        loadTask?.cancel()
+        loadTask = nil
+    }
+
+    private func load() {
+        guard hasAudio, player == nil, loadTask == nil else { return }
+        loadTask = Task { [weak self, audioURL, openPlayer] in
+            let player = await openPlayer(audioURL)
+            guard !Task.isCancelled else { return }
+            self?.loaded(player)
         }
     }
 
-    /// The player bar went away (e.g. a recording started): stop keeping
-    /// the duration current, so a growing file isn't re-indexed on every
-    /// watcher tick. The next `refreshDuration()` resumes it.
-    func stopRefreshingDuration() {
-        durationWanted = false
-        durationTask?.cancel()
-        durationTask = nil
+    private func loaded(_ player: (any AudioPlaying)?) {
+        loadTask = nil
+        self.player = player
+        duration = player?.duration ?? 0
+        durationKnown = true
+        player?.onEnded = { [weak self] in
+            Task { @MainActor in self?.playbackEnded() }
+        }
+        if let start = pendingStart {
+            pendingStart = nil
+            play(from: start)
+        }
     }
 
-    /// The WebM's timeline length, read off the main thread; 0 when the
-    /// file can't be opened.
-    nonisolated static func measureDurationOffMain(_ url: URL) async -> TimeInterval {
-        await Task.detached(priority: .userInitiated) {
-            guard let decoder = try? OpusWebMDecoder(fileURL: url) else { return 0 }
-            return TimeInterval(decoder.endMilliseconds) / 1000
-        }.value
+    func refreshFileState() {
+        let latest = FileStamp.current(at: audioURL)
+        guard latest != fileStamp else { return }
+        stop()
+        fileStamp = latest
+        player = nil
+        loadTask?.cancel()
+        loadTask = nil
+        position = 0
+        duration = 0
+        durationKnown = false
+        if isShown { load() }
     }
+
+    // MARK: - Transport
 
     /// Player-bar play/pause: resumes at the paused position, restarts
     /// from the top once the file has finished.
@@ -101,36 +136,34 @@ final class PlaybackController {
     }
 
     func play(from time: TimeInterval) {
+        guard let player else {
+            pendingStart = time
+            load()
+            return
+        }
+        let start = time < player.duration ? max(0, time) : 0
+        position = start
         do {
-            let playback = try ensurePlayback()
-            duration = playback.duration
-            durationKnown = true
-            let start = min(max(0, time), duration)
-            try playback.play(from: start >= duration ? 0 : start)
+            try player.play(from: start)
             isPlaying = true
-            position = start >= duration ? 0 : start
-            tickTask?.cancel()
-            tickTask = Task { [weak self] in
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .milliseconds(100))
-                    guard let self, self.isPlaying else { break }
-                    self.position = self.playback?.position ?? 0
-                }
-            }
         } catch {
             Log.ui.error("playback failed: \(error)")
             isPlaying = false
+        }
+        tickTask?.cancel()
+        tickTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard let self, self.isPlaying, let player = self.player else { break }
+                self.position = player.position
+            }
         }
     }
 
     /// Stops the audio but keeps `position` as the resume point.
     func pause() {
-        guard isPlaying, let playback else { return }
-        position = playback.position
-        playback.stop()
-        isPlaying = false
-        tickTask?.cancel()
-        tickTask = nil
+        if isPlaying, let player { position = player.position }
+        stop()
     }
 
     /// Scrubber seek: jumps there mid-play, or just moves the resume
@@ -144,57 +177,18 @@ final class PlaybackController {
     }
 
     func stop() {
-        playback?.stop()
+        pendingStart = nil
+        player?.stop()
         isPlaying = false
         tickTask?.cancel()
         tickTask = nil
     }
 
-    /// Audio can be created, replaced, or removed outside Simbi. A loaded
-    /// decoder belongs to one exact file revision and must never outlive it.
-    func refreshFileState() {
-        let latest = Self.revision(at: audioURL)
-        guard latest != audioRevision else { return }
-        let hadPlayback = playback != nil
-        stop()
-        playback = nil
-        durationTask?.cancel()
-        durationTask = nil
-        position = 0
-        duration = 0
-        durationKnown = false
-        audioRevision = latest
-        hasAudio = latest != nil
-        // Opening a note no longer creates a player, so "a player existed"
-        // alone would leave a showing bar's total blank after a recording
-        // stops; a bar that is showing the duration re-measures too.
-        if (hadPlayback || durationWanted) && hasAudio { refreshDuration() }
-    }
-
-    private func ensurePlayback() throws -> AudioPlayback {
-        if let playback { return playback }
-        let playback = try AudioPlayback(fileURL: audioURL)
-        self.playback = playback
-        playback.onFinished = { [weak self] in
-            Task { @MainActor in self?.playbackFinished() }
-        }
-        return playback
-    }
-
-    private func playbackFinished() {
-        isPlaying = false
-        position = 0
-        tickTask?.cancel()
-        tickTask = nil
-    }
-
-    private static func revision(at url: URL) -> AudioRevision? {
-        guard let values = try? FileManager.default.attributesOfItem(atPath: url.path) else {
-            return nil
-        }
-        return AudioRevision(
-            modifiedAt: values[.modificationDate] as? Date,
-            size: (values[.size] as? NSNumber)?.uint64Value,
-            fileIdentifier: (values[.systemFileNumber] as? NSNumber)?.uint64Value)
+    /// The file ended, or the output device went away. By now the user may
+    /// have started it again.
+    private func playbackEnded() {
+        guard let player, isPlaying, !player.isPlaying else { return }
+        pause()
+        if position >= duration { position = 0 }
     }
 }

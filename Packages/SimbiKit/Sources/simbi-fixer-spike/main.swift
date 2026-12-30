@@ -50,29 +50,33 @@ let transcript = """
 
     NOTE session 2 end=2026-07-16T18:06:00+09:00 offset=00:00:18.500
     """
-try (transcript + "\n").write(
-    to: noteFolder.appending(path: "transcript.vtt"), atomically: true, encoding: .utf8)
+// The fixer edits its working copy; merging that into the live transcript is
+// the pipeline's part, which this spike leaves out.
+let worktree = NoteLayout.fixerWorktreeURL(noteFolder: noteFolder)
+try FileManager.default.createDirectory(at: worktree, withIntermediateDirectories: true)
+let vttURL = VTT.fileURL(noteFolder: worktree)
+try (transcript + "\n").write(to: vttURL, atomically: true, encoding: .utf8)
 
 let originalDocument = try VTTParser.parse(transcript + "\n")
 
 let client = AppServerClient()
-let fixer = TranscriptFixer(noteFolderURL: noteFolder, client: client, savedThreadId: nil)
+let fixer = TranscriptFixer(noteFolderURL: noteFolder, client: client)
 
 print("starting fixer thread (real app-server)…")
-try await fixer.recordingStarted()
-guard let threadId = await fixer.threadId else { fail("thread", "no thread id") }
+await fixer.start()
+guard let threadId = NoteRecordingState.current(noteFolder: noteFolder).fixerThreadId
+else { fail("thread", "no thread id") }
 print("fixer thread: \(threadId)")
 
 await fixer.cueAppended(index: 1)
 await fixer.cueAppended(index: 2)
 await fixer.cueAppended(index: 3)
-await fixer.recordingStopped()
+await fixer.finish()
 
 // Wait for the fixer's passes: poll until "Simbi" is spelled correctly in
 // cue text or timeout (instruction turn + coalesced fix turn).
 print("waiting for fixer passes (up to 6 min)…")
 var fixed: VTTDocument?
-let vttURL = noteFolder.appending(path: "transcript.vtt")
 for _ in 0..<120 {
     try await Task.sleep(for: .seconds(3))
     guard let text = try? String(contentsOf: vttURL, encoding: .utf8),

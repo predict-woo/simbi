@@ -41,7 +41,7 @@ public final class ModelWarmupState {
 
 /// Why the speaker model isn't available, in words a person can act on.
 /// `underlying` keeps the raw error for the log.
-public enum SpeechModelError: Error, CustomStringConvertible, CustomDebugStringConvertible {
+public enum SpeechModelError: LocalizedError, CustomDebugStringConvertible {
     /// Downloading the model failed: offline, a server error, a file that
     /// failed its checksum.
     case downloadFailed(underlying: any Error)
@@ -49,7 +49,7 @@ public enum SpeechModelError: Error, CustomStringConvertible, CustomDebugStringC
     /// the bundle check failed.
     case loadFailed(underlying: any Error)
 
-    public var description: String {
+    public var errorDescription: String? {
         switch self {
         case .downloadFailed:
             "Couldn't download the speaker model. Check your connection, then try again."

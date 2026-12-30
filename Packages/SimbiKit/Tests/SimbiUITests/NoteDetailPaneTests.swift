@@ -72,7 +72,8 @@ struct NoteDetailPaneTests {
 
         // Bottom of the right pane: below the placeholder rows, so only
         // the pane's surface is there.
-        let rightPane = pixel(of: NoteSkeletonView(title: "Note"), at: CGPoint(x: 860, y: 580))
+        let loading = NoteView(noteFolderURL: URL(filePath: "/tmp/Note"), session: nil)
+        let rightPane = pixel(of: loading, at: CGPoint(x: 860, y: 580))
 
         #expect(close(rightPane, surface))
     }

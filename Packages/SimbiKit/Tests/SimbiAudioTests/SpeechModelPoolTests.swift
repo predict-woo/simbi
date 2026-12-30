@@ -23,8 +23,8 @@ struct SpeechModelPoolTests {
                 Issue.record("expected downloadFailed, got \(String(reflecting: error))")
                 return
             }
-            #expect(error.description.hasPrefix("Couldn't download the speaker model"))
-            #expect(!error.description.contains("Domain="))
+            #expect(error.localizedDescription.hasPrefix("Couldn't download the speaker model"))
+            #expect(!error.localizedDescription.contains("Domain="))
         }
     }
 }

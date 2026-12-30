@@ -14,13 +14,18 @@ public final class OnboardingPresenter {
     /// step is then read-only (a change needs a relaunch, which Settings
     /// owns) and Finish must not re-bootstrap into a new root.
     public private(set) var isRerun = false
+    /// The wizard is up and the notes folder isn't chosen yet, so nothing
+    /// may read `SimbiHome.activeRootURL`.
+    var isFirstRun: Bool { isActive && !isRerun }
 
     private init() {
         isActive = OnboardingState.isNeeded() || Flags.uiPreviewOnboarding
     }
 
-    /// Help > Welcome to Simbi. Re-runs the wizard over the live app.
+    /// Help > Welcome to Simbi. Re-runs the wizard over the live app; does
+    /// nothing while the wizard is already up (the first run included).
     public func present() {
+        guard !isActive else { return }
         isRerun = true
         isActive = true
     }

@@ -24,6 +24,11 @@ struct NoteOpenSnapshotTests {
         return text
     }
 
+    private static func rowCount(_ preload: TranscriptModel.Preload) -> Int? {
+        guard case .transcript(let content) = preload.contents else { return nil }
+        return content.rows.count
+    }
+
     private static func write(_ text: String, to url: URL) throws {
         try text.write(to: url, atomically: true, encoding: .utf8)
     }
@@ -44,7 +49,7 @@ struct NoteOpenSnapshotTests {
 
         #expect(snapshot.note.contents == .contents("Hello"))
         #expect(snapshot.summary.contents == .contents("Sum"))
-        #expect(snapshot.transcript.document?.entries.count == 1)
+        #expect(Self.rowCount(snapshot.transcript) == 1)
     }
 
     @Test("missing files load as missing")
@@ -57,18 +62,20 @@ struct NoteOpenSnapshotTests {
         #expect(snapshot.note.contents == .missing)
         #expect(snapshot.note.stamp == nil)
         #expect(snapshot.summary.contents == .missing)
-        #expect(snapshot.transcript.document == nil)
+        #expect(snapshot.transcript.contents == .missing)
     }
 
-    @Test("an unparseable transcript loads as nil")
-    func invalidTranscriptLoadsAsNil() async throws {
+    @Test("an unparseable transcript is reported, not shown as no transcript")
+    @MainActor
+    func invalidTranscriptIsReported() async throws {
         let folder = try Self.makeNote()
         defer { try? FileManager.default.removeItem(at: folder) }
         try Self.write("not a transcript", to: VTT.fileURL(noteFolder: folder))
 
         let snapshot = await NoteOpenSnapshot.load(noteFolderURL: folder)
 
-        #expect(snapshot.transcript.document == nil)
+        #expect(snapshot.transcript.contents == .invalid)
+        #expect(TranscriptModel(noteFolderURL: folder, preloaded: snapshot.transcript).isInvalid)
     }
 
     @Test("a preloaded document starts from the snapshot text")
@@ -109,8 +116,7 @@ struct NoteOpenSnapshotTests {
 
         let model = TranscriptModel(noteFolderURL: folder, preloaded: snapshot.transcript)
 
-        #expect(model.document == snapshot.transcript.document)
-        #expect(model.document?.entries.count == 2)
+        #expect(model.content?.rows.count == 2)
     }
 
     @Test("a transcript appended after the snapshot is not lost")
@@ -124,6 +130,6 @@ struct NoteOpenSnapshotTests {
 
         let model = TranscriptModel(noteFolderURL: folder, preloaded: snapshot.transcript)
 
-        #expect(model.document?.entries.count == 2)
+        try await eventually { model.content?.rows.count == 2 }
     }
 }

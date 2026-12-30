@@ -77,17 +77,12 @@ private struct InstructionsEditorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if document.hasConflict {
-                FileConflictBanner(document: document)
-            }
+            DocumentBanner(document: document)
             MarkdownEditor(
                 text: $document.text,
                 documentId: document.fileURL.path,
                 flavor: .instructions
             )
-            .onChange(of: document.text) {
-                document.scheduleAutosave()
-            }
             Divider()
             // The variable chips are syntax-only — this is what tells the
             // user which names the app actually fills for this file.

@@ -93,6 +93,7 @@ struct FilesSection: View {
                 .frame(height: 2)
         }
         .animation(Design.Anim.quick, value: isDropTargeted)
+        .task(id: CodexSetupModel.shared.state) { model.convertWaiting() }
         .fileImporter(
             isPresented: $showImporter,
             allowedContentTypes: [.item],
@@ -127,7 +128,7 @@ struct FilesSection: View {
 
 /// One shelf tile: Quick Look thumbnail, name caption, conversion status
 /// overlay, and the file's actions in a context menu. Double-click opens
-/// the original; the overlay shows converting/failed and nothing when done.
+/// the original; the overlay shows waiting/converting/failed and nothing when done.
 private struct FileTile: View {
     let model: FilesModel
     let row: FilesModel.Row
@@ -138,8 +139,15 @@ private struct FileTile: View {
     private var fileURL: URL { model.fileURL(for: row.name) }
 
     private var thumbnailOpacity: Double {
-        if case .converting = row.status { return 0.35 }
-        return 1
+        switch row.status {
+        case .waiting, .converting: 0.35
+        case .done, .failed: 1
+        }
+    }
+
+    private var help: String {
+        guard case .waiting = row.status else { return row.name }
+        return "\(row.name)\nBecomes note context once ChatGPT is connected."
     }
 
     var body: some View {
@@ -174,7 +182,7 @@ private struct FileTile: View {
         }
         .frame(width: Design.fileTileWidth)
         .contentShape(Rectangle())
-        .help(row.name)
+        .help(help)
         .onTapGesture(count: 2) {
             NSWorkspace.shared.open(fileURL)
         }
@@ -215,6 +223,12 @@ private struct FileTile: View {
     // docs/design-system.md ("One-off display glyphs ... stay inline").
     @ViewBuilder private var statusOverlay: some View {
         switch row.status {
+        case .waiting:
+            Image(systemName: "clock")
+                .font(.system(size: 18))
+                .foregroundStyle(.secondary)
+                .frame(width: 36, height: 36)
+                .floatingChrome(in: Circle())
         case .converting:
             ProgressView()
                 .controlSize(.small)

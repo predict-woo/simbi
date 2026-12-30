@@ -29,6 +29,22 @@ struct NoteLayoutTests {
     func transcriptStaysWithVTT() {
         #expect(VTT.fileURL(noteFolder: note).path == "/tmp/Simbi/Standup/transcript.vtt")
     }
+
+    @Test("a folder is created in an existing note only: a renamed note must not come back")
+    func createDirectoryNeedsNote() throws {
+        let note = FileManager.default.temporaryDirectory
+            .appending(path: "simbi-layout-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: note) }
+        let pending = NoteLayout.pendingDirURL(noteFolder: note)
+        #expect(throws: CocoaError.self) {
+            try NoteLayout.createDirectory(pending, inNote: note)
+        }
+        #expect(!FileManager.default.fileExists(atPath: note.path))
+
+        try FileManager.default.createDirectory(at: note, withIntermediateDirectories: true)
+        try NoteLayout.createDirectory(pending, inNote: note)
+        #expect(FileManager.default.fileExists(atPath: pending.path))
+    }
 }
 
 @Suite("SpeakerLabel")
@@ -77,5 +93,15 @@ struct VTTVoicePayloadTests {
         #expect(
             VTT.voicePayload(speaker: "Alice", text: "hi")
                 == VTT.voiceTag(speaker: "Alice") + "hi")
+    }
+
+    @Test("a voice payload splits back into speaker and text")
+    func payloadRoundTrip() throws {
+        let payload = VTT.voicePayload(speaker: "Dana K.", text: "a > b, right?")
+        let parts = try #require(VTT.splitPayload(payload))
+        #expect(parts.speaker == "Dana K.")
+        #expect(parts.text == "a > b, right?")
+        #expect(VTT.splitPayload("no tag") == nil)
+        #expect(VTT.splitPayload("<v unfinished") == nil)
     }
 }

@@ -109,40 +109,58 @@ final class AppServerJanitor: @unchecked Sendable {
 /// Long-lived `codex app-server` JSON-RPC client. One child
 /// process per app session, JSON-RPC over a loopback websocket
 /// (`--listen ws://127.0.0.1:0`); the port also serves viewer terminals
-/// (`endpoint()`); responses demuxed by id, notifications fanned out to a
-/// handler. Restarts the process on demand if it died (callers re-resume
-/// their threads).
+/// (`endpoint()`); responses demuxed by id, notifications fanned out to
+/// subscribers. Restarts the process on demand if it died or the user
+/// switched accounts (callers re-resume their threads).
 ///
 /// Wire shapes verified in Sources/simbi-appserver-spike/README.md.
-public actor AppServerClient {
+public actor AppServerClient: CodexServer {
     public enum ClientError: Error {
         case binaryMissing
         case notAuthenticated
         case serverError(code: Int, message: String)
+        case timedOut(method: String)
     }
+
+    /// Every request is answered right away (a turn reports its progress in
+    /// notifications), so a longer silence means the server hangs.
+    private static let requestTimeout: Duration = .seconds(60)
 
     private let installation: CodexInstallation
     private var process: Process?
+    /// The account the server was started for. Codex reads the login once,
+    /// so a different one needs a new server.
+    private var accountId: String?
     private var socket: URLSessionWebSocketTask?
     private var boundEndpoint: String?
     private var nextId = 1
     private var pending: [Int: CheckedContinuation<Data, Error>] = [:]
     private var readerTask: Task<Void, Never>?
     private var startupTask: Task<Void, Error>?
-    /// Notification fan-out: method + params (raw JSON of the params
-    /// object) — Data is Sendable; handlers parse what they need. Handlers
-    /// live for the client's lifetime (each guards itself with weak self).
-    private var notificationHandlers: [@Sendable (String, Data) -> Void] = []
+
+    private struct Subscriber {
+        let methods: Set<String>
+        let events: AsyncStream<CodexServerEvent>.Continuation
+    }
+    private var subscribers: [UUID: Subscriber] = [:]
 
     public init(installation: CodexInstallation = .standard) {
         self.installation = installation
         AppServerJanitor.shared.prepare(binaryPath: installation.binaryURL.path)
     }
 
-    public func addNotificationHandler(
-        _ handler: @escaping @Sendable (String, Data) -> Void
-    ) {
-        notificationHandlers.append(handler)
+    public func events(of methods: Set<String>) -> AsyncStream<CodexServerEvent> {
+        let id = UUID()
+        let (stream, events) = AsyncStream.makeStream(of: CodexServerEvent.self)
+        events.onTermination = { [weak self] _ in
+            Task { await self?.unsubscribe(id) }
+        }
+        subscribers[id] = Subscriber(methods: methods, events: events)
+        return stream
+    }
+
+    private func unsubscribe(_ id: UUID) {
+        subscribers[id] = nil
     }
 
     /// The server's loopback websocket endpoint (e.g. "ws://127.0.0.1:51859"),
@@ -154,6 +172,12 @@ public actor AppServerClient {
             throw ClientError.serverError(code: -1, message: "no endpoint")
         }
         return boundEndpoint
+    }
+
+    /// Has Codex renew the ChatGPT access token in `auth.json`. Codex owns
+    /// that file and its refresh token; nothing else may write it.
+    public func refreshCredentials() async throws {
+        try await request(method: "account/read", params: ["refreshToken": true])
     }
 
     /// Extracts the websocket endpoint from the server's
@@ -175,30 +199,51 @@ public actor AppServerClient {
         if let startupTask {
             return try await startupTask.value
         }
-        if process?.isRunning == true, socket != nil { return }
+        if isUsable { return }
         let task = Task { try await self.startServer() }
         startupTask = task
         defer { startupTask = nil }
         try await task.value
     }
 
+    private var isUsable: Bool {
+        guard process?.isRunning == true, socket != nil else { return false }
+        // Unreadable for a moment whenever Codex rewrites it. That is no
+        // reason to end the turns that are running.
+        guard let current = installation.loadAuth()?.accountId else { return true }
+        return current == accountId
+    }
+
+    /// Ends the current server, if any, and fails everything waiting on it.
+    private func shutDown(reason: String) {
+        readerTask?.cancel()
+        socket?.cancel(with: .goingAway, reason: nil)
+        boundEndpoint = nil
+        if let process {
+            AppServerJanitor.shared.unregister(process.processIdentifier)
+            process.terminate()
+        }
+        process = nil
+        connectionLost(reason: reason)
+    }
+
+    private func connectionLost(reason: String) {
+        guard socket != nil || !pending.isEmpty else { return }
+        socket = nil
+        let abandoned = pending.values
+        pending.removeAll()
+        for continuation in abandoned {
+            continuation.resume(throwing: ClientError.serverError(code: -1, message: reason))
+        }
+        for subscriber in subscribers.values {
+            subscriber.events.yield(.connectionLost)
+        }
+    }
+
     private func startServer() async throws {
         guard installation.isBinaryInstalled else { throw ClientError.binaryMissing }
 
-        // A dead process fails all in-flight requests.
-        for (_, continuation) in pending {
-            continuation.resume(throwing: ClientError.serverError(code: -1, message: "restarted"))
-        }
-        pending.removeAll()
-        readerTask?.cancel()
-        socket?.cancel(with: .goingAway, reason: nil)
-        socket = nil
-        boundEndpoint = nil
-        if let old = process {
-            AppServerJanitor.shared.unregister(old.processIdentifier)
-            old.terminate()
-        }
-        process = nil
+        shutDown(reason: "restarted")
 
         // A previous session's server may still hold rollout writers for
         // this note's threads — resume would fail against a live orphan.
@@ -235,7 +280,7 @@ public actor AppServerClient {
             while true {
                 let chunk = readHandle.availableData
                 if chunk.isEmpty { break }  // EOF
-                logHandle?.write(chunk)
+                try? logHandle?.write(contentsOf: chunk)
                 buffer.append(chunk)
                 while let newline = buffer.firstIndex(of: 0x0A) {
                     if let line = String(
@@ -266,9 +311,7 @@ public actor AppServerClient {
         }
         guard let endpoint = await scan.value else {
             timeout.cancel()
-            AppServerJanitor.shared.unregister(child.processIdentifier)
-            child.terminate()
-            process = nil
+            shutDown(reason: "server printed no endpoint")
             throw ClientError.serverError(code: -1, message: "server printed no endpoint")
         }
         timeout.cancel()
@@ -287,6 +330,18 @@ public actor AppServerClient {
             await self?.readLoop(socketTask)
         }
 
+        do {
+            try await initialize()
+        } catch {
+            // Left running, it would look healthy to the next caller, and a
+            // server started while signed out never notices a later sign-in.
+            shutDown(reason: "server startup failed")
+            throw error
+        }
+    }
+
+    private func initialize() async throws {
+        accountId = installation.loadAuth()?.accountId
         _ = try await send(
             method: "initialize",
             params: [
@@ -298,12 +353,14 @@ public actor AppServerClient {
             ])
         try await write(["jsonrpc": "2.0", "method": "initialized"])
 
-        let auth = try await send(
-            method: "getAuthStatus", params: ["includeToken": false, "refreshToken": false])
-        guard
-            (try? JSONSerialization.jsonObject(with: auth) as? [String: Any])?["authMethod"]
-                is String
-        else { throw ClientError.notAuthenticated }
+        struct AccountResponse: Decodable {
+            struct Account: Decodable {}
+            let account: Account?
+        }
+        let account = try await send(method: "account/read", params: ["refreshToken": false])
+        guard try JSONDecoder().decode(AccountResponse.self, from: account).account != nil else {
+            throw ClientError.notAuthenticated
+        }
     }
 
     private func readLoop(_ socketTask: URLSessionWebSocketTask) async {
@@ -315,19 +372,10 @@ public actor AppServerClient {
                 @unknown default: break
                 }
             } catch {
-                if socket === socketTask { disconnected() }
+                if socket === socketTask { connectionLost(reason: "disconnected") }
                 return
             }
         }
-    }
-
-    private func disconnected() {
-        socket = nil
-        for (_, continuation) in pending {
-            continuation.resume(
-                throwing: ClientError.serverError(code: -1, message: "disconnected"))
-        }
-        pending.removeAll()
     }
 
     private func receive(line: Data) {
@@ -354,10 +402,12 @@ public actor AppServerClient {
             // expected — answer with an explicit error, never silence.
             respondMethodNotFound(id: id, method: method)
         case .notification(let method, let params):
+            let interested = subscribers.values.filter { $0.methods.contains(method) }
+            guard !interested.isEmpty else { return }
             let paramsData =
                 (try? JSONSerialization.data(withJSONObject: params)) ?? Data("{}".utf8)
-            for handler in notificationHandlers {
-                handler(method, paramsData)
+            for subscriber in interested {
+                subscriber.events.yield(.notification(method: method, params: paramsData))
             }
         case .invalid:
             break
@@ -393,6 +443,12 @@ public actor AppServerClient {
         let payload: [String: Any] = [
             "id": id, "jsonrpc": "2.0", "method": method, "params": params,
         ]
+        let timeout = Task {
+            try? await Task.sleep(for: Self.requestTimeout)
+            guard !Task.isCancelled else { return }
+            self.failPending(id: id, with: ClientError.timedOut(method: method))
+        }
+        defer { timeout.cancel() }
         // Register before writing so a fast response can't race the
         // continuation; a failed write unwinds it.
         return try await withCheckedThrowingContinuation { continuation in

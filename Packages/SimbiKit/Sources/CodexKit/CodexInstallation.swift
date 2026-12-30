@@ -7,13 +7,14 @@ import Foundation
 /// Simbi stays fully functional for recording/diarization without either;
 /// the UI shows a degraded-state banner instead.
 public struct CodexInstallation: Sendable, Equatable {
-    public let binaryURL: URL
     /// The outer ChatGPT bundle, not the nested CodexCLI.app.
     public let appBundleURL: URL
     /// Must be `~/.codex` when spawning the app-server — the binary launched
     /// standalone defaults to a private home invisible to the ChatGPT app
     /// (references/codex-open/README.md, gotcha #1).
     public let codexHomeURL: URL
+    /// Set when the binary isn't the one inside `appBundleURL`.
+    private let fixedBinaryURL: URL?
 
     public static let standard = CodexInstallation(
         appBundleURL: URL(filePath: "/Applications/ChatGPT.app"),
@@ -26,7 +27,7 @@ public struct CodexInstallation: Sendable, Equatable {
     }
 
     public init(binaryURL: URL, codexHomeURL: URL) {
-        self.binaryURL = binaryURL
+        self.fixedBinaryURL = binaryURL
         self.codexHomeURL = codexHomeURL
         self.appBundleURL = binaryURL.deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
@@ -35,11 +36,17 @@ public struct CodexInstallation: Sendable, Equatable {
     init(appBundleURL: URL, codexHomeURL: URL) {
         self.appBundleURL = appBundleURL
         self.codexHomeURL = codexHomeURL
+        self.fixedBinaryURL = nil
+    }
+
+    /// Looked up on every use: ChatGPT can be installed, or update itself to
+    /// the other layout, while Simbi runs.
+    public var binaryURL: URL {
+        if let fixedBinaryURL { return fixedBinaryURL }
         let resources = appBundleURL.appending(path: "Contents/Resources")
         let nested = resources.appending(path: "codex-cli/CodexCLI.app/Contents/MacOS/codex")
         // Launch the executable directly so orphan-process matching uses the same path.
-        self.binaryURL =
-            FileManager.default.isExecutableFile(atPath: nested.path)
+        return FileManager.default.isExecutableFile(atPath: nested.path)
             ? nested : resources.appending(path: "codex")
     }
 

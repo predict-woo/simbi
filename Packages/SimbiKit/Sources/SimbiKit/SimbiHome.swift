@@ -27,12 +27,14 @@ public struct SimbiHome: Sendable, Equatable {
             .map { URL(filePath: $0, directoryHint: .isDirectory).standardizedFileURL }
     }
 
-    /// Persists (or, with nil, clears) the user-chosen home root.
-    public static func setOverrideRootURL(_ url: URL?, in defaults: UserDefaults = .standard) {
-        if let url {
-            defaults.set(url.standardizedFileURL.path, forKey: overrideRootDefaultsKey)
-        } else {
+    /// Persists the user-chosen home root. Choosing the default folder clears
+    /// the override instead of writing it.
+    public static func setRootURL(_ url: URL, in defaults: UserDefaults = .standard) {
+        let path = url.standardizedFileURL.path
+        if path == defaultRootURL.standardizedFileURL.path {
             defaults.removeObject(forKey: overrideRootDefaultsKey)
+        } else {
+            defaults.set(path, forKey: overrideRootDefaultsKey)
         }
     }
 

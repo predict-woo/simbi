@@ -19,10 +19,10 @@ public final class ImportController {
         case failed(message: String)
     }
 
-    private static let controllers = PerNoteRegistry<ImportController>()
+    static let registry = PerNoteRegistry<ImportController>()
 
     public static func shared(noteFolderURL: URL) -> ImportController {
-        controllers.value(for: noteFolderURL, make: ImportController.init(noteFolderURL:))
+        registry.value(for: noteFolderURL, make: ImportController.init(noteFolderURL:))
     }
 
     /// True while THIS note is importing. Read-only; never creates a
@@ -30,11 +30,19 @@ public final class ImportController {
     /// starting while an import owns the note's timeline (state.json's
     /// sessionCount/totalSamples have a single writer at a time).
     static func isImporting(noteFolderURL: URL) -> Bool {
-        if case .importing = controllers[noteFolderURL]?.status { return true }
-        return false
+        registry[noteFolderURL]?.isImporting ?? false
+    }
+
+    var isImporting: Bool {
+        if case .importing = status { true } else { false }
     }
 
     public private(set) var status: Status = .idle
+    /// True until the audio is saved and cut up. Quitting before that means
+    /// importing the file again; afterwards it just resumes.
+    private(set) var isPreparingAudio = false {
+        didSet { RecordingActivity.shared.refresh() }
+    }
     /// True while an import is still writing audio.webm (decode phase):
     /// the playback bar must stay hidden then — the timeline is growing
     /// under the player. False from the diarizing stage on (audio final).
@@ -46,6 +54,8 @@ public final class ImportController {
     /// True while the end-of-import fixer pass runs; the strip shows the
     /// sparkles button then, and the thread viewer reads it as busy.
     private(set) var fixingTranscript = false
+    /// Why the import's transcription is standing still, if it is.
+    private(set) var hold: TranscriptionHold?
     let noteFolderURL: URL
     private let pipeline: ImportPipeline
     private var queue: [URL] = []
@@ -59,7 +69,7 @@ public final class ImportController {
         self.noteFolderURL = noteFolderURL
         self.pipeline = ImportPipeline(
             noteFolderURL: noteFolderURL,
-            transcriber: CodexTranscriber(),
+            transcriber: CodexServices.transcriber(),
             decoder: MediaFileDecoder(),
             analyzer: OfflineSpeechAnalyzer())
         recoverLeftoverImportIfNeeded()
@@ -78,6 +88,8 @@ public final class ImportController {
         if active.phase == 1 {
             do {
                 try ImportPipeline.rollbackStalePhase1(noteFolder: noteFolderURL)
+                status = .failed(
+                    message: "Importing \(active.fileName) was interrupted. Upload it again.")
             } catch {
                 Log.files.error("rolling back stale import failed: \(error)")
             }
@@ -92,11 +104,15 @@ public final class ImportController {
             current = file
             status = .importing(file: file, detail: "Resuming transcription")
             Task { [pipeline] in
+                let progress = await followProgress()
                 do {
                     try await pipeline.resumePhase2()
                 } catch {
                     Log.files.error("resuming import of \(file) failed: \(error)")
                 }
+                progress.cancel()
+                await progress.value
+                self.hold = nil
                 self.status = .idle
                 self.current = nil
                 self.pump()
@@ -136,41 +152,10 @@ public final class ImportController {
                 try? await Task.sleep(for: .seconds(2))
             }
             status = .importing(file: fileName, detail: "Analyzing")
-            // Fixer per settings, exactly like RecordingController.start():
-            // reuse the note's saved thread unless the instructions
-            // changed; disabled = nil = the pipeline skips the pass.
-            let settings = SimbiSettings.current()
-            if settings.transcriptFixerEnabled {
-                let noteState = NoteRecordingState.current(noteFolder: noteFolderURL)
-                let fixerInstructions = AgentInstructions.fixer.resolve(
-                    homeRootURL: SimbiHome().rootURL)
-                let savedThreadId =
-                    noteState.fixerInstructionsVersion == TranscriptFixer.instructionsVersion
-                        && noteState.fixerInstructionsHash
-                            == AgentInstructions.fingerprint(fixerInstructions)
-                    ? noteState.fixerThreadId : nil
-                let choice = settings[.fixer]
-                await pipeline.attachFixer(
-                    TranscriptFixer(
-                        noteFolderURL: noteFolderURL, client: CodexServices.appServer,
-                        savedThreadId: savedThreadId, model: choice.model,
-                        effort: choice.effort, instructions: fixerInstructions))
-            } else {
-                await pipeline.attachFixer(nil)
-            }
+            await pipeline.attachFixer(CodexServices.fixer(noteFolderURL: noteFolderURL))
             decodingAudio = true
-            let progressTask = Task { [pipeline] in
-                for await progress in await pipeline.progressUpdates() {
-                    if case .analyzing = progress.stage {
-                        self.decodingAudio = true
-                    } else {
-                        self.decodingAudio = false
-                    }
-                    self.fixingTranscript = progress.stage == .fixing
-                    self.status = .importing(
-                        file: progress.fileName, detail: Self.detail(progress.stage))
-                }
-            }
+            isPreparingAudio = true
+            let progressTask = await followProgress()
             var failure: String?
             do {
                 try await pipeline.run(fileURL: fileURL)
@@ -182,7 +167,9 @@ public final class ImportController {
             // Drain any delivered update before committing the final UI state.
             await progressTask.value
             decodingAudio = false
+            isPreparingAudio = false
             fixingTranscript = false
+            hold = nil
             status = failure.map { .failed(message: $0) } ?? .idle
             current = nil
             if failure == nil {
@@ -190,6 +177,34 @@ public final class ImportController {
             }
             pump()
         }
+    }
+
+    /// Mirrors the pipeline's progress into the UI state until cancelled.
+    /// Subscribed when it returns, so nothing emitted after is missed.
+    private func followProgress() async -> Task<Void, Never> {
+        let updates = await pipeline.progressUpdates()
+        return Task {
+            for await progress in updates {
+                if case .analyzing = progress.stage {
+                    decodingAudio = true
+                } else {
+                    decodingAudio = false
+                }
+                fixingTranscript = progress.stage == .fixing
+                if case .transcribing(_, _, let hold) = progress.stage {
+                    isPreparingAudio = false
+                    self.hold = hold
+                } else {
+                    hold = nil
+                }
+                status = .importing(file: progress.fileName, detail: Self.detail(progress.stage))
+            }
+        }
+    }
+
+    /// Renames a speaker throughout the transcript of a running import.
+    func renameSpeaker(from: String, to: String) async throws {
+        try await pipeline.renameSpeaker(from: from, to: to)
     }
 
     /// The strip's sparkles button during the end-of-import fixer pass:
@@ -215,13 +230,11 @@ public final class ImportController {
             return "This note has an interrupted recording. Press Record once to recover it, then upload."
         case .resumePending, .importAlreadyRunning:
             return "Another import is still finishing. Try again in a moment."
-        case .audioFileMismatch:
-            return "The note's audio file does not match its records. Import is disabled for this note."
         case nil:
             if error is MediaFileDecoderError {
                 return "\(fileName) could not be decoded. Choose an audio or video file."
             }
-            return "Importing \(fileName) failed: \(error.localizedDescription)"
+            return "Importing \(fileName) failed. \(error.localizedDescription)"
         }
     }
 
@@ -231,7 +244,7 @@ public final class ImportController {
             return "Analyzing: \(Int(seconds / 60))m \(Int(seconds) % 60)s decoded"
         case .diarizing:
             return "Identifying speakers"
-        case .transcribing(let done, let total):
+        case .transcribing(let done, let total, _):
             return "Transcribing \(done) of \(total)"
         case .fixing:
             return "Fixing transcript"

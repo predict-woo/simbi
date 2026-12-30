@@ -17,16 +17,21 @@ public enum CodexTrust {
             return
         }
         let path = escaped(directory.standardizedFileURL.path)
+        // Dotfile setups keep the config elsewhere and link to it; an atomic
+        // write to the link itself would replace it with a copy.
         let configURL = installation.codexHomeURL.appending(path: "config.toml")
-        let existing = (try? String(contentsOf: configURL, encoding: .utf8)) ?? ""
-        // Any mention of the quoted path means an entry exists (possibly
-        // deliberately untrusted) — appending again would be a duplicate
-        // TOML table, which breaks codex's whole config parse, so the
-        // check errs toward skipping.
-        guard !existing.contains("\"\(path)\"") else { return }
-        let separator = existing.isEmpty || existing.hasSuffix("\n") ? "\n" : "\n\n"
-        let entry = "\(separator)[projects.\"\(path)\"]\ntrust_level = \"trusted\"\n"
+            .resolvingSymlinksInPath()
         do {
+            let existing =
+                FileManager.default.fileExists(atPath: configURL.path)
+                ? try String(contentsOf: configURL, encoding: .utf8) : ""
+            // Any mention of the quoted path means an entry exists (possibly
+            // deliberately untrusted) — appending again would be a duplicate
+            // TOML table, which breaks codex's whole config parse, so the
+            // check errs toward skipping.
+            guard !existing.contains("\"\(path)\"") else { return }
+            let separator = existing.isEmpty || existing.hasSuffix("\n") ? "\n" : "\n\n"
+            let entry = "\(separator)[projects.\"\(path)\"]\ntrust_level = \"trusted\"\n"
             try (existing + entry).write(to: configURL, atomically: true, encoding: .utf8)
         } catch {
             Log.codex.error(

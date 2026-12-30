@@ -5,7 +5,13 @@ import Testing
 
 @Suite("Fixer merge (snapshot-and-replay)")
 struct FixerMergeTests {
-    private func vtt(_ cues: [TranscriptOutbox.CueEdit]) -> String {
+    private struct Cue {
+        let index: Int
+        let speaker: String
+        let text: String
+    }
+
+    private func vtt(_ cues: [Cue]) -> String {
         var out = VTT.header(noteName: "test")
         for cue in cues {
             out += VTT.render(
@@ -27,7 +33,7 @@ struct FixerMergeTests {
             .init(index: 2, speaker: "Speaker 2", text: "fine text"),
         ])
         let edits = TranscriptOutbox.fixerEdits(before: before, after: after)
-        #expect(edits == [.init(index: 1, speaker: "Speaker 1", text: "hello world")])
+        #expect(edits == [.init(index: 1, text: .init(from: "helo world", to: "hello world"))])
     }
 
     @Test("deletions, additions, and identical copies contribute nothing")
@@ -51,7 +57,7 @@ struct FixerMergeTests {
         let after = vtt([.init(index: 1, speaker: "Linus", text: "hi")])
         #expect(
             TranscriptOutbox.fixerEdits(before: before, after: after)
-                == [.init(index: 1, speaker: "Linus", text: "hi")])
+                == [.init(index: 1, speaker: .init(from: "Speaker 1", to: "Linus"))])
     }
 
     @Test("an unparseable copy yields no edits")
@@ -82,8 +88,8 @@ struct FixerMergeTests {
 
         let outbox = TranscriptOutbox(fileURL: fileURL, noteName: "test")
         try outbox.applyEdits([
-            .init(index: 1, speaker: "Speaker 1", text: "hello world"),
-            .init(index: 42, speaker: "X", text: "no such cue"),
+            .init(index: 1, text: .init(from: "helo wrld", to: "hello world")),
+            .init(index: 42, text: .init(from: "a", to: "no such cue")),
         ])
 
         let updated = try String(contentsOf: fileURL, encoding: .utf8)
@@ -107,7 +113,9 @@ struct FixerMergeTests {
 
         let outbox = TranscriptOutbox(fileURL: fileURL, noteName: "test")
         try outbox.applyEdits([
-            .init(index: 1, speaker: "Bad>Name", text: "line one\nline --> two")
+            .init(
+                index: 1, speaker: .init(from: "Speaker 1", to: "Bad>Name"),
+                text: .init(from: "x", to: "line one\nline --> two"))
         ])
 
         let document = try VTTParser.parse(try String(contentsOf: fileURL, encoding: .utf8))
@@ -117,5 +125,27 @@ struct FixerMergeTests {
         }
         #expect(speaker == "BadName")
         #expect(text == "line one line → two")
+    }
+
+    @Test("an edit made from an older copy doesn't undo a newer change")
+    func applyEditsKeepsNewerValues() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appending(path: "fixer-merge-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fileURL = dir.appending(path: "transcript.vtt")
+        // The user renamed the speaker while the fixer was at work.
+        try vtt([.init(index: 1, speaker: "Dana", text: "helo")])
+            .write(to: fileURL, atomically: true, encoding: .utf8)
+
+        let outbox = TranscriptOutbox(fileURL: fileURL, noteName: "test")
+        try outbox.applyEdits([
+            .init(
+                index: 1, speaker: .init(from: "Speaker 1", to: "Speaker 2"),
+                text: .init(from: "helo", to: "hello"))
+        ])
+
+        let updated = try String(contentsOf: fileURL, encoding: .utf8)
+        #expect(updated.contains("<v Dana>hello"))
     }
 }

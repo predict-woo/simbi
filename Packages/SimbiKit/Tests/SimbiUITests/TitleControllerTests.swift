@@ -44,27 +44,23 @@ struct TitleControllerTests {
                 alreadyWorking: false, recordingActive: true))
     }
 
-    @Test("the note is quiet only when the fixer and summarizer are both done")
-    func quietGate() {
-        #expect(TitleController.isQuiet(fixerStatus: .off, summaryWorking: false))
-        #expect(TitleController.isQuiet(fixerStatus: .done, summaryWorking: false))
-        #expect(!TitleController.isQuiet(fixerStatus: .waiting, summaryWorking: false))
-        #expect(!TitleController.isQuiet(fixerStatus: .working, summaryWorking: false))
-        #expect(!TitleController.isQuiet(fixerStatus: .done, summaryWorking: true))
-        #expect(!TitleController.isQuiet(fixerStatus: .off, summaryWorking: true))
+    private func makeNote() throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appending(path: "simbi-title-\(UUID().uuidString)/New Note", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
     }
 
     @Test("a note that never goes quiet is not renamed")
     @MainActor
-    func renameSkippedWhenNeverQuiet() async {
-        let url = FileManager.default.temporaryDirectory
-            .appending(path: "New Note", directoryHint: .isDirectory)
-        let controller = TitleController(noteFolderURL: url)
-        controller.quietWaitTimeout = .milliseconds(100)
-        controller.quietPollInterval = .milliseconds(10)
+    func renameSkippedWhenNeverQuiet() async throws {
+        let url = try makeNote()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let controller = TitleController(
+            noteFolderURL: url, noteIsQuiet: { false },
+            quietWaitTimeout: .milliseconds(100), quietPollInterval: .milliseconds(10))
         var renamedTo: String?
         controller.renameNote = { renamedTo = $0 }
-        controller.noteIsQuiet = { false }
 
         await controller.awaitQuietThenApply("Design Sync")
         #expect(renamedTo == nil)
@@ -72,40 +68,63 @@ struct TitleControllerTests {
 
     @Test("the rename lands once the note goes quiet mid-wait")
     @MainActor
-    func renameAppliesWhenQuietArrives() async {
-        let url = FileManager.default.temporaryDirectory
-            .appending(path: "New Note", directoryHint: .isDirectory)
-        let controller = TitleController(noteFolderURL: url)
-        controller.quietWaitTimeout = .seconds(5)
-        controller.quietPollInterval = .milliseconds(10)
+    func renameAppliesWhenQuietArrives() async throws {
+        let url = try makeNote()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        var polls = 0
+        let controller = TitleController(
+            noteFolderURL: url,
+            noteIsQuiet: {
+                polls += 1
+                return polls >= 3
+            },
+            quietWaitTimeout: .seconds(30), quietPollInterval: .milliseconds(10))
         var renamedTo: String?
         controller.renameNote = { renamedTo = $0 }
-        var polls = 0
-        controller.noteIsQuiet = {
-            polls += 1
-            return polls >= 3
-        }
 
         await controller.awaitQuietThenApply("Design Sync")
         #expect(renamedTo == "Design Sync")
         #expect(polls >= 3)
     }
 
-    @Test("a finished title renames only a still-default note")
+    @Test("the rename waits for a pause in typing")
     @MainActor
-    func renameRecheck() {
-        let url = FileManager.default.temporaryDirectory
-            .appending(path: "New Note", directoryHint: .isDirectory)
-        let controller = TitleController(noteFolderURL: url)
+    func renameWaitsForTyping() async throws {
+        let url = try makeNote()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let controller = TitleController(
+            noteFolderURL: url, noteIsQuiet: { true },
+            quietWaitTimeout: .seconds(30), quietPollInterval: .milliseconds(10))
+        var polls = 0
+        controller.noteIsBeingEdited = {
+            polls += 1
+            return polls < 3
+        }
+        controller.renameNote = { _ in #expect(polls == 3) }
+        await controller.awaitQuietThenApply("Design Sync")
+        #expect(polls == 3)
+    }
+
+    @Test("a note the user renamed while the titler ran keeps their name")
+    @MainActor
+    func userRenameWins() async throws {
+        let url = try makeNote()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         var renamedTo: String?
-        controller.renameNote = { renamedTo = $0 }
 
-        controller.applyGeneratedTitle("Design Sync", currentFolderName: "New Note")
-        #expect(renamedTo == "Design Sync")
+        // Renamed in Simbi.
+        let retired = TitleController(noteFolderURL: url, noteIsQuiet: { true })
+        retired.renameNote = { renamedTo = $0 }
+        retired.retire()
+        await retired.awaitQuietThenApply("Design Sync")
+        #expect(renamedTo == nil)
 
-        // The user renamed while the titler ran: their name wins.
-        renamedTo = nil
-        controller.applyGeneratedTitle("Design Sync", currentFolderName: "My Meeting")
+        // Renamed in Finder.
+        let stale = TitleController(noteFolderURL: url, noteIsQuiet: { true })
+        stale.renameNote = { renamedTo = $0 }
+        try FileManager.default.moveItem(
+            at: url, to: url.deletingLastPathComponent().appending(path: "My Meeting"))
+        await stale.awaitQuietThenApply("Design Sync")
         #expect(renamedTo == nil)
     }
 }

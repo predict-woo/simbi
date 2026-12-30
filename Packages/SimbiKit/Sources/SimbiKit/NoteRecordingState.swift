@@ -181,16 +181,17 @@ public struct NoteRecordingState: Codable, Equatable, Sendable {
 
     public func save(noteFolder: URL) throws {
         let url = Self.fileURL(noteFolder: noteFolder)
-        try FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try NoteLayout.createDirectory(
+            url.deletingLastPathComponent(), inNote: noteFolder)
         try PersistedJSON.encoder().encode(self).write(to: url, options: .atomic)
     }
 
-    // Three writers share state.json: the recording pipeline (which holds
+    // Four writers share state.json: the recording pipeline (which holds
     // its copy in memory for a whole session), the converter path (which
-    // owns only `conversions`) and the media-import path (which owns
-    // `imports` and `activeImport`). All go through this lock so none
-    // clobbers the others' fields.
+    // owns only `conversions`), the media-import path (which owns
+    // `imports` and `activeImport`) and the transcript fixer (which owns
+    // the `fixer…` fields). All go through this lock so none clobbers the
+    // others' fields.
     private static let ioLock = NSLock()
 
     /// Locked load → mutate → save, for writers that own only part of the
@@ -207,9 +208,9 @@ public struct NoteRecordingState: Codable, Equatable, Sendable {
         try state.save(noteFolder: noteFolder)
     }
 
-    /// Saves the recording pipeline's bookkeeping, adopting whatever
-    /// conversion and import records are on disk — the converter and
-    /// media-import paths may have written since this copy was loaded.
+    /// Saves the recording pipeline's bookkeeping, adopting the other
+    /// writers' fields from disk — they may have written since this copy
+    /// was loaded.
     public mutating func saveRecording(noteFolder: URL) throws {
         Self.ioLock.lock()
         defer { Self.ioLock.unlock() }
@@ -217,6 +218,9 @@ public struct NoteRecordingState: Codable, Equatable, Sendable {
             conversions = disk.conversions
             imports = disk.imports
             activeImport = disk.activeImport
+            fixerThreadId = disk.fixerThreadId
+            fixerInstructionsVersion = disk.fixerInstructionsVersion
+            fixerInstructionsHash = disk.fixerInstructionsHash
         }
         try save(noteFolder: noteFolder)
     }

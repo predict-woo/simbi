@@ -1,4 +1,3 @@
-import CodexKit
 import Foundation
 import SimbiKit
 
@@ -14,31 +13,29 @@ import SimbiKit
 public final class TranscriptOutbox {
     private enum Slot {
         case ready(VTTEntry)
-        case pendingCue(
+        case awaitingText(
             index: Int, start: TimeInterval, end: TimeInterval, speaker: String,
-            continuation: Bool, text: String?)
-
-        var isReady: Bool {
-            switch self {
-            case .ready: return true
-            case .pendingCue(_, _, _, _, _, let text): return text != nil
-            }
-        }
+            continuation: Bool)
     }
 
     private var queue: [Slot] = []
     private let fileURL: URL
     private let noteName: String
+    /// Why the entry at the head couldn't be written; nil while writing
+    /// works. The entry stays queued for the next `flush()`.
+    public private(set) var writeError: (any Error)?
 
     public init(fileURL: URL, noteName: String) {
         self.fileURL = fileURL
         self.noteName = noteName
     }
 
-    /// Enqueues an immediately-ready NOTE entry (session/gap).
-    public func append(_ entry: VTTEntry) throws {
+    /// Enqueues an immediately-ready NOTE entry (session/gap). Returns the
+    /// cues this wrote to the file, like `flush()`.
+    @discardableResult
+    public func append(_ entry: VTTEntry) -> [Int] {
         queue.append(.ready(entry))
-        try drain()
+        return flush()
     }
 
     /// Reserves the ordering slot for a flushed cue.
@@ -47,80 +44,123 @@ public final class TranscriptOutbox {
         continuation: Bool
     ) {
         queue.append(
-            .pendingCue(
+            .awaitingText(
                 index: index, start: start, end: end, speaker: speaker,
-                continuation: continuation, text: nil))
+                continuation: continuation))
     }
 
     /// Marks a reserved cue terminal (transcription text or `[inaudible]`).
-    public func fulfillCue(index: Int, text: String) throws {
+    /// Returns the cues this wrote to the file, like `flush()`.
+    @discardableResult
+    public func fulfillCue(index: Int, text: String) -> [Int] {
         for (i, slot) in queue.enumerated() {
-            if case .pendingCue(index, let start, let end, let speaker, let continuation, nil) =
-                slot
-            {
-                queue[i] = .pendingCue(
-                    index: index, start: start, end: end, speaker: speaker,
-                    continuation: continuation, text: text)
+            if case .awaitingText(index, let start, let end, let speaker, let continuation) = slot {
+                queue[i] = .ready(
+                    .cue(
+                        index: index, start: start, end: end,
+                        speaker: Self.sanitizeSpeaker(speaker),
+                        text: Self.sanitizeText(text), continuation: continuation))
                 break
             }
         }
-        try drain()
+        return flush()
     }
 
-    /// True when no reserved cue is still awaiting its text.
+    /// Writes every entry that is ready, in order, and returns the cues
+    /// among them. An entry leaves the queue only once it is in the file.
+    @discardableResult
+    public func flush() -> [Int] {
+        var written: [Int] = []
+        writeError = nil
+        while case .ready(let entry)? = queue.first {
+            do {
+                try appendToFile(VTT.render(entry))
+            } catch {
+                writeError = error
+                break
+            }
+            queue.removeFirst()
+            if case .cue(let index, _, _, _, _, _) = entry { written.append(index) }
+        }
+        return written
+    }
+
+    /// True when every queued entry is in the file.
     public var isDrained: Bool { queue.isEmpty }
 
-    /// One fixer edit to merge into the live file: a new payload (speaker +
-    /// text) for an existing cue. Timestamps and numbering are never
-    /// editable — they stay whatever the live file says.
+    /// One edit to an existing cue. Each changed field carries the value it
+    /// was based on, and applies only while the file still says that: an
+    /// edit made from an older copy never undoes a newer one. Timestamps
+    /// and numbering are never editable.
     public struct CueEdit: Equatable, Sendable {
-        public let index: Int
-        public let speaker: String
-        public let text: String
+        public struct Change: Equatable, Sendable {
+            public let from: String
+            public let to: String
 
-        public init(index: Int, speaker: String, text: String) {
+            public init(from: String, to: String) {
+                self.from = from
+                self.to = to
+            }
+
+            /// Nil when there is nothing to change.
+            init?(ifChangedFrom from: String, to: String) {
+                guard from != to else { return nil }
+                self.init(from: from, to: to)
+            }
+
+            func applied(to current: String) -> String { current == from ? to : current }
+        }
+
+        public let index: Int
+        public let speaker: Change?
+        public let text: Change?
+
+        public init(index: Int, speaker: Change? = nil, text: Change? = nil) {
             self.index = index
             self.speaker = speaker
             self.text = text
         }
     }
 
-    /// Rewrites the payload line of each edited cue in place. Runs on the
+    /// Rewrites the payload of each edited cue in place. Runs on the
     /// pipeline actor like every other write, so it is serialized against
     /// appends — the whole point of the fixer merge (the fixer never
-    /// touches this file). Everything except the edited payload lines —
+    /// touches this file). Everything except the edited payloads —
     /// numbering, timestamps, NOTE blocks, unknown blocks — is preserved
     /// byte-for-byte, and nothing is written unless the result re-parses.
     public func applyEdits(_ edits: [CueEdit]) throws {
         guard !edits.isEmpty, FileManager.default.fileExists(atPath: fileURL.path) else { return }
         let byIndex = Dictionary(edits.map { ($0.index, $0) }) { _, last in last }
-        let lines = try String(contentsOf: fileURL, encoding: .utf8)
-            .components(separatedBy: "\n")
+        let original = try String(contentsOf: fileURL, encoding: .utf8)
+        let lines = original.components(separatedBy: "\n")
 
         var out: [String] = []
         var i = 0
-        var changed = false
         while i < lines.count {
             // A cue block: bare integer line, then a timing line.
-            if let cueIndex = Int(lines[i]), i + 1 < lines.count,
+            guard let cueIndex = Int(lines[i]), i + 1 < lines.count,
                 lines[i + 1].contains(" --> "), let edit = byIndex[cueIndex]
-            {
-                out.append(lines[i])
-                out.append(lines[i + 1])
-                out.append(
-                    VTT.voicePayload(
-                        speaker: Self.sanitizeSpeaker(edit.speaker),
-                        text: Self.sanitizeText(edit.text)))
-                i += 2
-                while i < lines.count, !lines[i].isEmpty { i += 1 }
-                changed = true
-            } else {
+            else {
                 out.append(lines[i])
                 i += 1
+                continue
             }
+            out.append(contentsOf: lines[i...(i + 1)])
+            i += 2
+            let payloadEnd = lines[i...].firstIndex(of: "") ?? lines.endIndex
+            let payload = lines[i..<payloadEnd].joined(separator: "\n")
+            i = payloadEnd
+            guard let (speaker, text) = VTT.splitPayload(payload) else {
+                out.append(payload)
+                continue
+            }
+            out.append(
+                VTT.voicePayload(
+                    speaker: Self.sanitizeSpeaker(edit.speaker?.applied(to: speaker) ?? speaker),
+                    text: Self.sanitizeText(edit.text?.applied(to: text) ?? text)))
         }
-        guard changed else { return }
         let updated = out.joined(separator: "\n")
+        guard updated != original else { return }
         guard (try? VTTParser.parse(updated)) != nil else {
             Log.recording.error("fixer merge produced unparseable VTT; edits discarded")
             return
@@ -131,8 +171,9 @@ public final class TranscriptOutbox {
     /// Payload text must stay one line and must not contain the cue-timing
     /// arrow (WebVTT forbids it in cue text).
     static func sanitizeText(_ text: String) -> String {
-        text.replacingOccurrences(of: "\r", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
+        text.components(separatedBy: .newlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
             .replacingOccurrences(of: "-->", with: "→")
             .trimmingCharacters(in: .whitespaces)
     }
@@ -140,24 +181,9 @@ public final class TranscriptOutbox {
     /// A `>` inside the voice tag would end it early.
     static func sanitizeSpeaker(_ speaker: String) -> String {
         speaker.replacingOccurrences(of: ">", with: "")
-            .replacingOccurrences(of: "\n", with: " ")
+            .components(separatedBy: .newlines)
+            .joined(separator: " ")
             .trimmingCharacters(in: .whitespaces)
-    }
-
-    private func drain() throws {
-        while let head = queue.first, head.isReady {
-            queue.removeFirst()
-            let entry: VTTEntry
-            switch head {
-            case .ready(let readyEntry):
-                entry = readyEntry
-            case .pendingCue(let index, let start, let end, let speaker, let continuation, let text):
-                entry = .cue(
-                    index: index, start: start, end: end, speaker: speaker,
-                    text: text ?? "[inaudible]", continuation: continuation)
-            }
-            try appendToFile(VTT.render(entry))
-        }
     }
 
     /// The per-cue diff between the fixer's snapshot ("before" — what the
@@ -178,9 +204,11 @@ public final class TranscriptOutbox {
         }
         var edits: [CueEdit] = []
         for case .cue(let index, _, _, let speaker, let text, _) in afterDocument.entries {
-            if let old = beforeCues[index], old.speaker != speaker || old.text != text {
-                edits.append(CueEdit(index: index, speaker: speaker, text: text))
-            }
+            guard let old = beforeCues[index], old != (speaker, text) else { continue }
+            edits.append(
+                CueEdit(
+                    index: index, speaker: .init(ifChangedFrom: old.speaker, to: speaker),
+                    text: .init(ifChangedFrom: old.text, to: text)))
         }
         return edits
     }
@@ -191,8 +219,14 @@ public final class TranscriptOutbox {
         }
         let handle = try FileHandle(forWritingTo: fileURL)
         defer { try? handle.close() }
-        try handle.seekToEnd()
-        // One write per entry: the file is valid WebVTT after every append.
-        try handle.write(contentsOf: Data(block.utf8))
+        let end = try handle.seekToEnd()
+        do {
+            // One write per entry: the file is valid WebVTT after every append.
+            try handle.write(contentsOf: Data(block.utf8))
+        } catch {
+            // Disk full can leave half an entry, and the retry appends it whole.
+            try? handle.truncate(atOffset: end)
+            throw error
+        }
     }
 }

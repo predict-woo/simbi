@@ -1,8 +1,8 @@
 // @preconcurrency: scheduling closures capture AVAudio types that AVFAudio
-// doesn't mark Sendable; access is serialized by the playback lock.
+// doesn't mark Sendable.
 @preconcurrency import AVFoundation
 import Foundation
-import os
+import SimbiKit
 
 public enum AudioPlaybackError: Error, Equatable {
     /// The 16 kHz mono pipeline format failed to construct — an
@@ -11,133 +11,154 @@ public enum AudioPlaybackError: Error, Equatable {
     case pipelineFormatUnavailable
 }
 
-/// Plays a note's `audio.webm`. AVFoundation can't read
+/// Plays one version of a note's `audio.webm`. AVFoundation can't read
 /// WebM, so this is our own small path: cluster-index seek + libopus decode
 /// → PCM buffers scheduled on an `AVAudioPlayerNode` with bounded
 /// lookahead (a long recording never sits in memory whole).
+///
+/// `play` and `stop` belong to one thread, the owner's; only they touch the
+/// engine. The file is read on `decodeQueue`.
 public final class AudioPlayback: @unchecked Sendable {
-    private let fileURL: URL
-    private let engine = AVAudioEngine()
+    public let duration: TimeInterval
+    /// Playback stopped by itself: the file ended, or the output device went
+    /// away. Called on any thread; the owner then calls `stop()`.
+    public var onEnded: (@Sendable () -> Void)?
+
+    /// Not private: a test stops it, the way a device change does.
+    let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
     private let format: AVAudioFormat
+    private var configurationObserver: (any NSObjectProtocol)?
+
+    private let decoder: OpusWebMDecoder
+    /// One run at a time: the decoder is not safe to share between two.
+    private let decodeQueue = DispatchQueue(label: "simbi.playback", qos: .userInitiated)
     /// ~1 s of audio per scheduled buffer, at most 4 in flight.
-    private let chunkSamples = Int(OpusWebMFormat.sampleRate)
-    private let lookahead = 4
+    private static let chunkSamples = Int(OpusWebMFormat.sampleRate)
+    private static let lookahead = 4
 
     private struct State {
         var isPlaying = false
+        /// Counts the calls to `play` and `stop`: what an earlier one left
+        /// running notices that it is no longer wanted.
+        var run = 0
         var startOffset: TimeInterval = 0
-        var generation = 0
+        var position: TimeInterval = 0
+        var buffersInFlight = 0
+        var decodedToEnd = false
     }
-    private let state = OSAllocatedUnfairLock(initialState: State())
+    private var state = State()
+    /// Guards `state`, and wakes the decoder when a buffer has been played.
+    private let condition = NSCondition()
 
-    // Lookahead gate. NSCondition (not DispatchSemaphore): node.stop()
-    // destroys pending completion blocks WITHOUT calling them, and a
-    // dispatch semaphore deallocated below its initial value traps.
-    private let bufferGate = NSCondition()
-    private var inFlight = 0
-    private var feederDone = false
-
-    /// Fires on the playback queue when the file end is reached (not on
-    /// explicit `stop()`).
-    public var onFinished: (@Sendable () -> Void)?
-
+    /// Indexes the whole file, which takes hundreds of milliseconds for a
+    /// long recording. Not for the main thread.
     public init(fileURL: URL, manualRenderingForTest: Bool = false) throws {
-        self.fileURL = fileURL
         guard let format = AudioResampling.pipelineFormat
         else { throw AudioPlaybackError.pipelineFormatUnavailable }
         self.format = format
+        decoder = try OpusWebMDecoder(fileURL: fileURL)
+        duration = TimeInterval(decoder.endMilliseconds) / 1000
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: format)
         if manualRenderingForTest {
             try engine.enableManualRenderingMode(
                 .offline, format: format, maximumFrameCount: 4096)
         }
+        // The engine stops itself when the output device changes. Playback
+        // stays stopped then: unplugged headphones must not move a meeting
+        // to the speakers.
+        configurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+        ) { [weak self] _ in
+            guard let self, !engine.isRunning else { return }
+            outputDeviceChanged()
+        }
+    }
+
+    deinit {
+        if let configurationObserver {
+            NotificationCenter.default.removeObserver(configurationObserver)
+        }
     }
 
     public var isPlaying: Bool {
-        state.withLock { $0.isPlaying }
+        condition.withLock { state.isPlaying }
     }
 
-    /// Timeline duration of the file right now (the file grows while
-    /// recording; recompute per call).
-    public var duration: TimeInterval {
-        guard let decoder = try? OpusWebMDecoder(fileURL: fileURL) else { return 0 }
-        return TimeInterval(decoder.endMilliseconds) / 1000
-    }
-
-    /// Current timeline position, derived from the player's render clock.
+    /// Current timeline position, from the player's render clock. Keeps its
+    /// last value once playback has stopped.
     public var position: TimeInterval {
-        let (playing, offset) = state.withLock { ($0.isPlaying, $0.startOffset) }
-        guard playing, let nodeTime = node.lastRenderTime,
-            let playerTime = node.playerTime(forNodeTime: nodeTime)
-        else { return offset }
-        return offset + Double(playerTime.sampleTime) / playerTime.sampleRate
+        // Until something was rendered the node's time is invalid, and
+        // converting an invalid one raises an exception.
+        let nodeTime = node.lastRenderTime.flatMap { $0.isSampleTimeValid ? $0 : nil }
+        let playerTime = nodeTime.flatMap(node.playerTime(forNodeTime:))
+        return condition.withLock {
+            if state.isPlaying, let playerTime {
+                state.position =
+                    state.startOffset + Double(playerTime.sampleTime) / playerTime.sampleRate
+            }
+            return state.position
+        }
     }
 
-    /// Starts (or restarts) playback at `time`. Decode runs on a dedicated
-    /// feeder thread with bounded lookahead; buffers land on the player
-    /// node. Cluster granularity is 5 s, so leading samples up to `time`
+    /// Starts (or restarts) playback at `time`. Decoding runs ahead by a few
+    /// buffers. Cluster granularity is 5 s, so leading samples up to `time`
     /// are skipped for a precise seek.
     public func play(from time: TimeInterval) throws {
         stop()
-        let decoder = try OpusWebMDecoder(fileURL: fileURL)
-        let iterator = try decoder.packets(from: time)
-
-        let generation = state.withLock { state -> Int in
-            state.generation += 1
+        try engine.start()
+        let run = condition.withLock {
             state.isPlaying = true
             state.startOffset = time
-            return state.generation
+            state.position = time
+            state.buffersInFlight = 0
+            state.decodedToEnd = false
+            return state.run
         }
-        bufferGate.lock()
-        inFlight = 0
-        feederDone = false
-        bufferGate.unlock()
-
-        try engine.start()
         node.play()
-
-        Thread.detachNewThread { [weak self] in
-            var skipRemaining: Int?
-            while true {
-                guard let self, self.state.withLock({ $0.generation == generation }) else {
-                    return
-                }
-                guard let chunk = try? iterator.next(maxSamples: self.chunkSamples) else {
-                    break
-                }
-                if skipRemaining == nil {
-                    skipRemaining = max(
-                        0, Int((time - chunk.startTime) * Double(OpusWebMFormat.sampleRate)))
-                }
-                var samples = chunk.samples
-                if let skip = skipRemaining, skip > 0 {
-                    let dropped = min(skip, samples.count)
-                    samples.removeFirst(dropped)
-                    skipRemaining = skip - dropped
-                    if samples.isEmpty { continue }
-                }
-                self.bufferGate.lock()
-                while self.inFlight >= self.lookahead,
-                    self.state.withLock({ $0.generation == generation })
-                {
-                    self.bufferGate.wait()
-                }
-                self.bufferGate.unlock()
-                guard self.state.withLock({ $0.generation == generation }) else { return }
-                self.schedule(samples: samples, generation: generation)
-            }
-            guard let self else { return }
-            self.bufferGate.lock()
-            self.feederDone = true
-            let finished = self.inFlight == 0
-            self.bufferGate.unlock()
-            if finished { self.finish(generation: generation) }
-        }
+        decodeQueue.async { self.feed(from: time, run: run) }
     }
 
-    private func schedule(samples: [Float], generation: Int) {
+    /// Stops playback immediately (no `onEnded`). Safe when idle.
+    public func stop() {
+        condition.withLock {
+            state.run += 1
+            state.isPlaying = false
+            condition.broadcast()
+        }
+        // Also when the engine has already stopped itself: the node would
+        // keep its old buffers and ignore the next `play()`.
+        node.stop()
+        engine.stop()
+    }
+
+    /// Decodes from `time` to the end of the file, as fast as it is played.
+    private func feed(from time: TimeInterval, run: Int) {
+        do {
+            let packets = try decoder.packets(from: time)
+            while isCurrent(run), let chunk = try packets.next(maxSamples: Self.chunkSamples) {
+                let early = Int((time - chunk.startTime) * Double(OpusWebMFormat.sampleRate))
+                let samples = chunk.samples.dropFirst(max(0, early))
+                if !samples.isEmpty { schedule(samples, run: run) }
+            }
+        } catch {
+            Log.recording.error("playback stopped at unreadable audio: \(error)")
+        }
+        let isPlayedOut = condition.withLock {
+            guard state.run == run else { return false }
+            state.decodedToEnd = true
+            return state.buffersInFlight == 0
+        }
+        if isPlayedOut { reachedEnd() }
+    }
+
+    private func isCurrent(_ run: Int) -> Bool {
+        condition.withLock { state.run == run }
+    }
+
+    /// Hands `samples` to the player, waiting first while enough is queued.
+    private func schedule(_ samples: ArraySlice<Float>, run: Int) {
         guard
             let buffer = AVAudioPCMBuffer(
                 pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count))
@@ -146,51 +167,45 @@ public final class AudioPlayback: @unchecked Sendable {
             buffer.floatChannelData![0].update(from: source.baseAddress!, count: samples.count)
         }
         buffer.frameLength = AVAudioFrameCount(samples.count)
-        bufferGate.lock()
-        inFlight += 1
-        bufferGate.unlock()
-        node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            guard let self else { return }
-            self.bufferGate.lock()
-            self.inFlight -= 1
-            let finished = self.feederDone && self.inFlight == 0
-            self.bufferGate.signal()
-            self.bufferGate.unlock()
-            if finished, self.state.withLock({ $0.generation == generation }) {
-                self.finish(generation: generation)
-            }
-        }
-    }
 
-    private func finish(generation: Int) {
-        let endPosition = position  // read before the lock — position locks too
-        let wasCurrent = state.withLock { state -> Bool in
-            guard state.generation == generation, state.isPlaying else { return false }
-            state.startOffset = endPosition
-            state.isPlaying = false
+        let isWanted = condition.withLock {
+            while state.run == run, state.buffersInFlight >= Self.lookahead {
+                condition.wait()
+            }
+            guard state.run == run else { return false }
+            state.buffersInFlight += 1
             return true
         }
-        guard wasCurrent else { return }
-        node.stop()
-        engine.stop()
-        onFinished?()
+        guard isWanted else { return }
+        node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            self?.bufferPlayed(run: run)
+        }
     }
 
-    /// Stops playback immediately (no `onFinished`). Safe when idle.
-    public func stop() {
-        let wasPlaying = state.withLock { state -> Bool in
-            let was = state.isPlaying
-            state.generation += 1  // orphans the feeder and its callbacks
-            state.isPlaying = false
-            return was
+    private func bufferPlayed(run: Int) {
+        let isPlayedOut = condition.withLock {
+            guard state.run == run else { return false }
+            state.buffersInFlight -= 1
+            condition.signal()
+            return state.decodedToEnd && state.buffersInFlight == 0
         }
-        // Wake a feeder blocked on the lookahead gate so it can exit.
-        bufferGate.lock()
-        bufferGate.broadcast()
-        bufferGate.unlock()
-        guard wasPlaying else { return }
-        node.stop()
-        engine.stop()
+        if isPlayedOut { reachedEnd() }
+    }
+
+    private func reachedEnd() {
+        condition.withLock {
+            state.isPlaying = false
+            state.position = duration
+        }
+        onEnded?()
+    }
+
+    private func outputDeviceChanged() {
+        let wasPlaying = condition.withLock {
+            defer { state.isPlaying = false }
+            return state.isPlaying
+        }
+        if wasPlaying { onEnded?() }
     }
 
     /// Test hook: pulls rendered audio in manual-rendering mode.

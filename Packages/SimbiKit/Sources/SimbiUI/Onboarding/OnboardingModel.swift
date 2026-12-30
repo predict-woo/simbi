@@ -28,40 +28,22 @@ final class OnboardingModel {
     /// already latched, so the folder step is read-only and Finish only
     /// saves settings.
     let isRerun: Bool
-    private let shouldApplyPlanDefaults: Bool
-    private var didApplyPlanDefaults = false
+    /// The chosen folder has no model choices of its own yet, so the agents
+    /// start from what suits the user's plan.
+    private var usesPlanDefaults = false
+    private var planType: String?
 
     var step: OnboardingStep { flow.step }
     var canContinue: Bool { flow.canAdvance() }
     var isFinal: Bool { flow.isFinal }
 
     init() {
-        let rerun = OnboardingPresenter.shared.isRerun
-        let rootURL: URL
-        if rerun {
-            rootURL = SimbiHome.activeRootURL
-        } else {
-            // A version-bump re-onboard on an existing install must show
-            // the folder actually in use, not the factory default.
-            // `resolvedRootURL()` reads the stored override without
-            // touching the `activeRootURL` latch.
-            rootURL = SimbiHome.resolvedRootURL()
-        }
-        // Seed the draft from existing settings when a home already
-        // exists (re-run, or a first run over a previous install), so
-        // Finish never clobbers configured models with empty defaults.
-        // NOTE: reads the draft root directly, never `SimbiHome()` — the
-        // first-run path must not latch `activeRootURL` before apply.
-        let settings = try? SimbiSettings.load(
-            from: SimbiHome(rootURL: rootURL).settingsFileURL)
-        isRerun = rerun
-        shouldApplyPlanDefaults = !rerun && settings == nil
-        draft.rootURL = rootURL
-        if let settings {
-            for role in AgentRole.allCases {
-                draft[role] = settings[role]
-            }
-        }
+        isRerun = OnboardingPresenter.shared.isRerun
+        // A version-bump re-onboard on an existing install must show the
+        // folder actually in use, not the factory default.
+        // `resolvedRootURL()` reads the stored override without touching the
+        // `activeRootURL` latch.
+        chooseRoot(isRerun ? SimbiHome.activeRootURL : SimbiHome.resolvedRootURL())
         // The big download starts the moment the wizard exists, so the
         // download step near the end is usually already green. Preview
         // mode fakes readiness instead of touching the network.
@@ -69,6 +51,20 @@ final class OnboardingModel {
             SpeechModelPool.shared.warmUp()
         }
         syncGates()
+    }
+
+    /// Starts the draft over for this folder. One that Simbi used before
+    /// brings its model choices along, so Finish never replaces them.
+    /// NOTE: reads the folder directly, never `SimbiHome()`: the first-run
+    /// path must not latch `activeRootURL` before apply.
+    func chooseRoot(_ rootURL: URL) {
+        let settings = try? SimbiSettings.load(
+            from: SimbiHome(rootURL: rootURL).settingsFileURL)
+        draft = OnboardingState.Draft(rootURL: rootURL)
+        if let settings {
+            for role in AgentRole.allCases { draft[role] = settings[role] }
+        }
+        usesPlanDefaults = !isRerun && settings == nil
     }
 
     func advance() {
@@ -104,18 +100,26 @@ final class OnboardingModel {
     /// Model list for the agents step; Codex is connected by the time
     /// this step shows, but failure still degrades to Default-only.
     func fetchModels() async {
-        guard models.isEmpty else { return }
-        let applyDefaults = shouldApplyPlanDefaults && !didApplyPlanDefaults
-        didApplyPlanDefaults = true
-        let planType =
-            applyDefaults
-            ? try? await CodexAccountStatus.fetchAccount(client: CodexServices.appServer)?.planType
-            : nil
-        models = await CodexModels.availableModels(client: CodexServices.appServer)
-        modelsUnavailable = models.isEmpty
-        if applyDefaults {
-            let choice = Self.defaultChoice(for: planType)
-            for role in AgentRole.allCases { draft[role] = choice }
+        if models.isEmpty {
+            if usesPlanDefaults {
+                planType =
+                    try? await CodexAccountStatus.fetchAccount(client: CodexServices.appServer)?
+                    .planType
+            }
+            models = await CodexModels.availableModels(client: CodexServices.appServer)
+            modelsUnavailable = models.isEmpty
+        }
+        applyPlanDefaults()
+    }
+
+    private func applyPlanDefaults() {
+        guard usesPlanDefaults, !models.isEmpty else { return }
+        usesPlanDefaults = false
+        let choice = Self.defaultChoice(for: planType)
+        // A model the account doesn't offer would fail every agent.
+        guard models.contains(where: { $0.id == choice.model }) else { return }
+        for role in AgentRole.allCases where draft[role] == ModelChoice() {
+            draft[role] = choice
         }
     }
 
@@ -150,13 +154,10 @@ final class OnboardingModel {
             // The root is latched for this process; only settings changes
             // apply live. A folder change follows the Settings relaunch
             // path instead of the first-run bootstrap.
-            let home = SimbiHome()
-            var settings = SimbiSettings.current(home: home)
-            for role in AgentRole.allCases {
-                settings[role] = draft[role]
-            }
             do {
-                try settings.save(to: home.settingsFileURL)
+                try SimbiSettings.update {
+                    for role in AgentRole.allCases { $0[role] = draft[role] }
+                }
             } catch {
                 Log.ui.error("saving onboarding model choices failed: \(error)")
             }

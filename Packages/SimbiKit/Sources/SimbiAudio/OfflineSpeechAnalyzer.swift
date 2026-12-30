@@ -35,8 +35,9 @@ public final class OfflineSpeechAnalyzer: OfflineAnalyzing, @unchecked Sendable 
         let vadResults = try await vadManager.process(samples)
         let verdicts = vadResults.map { $0.probability >= CutConstants.vadThreshold }
         let diarizer = try await SpeechModelPool.shared.checkOutDiarizer()
-        defer { SpeechModelPool.shared.checkIn(diarizer) }
         let predictions = try await diarizer.diarize(samples)
+        // Only a diarizer that worked goes back to the pool.
+        SpeechModelPool.shared.checkIn(diarizer)
         return Self.assembleRecords(
             chunkVerdicts: verdicts,
             predictions: predictions,

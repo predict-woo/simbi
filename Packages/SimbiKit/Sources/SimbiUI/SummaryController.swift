@@ -18,10 +18,10 @@ public final class SummaryController {
         case failed(String)
     }
 
-    private static let controllers = PerNoteRegistry<SummaryController>()
+    static let registry = PerNoteRegistry<SummaryController>()
 
     public static func shared(noteFolderURL: URL) -> SummaryController {
-        controllers.value(for: noteFolderURL, make: SummaryController.init(noteFolderURL:))
+        registry.value(for: noteFolderURL, make: SummaryController.init(noteFolderURL:))
     }
 
     private(set) var status: Status = .idle
@@ -36,6 +36,8 @@ public final class SummaryController {
     /// confirms the editor refresh, so a placeholder keyed to the file's
     /// existence dropped early and flashed an empty editor across that gap.
     private(set) var firstGenerationInFlight = false
+    /// A recording stopped during a run: its cues need a run of their own.
+    private var updateWhenDone = false
 
     let noteFolderURL: URL
     private let summarizer: NoteSummarizer
@@ -48,17 +50,22 @@ public final class SummaryController {
             model: choice.model, effort: choice.effort)
         self.summaryExists = FileManager.default.fileExists(
             atPath: NoteLayout.summaryURL(noteFolder: noteFolderURL).path)
-        self.transcriptHasCues = VTT.transcriptHasCues(noteFolder: noteFolderURL)
+        settlePreviousSummary()
+        transcriptFollower = FileFollower(
+            url: VTT.fileURL(noteFolder: noteFolderURL),
+            read: { _ in VTT.transcriptHasCues(noteFolder: noteFolderURL) },
+            apply: { [weak self] in self?.transcriptHasCues = $0 })
         watcher = FileTreeWatcher.observing(url: noteFolderURL) { [weak self] in
             self?.refreshFileState()
         }
+        refreshFileState()
     }
 
     /// Internal (not private) so tests can drive the watcher path
     /// synchronously.
     func refreshFileState() {
         summaryExists = FileManager.default.fileExists(atPath: summaryFileURL.path)
-        transcriptHasCues = VTT.transcriptHasCues(noteFolder: noteFolderURL)
+        transcriptFollower?.refresh()
     }
 
     var summaryFileURL: URL { NoteLayout.summaryURL(noteFolder: noteFolderURL) }
@@ -78,8 +85,9 @@ public final class SummaryController {
     /// Whether the transcript on disk has at least one cue — stored and
     /// watcher-refreshed like summaryExists, so late-draining uploads and
     /// external edits flip the first-generation offer live.
-    private(set) var transcriptHasCues: Bool
+    private(set) var transcriptHasCues = false
 
+    private var transcriptFollower: FileFollower<Bool>?
     private var watcher: FileTreeWatcher?
 
     /// The shared live availability model — the same source the note
@@ -105,10 +113,11 @@ public final class SummaryController {
     /// deliberately absent: like the regenerate button, the offer shows
     /// disabled with an explanatory tooltip when Codex is degraded.
     nonisolated static func shouldOfferFirstGeneration(
-        enabled: Bool, transcriptHasCues: Bool, summaryExists: Bool, statusIdle: Bool,
-        recordingActive: Bool
+        enabled: @autoclosure () -> Bool, transcriptHasCues: Bool, summaryExists: Bool,
+        statusIdle: Bool, recordingActive: Bool
     ) -> Bool {
-        enabled && transcriptHasCues && !summaryExists && statusIdle && !recordingActive
+        // `enabled` last: it reads settings.json, and the view asks often.
+        transcriptHasCues && !summaryExists && statusIdle && !recordingActive && enabled()
     }
 
     /// The offer predicate over this note's live state.
@@ -120,18 +129,34 @@ public final class SummaryController {
             recordingActive: RecordingController.isCapturing(noteFolderURL: noteFolderURL))
     }
 
-    /// The first-generation button. Same guards as retry(); nothing to
-    /// delete, and beginRun() detects first-ness from disk so the
-    /// placeholder and tab strip appear through the existing paths.
-    func generateFirst() {
-        guard SimbiSettings.current().aiNotesEnabled, status != .working, codexAvailable,
-            !RecordingController.isCapturing(noteFolderURL: noteFolderURL)
-        else { return }
-        generate()
+    /// The first-generation button, and the failed banner's Try Again. An
+    /// existing summary.md is updated in place.
+    func generate() {
+        guard canGenerate else { return }
+        run()
+    }
+
+    /// The tab strip's regenerate button: starts over (user decision
+    /// 2026-08-10), discarding any hand edits. Only the recording-stop
+    /// trigger and Try Again update in place.
+    func regenerate() {
+        guard canGenerate else { return }
+        run(fresh: true)
+    }
+
+    /// The view gates its buttons too, but this holds regardless.
+    private var canGenerate: Bool {
+        status != .working && codexAvailable
+            && !RecordingController.isCapturing(noteFolderURL: noteFolderURL)
+            && SimbiSettings.current().aiNotesEnabled
     }
 
     /// The recording controller's clean-stop hook.
     func recordingDidStop() {
+        if status == .working {
+            updateWhenDone = true
+            return
+        }
         let hasCues = VTT.transcriptHasCues(noteFolder: noteFolderURL)
         guard
             Self.shouldAutoGenerate(
@@ -140,30 +165,7 @@ public final class SummaryController {
                 alreadyWorking: status == .working,
                 recordingActive: RecordingController.isCapturing(noteFolderURL: noteFolderURL))
         else { return }
-        generate()
-    }
-
-    /// The tab strip's regenerate button and the failed banner's Try
-    /// Again. Refuses while this note is recording — the view
-    /// gates its buttons too, but the guard here holds regardless.
-    ///
-    /// Manual regeneration starts over (user decision 2026-08-10): the old
-    /// summary.md is deleted so the thread writes from scratch, discarding
-    /// any hand edits. Only the recording-stop trigger updates in place.
-    func regenerate() {
-        guard SimbiSettings.current().aiNotesEnabled, status != .working, codexAvailable,
-            !RecordingController.isCapturing(noteFolderURL: noteFolderURL)
-        else { return }
-        generate(fresh: true)
-    }
-
-    /// The failed banner's Try Again: repeats the attempt without deleting
-    /// anything, so a failed in-place update stays an in-place update.
-    func retry() {
-        guard SimbiSettings.current().aiNotesEnabled, status != .working, codexAvailable,
-            !RecordingController.isCapturing(noteFolderURL: noteFolderURL)
-        else { return }
-        generate()
+        run()
     }
 
     /// A failed attempt keeps the strip (and its retry) alive only while
@@ -174,21 +176,11 @@ public final class SummaryController {
         }
     }
 
-    private func generate(fresh: Bool = false) {
+    private func run(fresh: Bool = false) {
         // The open note's debounced autosaves must land on disk before
         // the turn starts: the thread reads note.md and summary.md there.
         flushEditorsBeforeGenerate?()
-        // Fresh mode deletes AFTER the flush so a just-flushed editor write
-        // can't resurrect the file; the open editor keeps the old text in
-        // memory, so a failed run is recoverable by editing or closing the
-        // note (both save the held text back to disk).
-        if fresh, FileManager.default.fileExists(atPath: summaryFileURL.path) {
-            do {
-                try FileManager.default.removeItem(at: summaryFileURL)
-            } catch {
-                Log.ui.error("deleting summary.md for fresh generation failed: \(error)")
-            }
-        }
+        if fresh { setSummaryAside() }
         beginRun()
         Task {
             do {
@@ -212,8 +204,47 @@ public final class SummaryController {
         }
     }
 
+    /// Where a regeneration keeps the summary it replaces until the new one
+    /// is written.
+    private var previousSummaryURL: URL {
+        NoteLayout.stateDirURL(noteFolder: noteFolderURL).appending(path: "previous-summary.md")
+    }
+
+    /// Moves summary.md out of the way so the thread writes from scratch.
+    /// Internal so tests can bracket a run without a live app-server.
+    func setSummaryAside() {
+        guard FileManager.default.fileExists(atPath: summaryFileURL.path) else { return }
+        do {
+            try NoteLayout.createDirectory(
+                previousSummaryURL.deletingLastPathComponent(), inNote: noteFolderURL)
+            _ = try? FileManager.default.removeItem(at: previousSummaryURL)
+            try FileManager.default.moveItem(at: summaryFileURL, to: previousSummaryURL)
+        } catch {
+            Log.ui.error("setting summary.md aside for a fresh generation failed: \(error)")
+        }
+    }
+
+    /// Clears what `setSummaryAside` left: a new summary replaces it for
+    /// good, and otherwise (the run failed, or the app quit during it) it
+    /// comes back. `discardingNew` drops what a failed run may have written.
+    private func settlePreviousSummary(discardingNew: Bool = false) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: previousSummaryURL.path) else { return }
+        do {
+            if fm.fileExists(atPath: summaryFileURL.path), !discardingNew {
+                try fm.removeItem(at: previousSummaryURL)
+            } else {
+                _ = try? fm.removeItem(at: summaryFileURL)
+                try fm.moveItem(at: previousSummaryURL, to: summaryFileURL)
+            }
+        } catch {
+            Log.ui.error("restoring the previous summary.md failed: \(error)")
+        }
+        summaryExists = fm.fileExists(atPath: summaryFileURL.path)
+    }
+
     /// The synchronous state flips that bracket a run, split from
-    /// generate() so tests can drive a full run's transitions without a
+    /// run() so tests can drive a full run's transitions without a
     /// live app-server. First-ness is read from disk here, after any
     /// fresh-mode delete, so a regenerate counts as a first generation.
     func beginRun() {
@@ -222,12 +253,17 @@ public final class SummaryController {
     }
 
     func finishRun(failedWith message: String? = nil) {
+        settlePreviousSummary(discardingNew: message != nil)
         firstGenerationInFlight = false
         if let message {
             status = .failed(message)
         } else {
             generationCount += 1
             status = .idle
+        }
+        if updateWhenDone {
+            updateWhenDone = false
+            recordingDidStop()
         }
     }
 

@@ -6,7 +6,11 @@ import SwiftUI
 /// `swift build` / `swift test` work headless.
 @main
 struct SimbiApp: App {
+    @NSApplicationDelegateAdaptor private var delegate: SimbiAppDelegate
+
     init() {
+        Log.write(to: LogSink(fileURL: LogSink.defaultFileURL))
+
         // The system "prefer tabs: always" setting auto-tabs a new window
         // into an existing group DURING creation, and SwiftUI (macOS 26)
         // never commits window content for windows born that way — they

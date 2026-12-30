@@ -7,6 +7,9 @@ import SimbiKit
 /// the output file on disk is the truth. Pure decision logic — FilesModel
 /// applies the effects.
 public enum ConversionThreadEvents {
+    /// The notifications `effect` understands.
+    public static let methods: Set<String> = ["turn/started", "turn/completed"]
+
     public enum Effect: Equatable, Sendable {
         /// A turn began on `file`'s thread: show converting and suppress
         /// re-dispatch until the turn ends.
@@ -24,7 +27,7 @@ public enum ConversionThreadEvents {
         conversions: [String: NoteRecordingState.FileConversion],
         activeJobs: Set<String>
     ) -> Effect? {
-        guard method == "turn/started" || method == "turn/completed",
+        guard methods.contains(method),
             let object = (try? JSONSerialization.jsonObject(with: params)) as? [String: Any],
             let threadId = object["threadId"] as? String,
             let file = conversions.first(where: { $0.value.threadId == threadId })?.key,

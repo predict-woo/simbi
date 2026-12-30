@@ -15,7 +15,7 @@ public actor NoteSummarizer {
     private let instructionsProvider: @Sendable () -> String
 
     public init(
-        noteFolderURL: URL, client: AppServerClient, model: String? = nil,
+        noteFolderURL: URL, client: any CodexServer, model: String? = nil,
         effort: String? = nil,
         turnTimeout: Duration = .seconds(600),
         instructionsProvider: @escaping @Sendable () -> String = {

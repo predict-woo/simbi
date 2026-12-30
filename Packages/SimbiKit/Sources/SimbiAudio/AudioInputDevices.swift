@@ -32,6 +32,26 @@ public enum AudioInputDevices {
         }
     }
 
+    /// The device list now and after every change to it, read off the
+    /// caller's thread.
+    public static func updates() -> AsyncStream<[AudioInputDevice]> {
+        let (stream, continuation) = AsyncStream.makeStream(
+            of: [AudioInputDevice].self, bufferingPolicy: .bufferingNewest(1))
+        let queue = DispatchQueue(label: "simbi.audio-input-devices")
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        nonisolated(unsafe) let listener: AudioObjectPropertyListenerBlock = { _, _ in
+            continuation.yield(list())
+        }
+        var address = devicesAddress
+        AudioObjectAddPropertyListenerBlock(system, &address, queue, listener)
+        continuation.onTermination = { _ in
+            var address = devicesAddress
+            AudioObjectRemovePropertyListenerBlock(system, &address, queue, listener)
+        }
+        queue.async { continuation.yield(list()) }
+        return stream
+    }
+
     /// Resolves a persisted UID back to the HAL's transient device id;
     /// nil when the device isn't currently connected.
     public static func deviceID(forUID uid: String) -> AudioDeviceID? {
@@ -40,11 +60,15 @@ public enum AudioInputDevices {
         }
     }
 
-    private static func allDeviceIDs() -> [AudioDeviceID] {
-        var address = AudioObjectPropertyAddress(
+    private static var devicesAddress: AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain)
+    }
+
+    private static func allDeviceIDs() -> [AudioDeviceID] {
+        var address = devicesAddress
         var size: UInt32 = 0
         guard
             AudioObjectGetPropertyDataSize(

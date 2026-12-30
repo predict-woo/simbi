@@ -86,6 +86,15 @@ public enum VTT {
         voiceTag(speaker: speaker) + text
     }
 
+    /// The inverse of `voicePayload`; nil when the payload has no voice tag.
+    public static func splitPayload(_ payload: String) -> (speaker: String, text: String)? {
+        guard payload.hasPrefix("<v "), let close = payload.firstIndex(of: ">") else { return nil }
+        return (
+            String(payload[payload.index(payload.startIndex, offsetBy: 3)..<close]),
+            String(payload[payload.index(after: close)...])
+        )
+    }
+
     /// Renders one entry as an appendable block (leading blank line).
     public static func render(_ entry: VTTEntry) -> String {
         switch entry {
@@ -163,11 +172,9 @@ public enum VTTParser {
             throw VTTParseError.malformedBlock(lines.joined(separator: "\n"))
         }
         let payload = lines[2...].joined(separator: "\n")
-        guard payload.hasPrefix("<v "), let close = payload.firstIndex(of: ">") else {
+        guard let (speaker, text) = VTT.splitPayload(payload) else {
             throw VTTParseError.malformedBlock(payload)
         }
-        let speaker = String(payload[payload.index(payload.startIndex, offsetBy: 3)..<close])
-        let text = String(payload[payload.index(after: close)...])
         return .cue(
             index: index, start: start, end: end, speaker: speaker, text: text,
             continuation: continuation)

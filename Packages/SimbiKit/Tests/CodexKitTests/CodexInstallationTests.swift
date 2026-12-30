@@ -75,23 +75,21 @@ struct CodexInstallationTests {
         let home = root.appending(path: ".codex")
         let legacy = app.appending(path: "Contents/Resources/codex")
         let nested = app.appending(path: "Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
-        func installation() -> CodexInstallation {
-            CodexInstallation(appBundleURL: app, codexHomeURL: home)
-        }
-        #expect(!installation().isBinaryInstalled)
+        // One value throughout: ChatGPT can appear or update while Simbi runs.
+        let installation = CodexInstallation(appBundleURL: app, codexHomeURL: home)
+        #expect(!installation.isBinaryInstalled)
         for binary in [legacy, nested] {
             try fm.createDirectory(at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data("#!/bin/sh\n".utf8).write(to: binary)
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
-            let detected = installation()
-            #expect(detected.binaryURL == binary)
-            #expect(detected.isBinaryInstalled)
-            #expect(detected.appBundleURL == app)
-            #expect(detected.terminalLaunchEnvironment["SIMBI_CODEX_BIN"] == binary.path)
+            #expect(installation.binaryURL == binary)
+            #expect(installation.isBinaryInstalled)
+            #expect(installation.appBundleURL == app)
+            #expect(installation.terminalLaunchEnvironment["SIMBI_CODEX_BIN"] == binary.path)
         }
         try fm.removeItem(at: legacy)
-        #expect(installation().binaryURL == nested)
+        #expect(installation.binaryURL == nested)
         try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: nested.path)
-        #expect(!installation().isBinaryInstalled)
+        #expect(!installation.isBinaryInstalled)
     }
 }

@@ -1,6 +1,12 @@
-import Foundation
+import AppKit
+import Combine
 import Observation
 import SimbiKit
+
+extension Notification.Name {
+    /// Posted right before notes are renamed, moved or trashed.
+    static let simbiWillMoveNotes = Notification.Name("app.getsimbi.mac.willMoveNotes")
+}
 
 /// Keeps one text editor synchronized with its file: clean external changes
 /// reload immediately, edits autosave, and concurrent changes require an
@@ -35,11 +41,22 @@ final class AutosavingDocument {
     }
 
     let fileURL: URL
-    var text: String
+    /// The editor's buffer; every edit schedules an autosave.
+    var text: String {
+        didSet { scheduleAutosave() }
+    }
     var hasConflict: Bool { conflictingDiskSnapshot != nil }
+    /// The last save didn't work (disk full, file locked or not readable).
+    /// The next edit tries again.
+    private(set) var saveFailed = false
+    @ObservationIgnored private var lastEdit: ContinuousClock.Instant?
 
-    private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
     private var watcher: FileTreeWatcher?
+    private var saveObserver: AnyCancellable?
+    /// The file as of the last watcher event: the folder's other files
+    /// change all the time, and only this one is worth reading for.
+    private var stamp: FileStamp?
     private var diskSnapshot: DiskSnapshot
     private var conflictingDiskSnapshot: DiskSnapshot?
 
@@ -68,17 +85,35 @@ final class AutosavingDocument {
         self.text = initialText ?? snapshot.text
         watcher = FileTreeWatcher.observing(url: fileURL.deletingLastPathComponent()) {
             [weak self] in
-            self?.refreshFromDisk()
+            self?.folderChanged()
         }
+        // An edit made right before is still waiting for its save.
+        let center = NotificationCenter.default
+        saveObserver = center.publisher(for: NSApplication.willTerminateNotification)
+            .merge(with: center.publisher(for: .simbiWillMoveNotes))
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.saveNow() } }
+    }
+
+    /// Whether the user is typing, give or take a pause for thought.
+    var isBeingEdited: Bool {
+        lastEdit.map { ContinuousClock.now - $0 < .seconds(3) } ?? false
+    }
+
+    private func folderChanged() {
+        let latest = FileStamp.current(at: fileURL)
+        guard latest != stamp else { return }
+        stamp = latest
+        refreshFromDisk()
     }
 
     /// Debounced autosave; a pending save is superseded by the next edit.
-    func scheduleAutosave() {
+    private func scheduleAutosave() {
         saveTask?.cancel()
         guard text != diskSnapshot.text, conflictingDiskSnapshot == nil else {
             saveTask = nil
             return
         }
+        lastEdit = .now
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled else { return }
@@ -92,8 +127,14 @@ final class AutosavingDocument {
     func saveNow() {
         saveTask?.cancel()
         saveTask = nil
-        guard conflictingDiskSnapshot == nil, text != diskSnapshot.text else { return }
-        guard let currentDiskSnapshot = Self.readDiskSnapshot(at: fileURL) else { return }
+        guard conflictingDiskSnapshot == nil, text != diskSnapshot.text else {
+            saveFailed = false
+            return
+        }
+        guard let currentDiskSnapshot = Self.readDiskSnapshot(at: fileURL) else {
+            saveFailed = true
+            return
+        }
         guard currentDiskSnapshot == diskSnapshot else {
             if text == currentDiskSnapshot.text {
                 diskSnapshot = currentDiskSnapshot
@@ -106,7 +147,9 @@ final class AutosavingDocument {
         do {
             try text.write(to: fileURL, atomically: true, encoding: .utf8)
             diskSnapshot = .contents(text)
+            saveFailed = false
         } catch {
+            saveFailed = true
             Log.files.error("autosaving \(fileURL.lastPathComponent) failed: \(error)")
         }
     }

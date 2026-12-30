@@ -16,20 +16,22 @@ public struct CodexAccountStatus: Equatable, Sendable {
         }
     }
 
-    /// One rate-limit window (`primary` of one entry in
-    /// `rateLimitsByLimitId`): the main "codex" limit or a per-model one.
+    /// One window (`primary` or `secondary`, typically 5-hour and weekly) of
+    /// one entry in `rateLimitsByLimitId`: the main "codex" limit or a
+    /// per-model one.
     public struct RateLimitWindow: Equatable, Sendable, Identifiable {
-        public let id: String
+        public var id: String { "\(limitId) \(windowDurationMins ?? 0)" }
+        public let limitId: String
         public let displayName: String
         public let usedPercent: Double
         public let windowDurationMins: Int?
         public let resetsAt: Date?
 
         public init(
-            id: String, displayName: String, usedPercent: Double,
+            limitId: String, displayName: String, usedPercent: Double,
             windowDurationMins: Int?, resetsAt: Date?
         ) {
-            self.id = id
+            self.limitId = limitId
             self.displayName = displayName
             self.usedPercent = usedPercent
             self.windowDurationMins = windowDurationMins
@@ -55,7 +57,7 @@ public struct CodexAccountStatus: Equatable, Sendable {
     }
 
     /// Both requests over the shared app-server client.
-    public static func fetch(client: AppServerClient) async throws -> CodexAccountStatus {
+    public static func fetch(client: any CodexServer) async throws -> CodexAccountStatus {
         let account = try await fetchAccount(client: client)
         let limitsData = try await client.request(method: "account/rateLimits/read", params: [:])
         let parsed = parseRateLimits(limitsData)
@@ -65,7 +67,7 @@ public struct CodexAccountStatus: Equatable, Sendable {
             resetCreditsAvailable: parsed.resetCreditsAvailable)
     }
 
-    public static func fetchAccount(client: AppServerClient) async throws -> Account? {
+    public static func fetchAccount(client: any CodexServer) async throws -> Account? {
         parseAccount(try await client.request(method: "account/read", params: [:]))
     }
 
@@ -92,28 +94,31 @@ public struct CodexAccountStatus: Equatable, Sendable {
         } else {
             entries = []
         }
-        let limits = entries.compactMap(window(from:))
-            // The main "codex" limit leads; per-model limits follow by name.
+        let limits = entries.flatMap(windows(from:))
+            // The main "codex" limit leads; per-model limits follow by name,
+            // each with its shortest window first.
             .sorted { a, b in
-                if (a.id == "codex") != (b.id == "codex") { return a.id == "codex" }
-                return a.displayName < b.displayName
+                if (a.limitId == "codex") != (b.limitId == "codex") { return a.limitId == "codex" }
+                if a.displayName != b.displayName { return a.displayName < b.displayName }
+                return (a.windowDurationMins ?? 0) < (b.windowDurationMins ?? 0)
             }
         let credits = root["rateLimitResetCredits"] as? [String: Any]
         return (limits, credits?["availableCount"] as? Int ?? 0)
     }
 
-    private static func window(from entry: [String: Any]) -> RateLimitWindow? {
-        guard let id = entry["limitId"] as? String,
-            let primary = entry["primary"] as? [String: Any],
-            let usedPercent = (primary["usedPercent"] as? NSNumber)?.doubleValue
-        else { return nil }
-        let resetsAt = (primary["resetsAt"] as? NSNumber)
-            .map { Date(timeIntervalSince1970: $0.doubleValue) }
-        return RateLimitWindow(
-            id: id,
-            displayName: entry["limitName"] as? String ?? (id == "codex" ? "Codex" : id),
-            usedPercent: usedPercent,
-            windowDurationMins: (primary["windowDurationMins"] as? NSNumber)?.intValue,
-            resetsAt: resetsAt)
+    private static func windows(from entry: [String: Any]) -> [RateLimitWindow] {
+        guard let limitId = entry["limitId"] as? String else { return [] }
+        let displayName =
+            entry["limitName"] as? String ?? (limitId == "codex" ? "Codex" : limitId)
+        return ["primary", "secondary"].compactMap { key in
+            guard let window = entry[key] as? [String: Any],
+                let usedPercent = (window["usedPercent"] as? NSNumber)?.doubleValue
+            else { return nil }
+            return RateLimitWindow(
+                limitId: limitId, displayName: displayName, usedPercent: usedPercent,
+                windowDurationMins: (window["windowDurationMins"] as? NSNumber)?.intValue,
+                resetsAt: (window["resetsAt"] as? NSNumber)
+                    .map { Date(timeIntervalSince1970: $0.doubleValue) })
+        }
     }
 }

@@ -1,11 +1,12 @@
 import Foundation
 import os
 
-/// App-wide diagnostic logging. Every message goes to the shared on-disk log
-/// (`~/Library/Logs/Simbi/Simbi.log`, rotated at 2 MB with one old generation
-/// kept) and is mirrored to the unified logging system for Console.app /
-/// `log stream`. Logging never throws and never blocks on failure — a logger
-/// that can take the app down defeats its purpose.
+/// App-wide diagnostic logging. Every message goes to the unified logging
+/// system (Console.app, `log stream`) and, once the app called `write(to:)`,
+/// to the on-disk log (`~/Library/Logs/Simbi/Simbi.log`, rotated at 2 MB with
+/// one old generation kept). Tests and spikes never open that file. Logging
+/// never throws and never blocks on failure: a logger that can take the app
+/// down defeats its purpose.
 ///
 /// The degraded-mode contract (CLAUDE.md: missing ChatGPT.app or auth keeps
 /// recording alive) stays intact; these loggers are how those paths, and every
@@ -38,7 +39,8 @@ public struct Log: Sendable {
     public func error(_ message: String) { emit(.error, message) }
 
     private func emit(_ level: Level, _ message: String) {
-        Self.sharedSink.withLock { $0 }.write(level: level, category: category, message: message)
+        Self.sharedSink.withLock { $0 }?
+            .write(level: level, category: category, message: message)
         switch level {
         case .debug: mirror.debug("\(message, privacy: .public)")
         case .info: mirror.info("\(message, privacy: .public)")
@@ -47,17 +49,11 @@ public struct Log: Sendable {
         }
     }
 
-    private static let sharedSink = OSAllocatedUnfairLock(
-        initialState: LogSink(fileURL: LogSink.defaultFileURL))
+    private static let sharedSink = OSAllocatedUnfairLock<LogSink?>(initialState: nil)
 
-    /// Swaps the process-wide sink and returns the previous one so tests can
-    /// capture output in a temporary file and restore the original after.
-    public static func replaceSinkForTesting(_ sink: LogSink) -> LogSink {
-        sharedSink.withLock { current in
-            let previous = current
-            current = sink
-            return previous
-        }
+    /// Sends every message from here on to `sink` as well.
+    public static func write(to sink: LogSink?) {
+        sharedSink.withLock { $0 = sink }
     }
 }
 

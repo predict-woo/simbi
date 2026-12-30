@@ -3,7 +3,7 @@ import CLibWebM
 import Foundation
 
 /// Errors from the Opus/WebM encode and decode paths.
-public enum OpusWebMError: Error, Equatable {
+public enum OpusWebMError: LocalizedError, Equatable {
     case encoderCreateFailed(Int32)
     case decoderCreateFailed(Int32)
     case encodeFailed(Int32)
@@ -12,6 +12,23 @@ public enum OpusWebMError: Error, Equatable {
     case fileAppendFailed
     case fileParseFailed
     case muxWriteFailed
+    /// The file is longer or shorter than state.json says the note is.
+    case timelineMismatch
+
+    public var errorDescription: String? {
+        switch self {
+        case .fileCreateFailed, .fileAppendFailed, .muxWriteFailed:
+            "The audio can't be saved. Check that your disk has free space."
+        case .fileParseFailed:
+            "The note's audio file is damaged."
+        case .timelineMismatch:
+            "The note's audio file doesn't match its records, so it can't be continued. Use a new note instead."
+        case .encoderCreateFailed, .encodeFailed:
+            "The audio couldn't be compressed."
+        case .decoderCreateFailed, .decodeFailed:
+            "The audio couldn't be read."
+        }
+    }
 }
 
 /// Shared constants of Simbi's single audio format:
@@ -43,12 +60,14 @@ func opusHead(preSkip48k: UInt16, inputSampleRate: UInt32, channels: UInt8) -> [
 }
 
 /// Streaming encoder: Float32 PCM in, live-mode WebM/Opus appended to a
-/// file. One instance per recording session; a stop/resume creates a new
-/// instance in `.append` mode with the resumed timeline offset.
+/// file. One instance per recording session; see `forNextSession`.
 public final class OpusWebMEncoder {
     public enum Mode {
         /// New file: writes EBML/Segment/Info/Tracks headers.
         case create
+        /// New file for a note that already has a timeline, because its
+        /// audio.webm was deleted.
+        case recreate(baseMilliseconds: UInt64)
         /// Existing live-mode file: appends clusters only. `baseMilliseconds`
         /// is the note-timeline offset of the first new sample (= end of the
         /// previous session, from state.json bookkeeping).
@@ -62,6 +81,7 @@ public final class OpusWebMEncoder {
     private let baseMs: UInt64
     private var currentClusterStartMs: UInt64?
     private var packetBuffer = [UInt8](repeating: 0, count: 4000)
+    private var isClosed = false
 
     /// Timeline position (ms) of the next sample to be appended.
     public var positionMilliseconds: UInt64 {
@@ -81,7 +101,7 @@ public final class OpusWebMEncoder {
         opus_encoder_ctl_set(encoder, OPUS_SET_VBR_REQUEST, 1)
 
         switch mode {
-        case .create:
+        case .create, .recreate:
             // Encoder lookahead is reported at the input rate (16 kHz);
             // OpusHead pre-skip is in 48 kHz samples.
             var lookahead: Int32 = 0
@@ -107,7 +127,7 @@ public final class OpusWebMEncoder {
                 throw OpusWebMError.fileCreateFailed
             }
             self.writer = writer
-            self.baseMs = 0
+            self.baseMs = if case .recreate(let baseMilliseconds) = mode { baseMilliseconds } else { 0 }
         case .append(let baseMilliseconds):
             guard let writer = fileURL.path.withCString({ swebm_writer_append($0) }) else {
                 opus_encoder_destroy(encoder)
@@ -120,15 +140,43 @@ public final class OpusWebMEncoder {
     }
 
     deinit {
+        if !isClosed { swebm_writer_close(writer) }
         opus_encoder_destroy(encoder)
+    }
+
+    /// Opens a note's audio file for its next session, which starts at
+    /// `baseSamples` on the note's timeline.
+    public static func forNextSession(
+        fileURL: URL, baseSamples: Int
+    ) throws -> (encoder: OpusWebMEncoder, createdFile: Bool) {
+        let baseMs = UInt64(baseSamples / (CutConstants.sampleRate / 1000))
+        guard baseSamples > 0, FileManager.default.fileExists(atPath: fileURL.path) else {
+            let encoder = try OpusWebMEncoder(
+                fileURL: fileURL, mode: .recreate(baseMilliseconds: baseMs))
+            return (encoder, true)
+        }
+        let existing = try OpusWebMDecoder(fileURL: fileURL)
+        // A crash can leave the two up to one cluster apart.
+        let difference = Int64(existing.endMilliseconds) - Int64(baseMs)
+        guard
+            abs(difference)
+                <= Int64(OpusWebMFormat.clusterMilliseconds + OpusWebMFormat.frameMilliseconds)
+        else { throw OpusWebMError.timelineMismatch }
+        try existing.truncateTornTail()
+        let encoder = try OpusWebMEncoder(
+            fileURL: fileURL, mode: .append(baseMilliseconds: baseMs))
+        return (encoder, false)
     }
 
     /// Appends 16 kHz mono samples; encodes every full 20 ms frame.
     public func append(samples: [Float]) throws {
         pending.append(contentsOf: samples)
-        while pending.count >= OpusWebMFormat.frameSamples {
-            let frame = Array(pending.prefix(OpusWebMFormat.frameSamples))
-            pending.removeFirst(OpusWebMFormat.frameSamples)
+        let frameSamples = OpusWebMFormat.frameSamples
+        var start = 0
+        defer { pending.removeFirst(start) }
+        while pending.count - start >= frameSamples {
+            let frame = Array(pending[start..<(start + frameSamples)])
+            start += frameSamples
             try encode(frame: frame)
         }
     }
@@ -146,6 +194,7 @@ public final class OpusWebMEncoder {
             try encode(frame: frame)
         }
         let end = positionMilliseconds
+        isClosed = true
         guard swebm_writer_close(writer) == 0 else { throw OpusWebMError.muxWriteFailed }
         return end
     }
@@ -193,11 +242,11 @@ public final class OpusWebMDecoder {
         public let byteOffset: Int64
     }
 
+    private let fileURL: URL
     private let reader: OpaquePointer
 
-    /// The cluster index built at open. Production seeks use the C
-    /// iterator and the resume offset comes from `endMilliseconds`; this
-    /// array serves tests and the audio spike's diagnostics.
+    /// The cluster index built at open. Seeks use the C iterator; this is
+    /// for rolling an import back to the cluster it began with.
     public let clusterIndex: [ClusterEntry]
 
     /// Start time of the last packet in the file, or nil for an empty
@@ -215,6 +264,7 @@ public final class OpusWebMDecoder {
         guard let reader = fileURL.path.withCString({ swebm_reader_open($0) }) else {
             throw OpusWebMError.fileParseFailed
         }
+        self.fileURL = fileURL
         self.reader = reader
         var index: [ClusterEntry] = []
         for i in 0..<swebm_reader_cluster_count(reader) {
@@ -232,6 +282,17 @@ public final class OpusWebMDecoder {
 
     deinit {
         swebm_reader_close(reader)
+    }
+
+    /// Cuts off a packet that a crash left half written. Whatever is
+    /// appended behind one can't be read back.
+    fileprivate func truncateTornTail() throws {
+        let end = swebm_reader_end_offset(reader)
+        guard end > 0 else { return }
+        let handle = try FileHandle(forWritingTo: fileURL)
+        defer { try? handle.close() }
+        guard try handle.seekToEnd() > UInt64(end) else { return }
+        try handle.truncate(atOffset: UInt64(end))
     }
 
     /// Decodes from the cluster containing `startTime` to end of file.

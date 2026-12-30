@@ -30,14 +30,37 @@ public enum NoteOperations {
         return url
     }
 
+    /// What the user typed, as a file name: "/" would nest the item and a
+    /// leading "." would hide it from the sidebar. Nil when nothing is left.
+    public static func fileName(from entered: String) -> String? {
+        let name =
+            entered
+            .replacingOccurrences(of: "/", with: "-")
+            .drop { $0 == "." || $0.isWhitespace }
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
+    }
+
     @discardableResult
     public static func rename(_ url: URL, to newName: String) throws -> URL {
         let destination = url.deletingLastPathComponent().appending(path: newName)
-        guard !FileManager.default.fileExists(atPath: destination.path) else {
+        // Changing only upper and lower case finds the item itself there.
+        guard
+            !FileManager.default.fileExists(atPath: destination.path)
+                || isSameItem(url, destination)
+        else {
             throw NoteOperationError.alreadyExists(destination)
         }
         try FileManager.default.moveItem(at: url, to: destination)
         return destination.standardizedFileURL
+    }
+
+    private static func isSameItem(_ a: URL, _ b: URL) -> Bool {
+        func identifier(_ url: URL) -> Data? {
+            try? url.resourceValues(forKeys: [.fileResourceIdentifierKey])
+                .fileResourceIdentifier as? Data
+        }
+        return identifier(a).map { $0 == identifier(b) } ?? false
     }
 
     public static func trash(_ url: URL) throws {

@@ -33,7 +33,8 @@ public enum NoteLayout {
         stateDirURL(noteFolder: noteFolder).appending(path: "pending", directoryHint: .isDirectory)
     }
 
-    /// Segments that exhausted their upload retries, kept for post-hoc tooling.
+    /// Segments whose transcription failed for good (`[inaudible]` in the
+    /// transcript), tried once more whenever the note is opened.
     public static func failedDirURL(noteFolder: URL) -> URL {
         stateDirURL(noteFolder: noteFolder).appending(path: "failed", directoryHint: .isDirectory)
     }
@@ -50,6 +51,16 @@ public enum NoteLayout {
 
     public static func contextDirURL(noteFolder: URL) -> URL {
         noteFolder.appending(path: contextDirName, directoryHint: .isDirectory)
+    }
+
+    /// Creates a directory inside a note. Throws when the note's own folder
+    /// is gone: a job that outlives a rename or a delete must not bring back
+    /// an empty note under the old name.
+    public static func createDirectory(_ url: URL, inNote noteFolder: URL) throws {
+        guard FileManager.default.fileExists(atPath: noteFolder.path) else {
+            throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: noteFolder.path])
+        }
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     }
 
     /// `context/<original file name>.md` — the converted twin of an import.

@@ -1,21 +1,6 @@
 import Foundation
 import SimbiKit
 
-/// Shared helpers for the in-app chat: the path helper used
-/// by the terminal chat's developer instructions, and model discovery for
-/// the settings pickers.
-public enum CodexChat {
-    /// The note's path relative to the home root, as shown to the agent.
-    static func notePath(noteFolderURL: URL, homeRootURL: URL) -> String {
-        let home = homeRootURL.standardizedFileURL.path
-        let note = noteFolderURL.standardizedFileURL.path
-        if note.hasPrefix(home + "/") {
-            return String(note.dropFirst(home.count + 1))
-        }
-        return note
-    }
-}
-
 /// Model discovery for the per-feature selectors.
 public enum CodexModels {
     /// One reasoning-effort level a model supports, as reported by
@@ -52,7 +37,7 @@ public enum CodexModels {
     /// Models from the app-server. Parses defensively — accepts
     /// `{"data": [...]}` (live 0.148 shape), `{"models": [...]}`, or a bare
     /// array, of strings or of objects keyed `id`/`model`/`slug`.
-    public static func list(client: AppServerClient) async throws -> [Model] {
+    public static func list(client: any CodexServer) async throws -> [Model] {
         let data = try await client.request(method: "model/list", params: [:])
         return parse(data)
     }
@@ -60,7 +45,7 @@ public enum CodexModels {
     /// `list` with the picker surfaces' shared failure policy: an
     /// unreachable app-server degrades to an empty list (logged), which
     /// callers show as "defaults still work".
-    public static func availableModels(client: AppServerClient) async -> [Model] {
+    public static func availableModels(client: any CodexServer) async -> [Model] {
         do {
             return try await list(client: client)
         } catch {

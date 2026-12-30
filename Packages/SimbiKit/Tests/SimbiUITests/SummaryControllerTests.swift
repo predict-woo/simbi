@@ -130,7 +130,7 @@ struct SummaryControllerTests {
 
     @Test("transcriptHasCues reads the transcript on init")
     @MainActor
-    func transcriptHasCuesInitialRead() throws {
+    func transcriptHasCuesInitialRead() async throws {
         let url = FileManager.default.temporaryDirectory
             .appending(path: "simbi-sum-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -147,7 +147,8 @@ struct SummaryControllerTests {
             """
         try vtt.write(
             to: VTT.fileURL(noteFolder: url), atomically: true, encoding: .utf8)
-        #expect(SummaryController(noteFolderURL: url).transcriptHasCues)
+        let controller = SummaryController(noteFolderURL: url)
+        try await eventually { controller.transcriptHasCues }
     }
 
     @Test("external summary.md create and delete refresh existence")
@@ -183,5 +184,60 @@ struct SummaryControllerTests {
         controller.markWorkingForTesting()
         controller.clearFailureOnClose()
         #expect(controller.status == .working)
+    }
+
+    @MainActor
+    private func makeController(summary: String) throws -> SummaryController {
+        let url = FileManager.default.temporaryDirectory
+            .appending(path: "simbi-sum-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try summary.write(
+            to: NoteLayout.summaryURL(noteFolder: url), atomically: true, encoding: .utf8)
+        return SummaryController(noteFolderURL: url)
+    }
+
+    @Test("a regeneration that fails brings the old summary back")
+    @MainActor
+    func failedRegenerationKeepsSummary() throws {
+        let controller = try makeController(summary: "# old")
+        defer { try? FileManager.default.removeItem(at: controller.noteFolderURL) }
+
+        controller.setSummaryAside()
+        controller.beginRun()
+        #expect(controller.firstGenerationInFlight)
+        // The thread may have written half of a new one.
+        try "# ha".write(to: controller.summaryFileURL, atomically: true, encoding: .utf8)
+        controller.finishRun(failedWith: "no")
+
+        #expect(try String(contentsOf: controller.summaryFileURL, encoding: .utf8) == "# old")
+        #expect(controller.summaryExists)
+    }
+
+    @Test("a regeneration that works replaces the old summary for good")
+    @MainActor
+    func regenerationReplacesSummary() throws {
+        let controller = try makeController(summary: "# old")
+        defer { try? FileManager.default.removeItem(at: controller.noteFolderURL) }
+
+        controller.setSummaryAside()
+        controller.beginRun()
+        try "# new".write(to: controller.summaryFileURL, atomically: true, encoding: .utf8)
+        controller.finishRun()
+
+        let reopened = SummaryController(noteFolderURL: controller.noteFolderURL)
+        #expect(try String(contentsOf: reopened.summaryFileURL, encoding: .utf8) == "# new")
+    }
+
+    @Test("quitting during a regeneration doesn't lose the old summary")
+    @MainActor
+    func quitDuringRegeneration() throws {
+        let controller = try makeController(summary: "# old")
+        defer { try? FileManager.default.removeItem(at: controller.noteFolderURL) }
+        controller.setSummaryAside()
+        controller.beginRun()
+
+        let relaunched = SummaryController(noteFolderURL: controller.noteFolderURL)
+        #expect(relaunched.summaryExists)
+        #expect(try String(contentsOf: relaunched.summaryFileURL, encoding: .utf8) == "# old")
     }
 }

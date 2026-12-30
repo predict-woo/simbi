@@ -45,6 +45,26 @@ struct StatusBanner: View {
     }
 }
 
+/// What an editor says above its text when it can't simply save; nothing
+/// while all is well.
+struct DocumentBanner: View {
+    let document: AutosavingDocument
+
+    private var fileName: String { document.fileURL.lastPathComponent }
+
+    var body: some View {
+        if document.hasConflict {
+            FileConflictBanner(
+                fileName: fileName, reload: document.reloadFromDisk,
+                overwrite: document.overwriteDisk)
+        } else if document.saveFailed {
+            StatusBanner(
+                message: "Your latest changes to \(fileName) couldn't be saved.",
+                actionTitle: "Try Again", action: document.saveNow)
+        }
+    }
+}
+
 /// Protects a dirty editor when another process changes its file. Clean
 /// editors reload silently; this appears only when choosing either side is
 /// necessarily destructive.
@@ -52,21 +72,6 @@ struct FileConflictBanner: View {
     let fileName: String
     let reload: () -> Void
     let overwrite: () -> Void
-
-    init(document: AutosavingDocument) {
-        self.fileName = document.fileURL.lastPathComponent
-        self.reload = document.reloadFromDisk
-        self.overwrite = document.overwriteDisk
-    }
-
-    init(
-        fileName: String, reload: @escaping () -> Void,
-        overwrite: @escaping () -> Void
-    ) {
-        self.fileName = fileName
-        self.reload = reload
-        self.overwrite = overwrite
-    }
 
     var body: some View {
         HStack(spacing: 8) {

@@ -48,7 +48,8 @@ final class OnboardingPermissions {
             case .notDetermined: .unknown
             @unknown default: .unknown
             }
-        if systemAudioRequested {
+        // Probing opens an audio tap: only for as long as the answer is open.
+        if systemAudioRequested, systemAudio != .granted {
             systemAudio = SystemAudioPermission.probe() ? .granted : .denied
         }
     }

@@ -179,15 +179,20 @@ struct CodexStatusView: View {
         }
     }
 
-    /// "weekly limit · resets Aug 18" (parts drop out when unknown).
+    /// "weekly limit · resets Aug 18", or a time of day for a window shorter
+    /// than a day (parts drop out when unknown).
     private func windowCaption(_ limit: CodexAccountStatus.RateLimitWindow) -> String? {
         var parts: [String] = []
         if let label = limit.windowLabel {
             parts.append("\(label) limit")
         }
         if let resetsAt = limit.resetsAt {
+            let isWithinADay = limit.windowDurationMins.map { $0 < 24 * 60 } ?? false
             parts.append(
-                "resets " + resetsAt.formatted(.dateTime.month(.abbreviated).day()))
+                "resets "
+                    + resetsAt.formatted(
+                        isWithinADay
+                            ? .dateTime.hour().minute() : .dateTime.month(.abbreviated).day()))
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }

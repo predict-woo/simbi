@@ -14,23 +14,31 @@ public final class RecordingController {
     /// One controller (and pipeline) per note folder, however many times
     /// the note view is recreated — two pipelines writing one note's files
     /// would corrupt the timeline.
-    private static let controllers = PerNoteRegistry<RecordingController>()
+    static let registry = PerNoteRegistry<RecordingController>()
 
     public static func shared(noteFolderURL: URL) -> RecordingController {
-        controllers.value(for: noteFolderURL, make: RecordingController.init(noteFolderURL:))
+        registry.value(for: noteFolderURL, make: RecordingController.init(noteFolderURL:))
     }
 
-    /// True while any open note is capturing. The auto-updater reads this to
-    /// keep an install from ever interrupting a meeting (`UpdateGate`).
-    public static var isAnyRecording: Bool {
-        controllers.all.contains { $0.status.isCapturing }
+    /// Finishes every live recording, so that quitting loses none of what
+    /// was said. Gives up after a while: what is left open then is closed by
+    /// crash recovery the next time.
+    static func finishAll(timeout: Duration = .seconds(10)) async {
+        func live() -> [RecordingController] {
+            registry.all.filter { $0.status == .recording || $0.status == .stopping }
+        }
+        for controller in live() where controller.status == .recording { controller.toggle() }
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while !live().isEmpty, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
     }
 
     /// True while THIS note is capturing. Read-only — never creates a
     /// controller as a side effect. The summary controller uses it to
     /// refuse generation triggers mid-recording.
     static func isCapturing(noteFolderURL: URL) -> Bool {
-        controllers[noteFolderURL]?.status.isCapturing ?? false
+        registry[noteFolderURL]?.status.isCapturing ?? false
     }
 
     public enum Status: Equatable {
@@ -76,15 +84,22 @@ public final class RecordingController {
     var systemAudioEnabled: Bool {
         didSet { persistSources() }
     }
-    /// Set when a requested source degraded at start (system tap couldn't
-    /// start, saved mic not connected) — recording proceeds with what's
-    /// left under this banner.
-    private(set) var systemAudioBanner: String?
+    /// Set when system audio was asked for but couldn't start; the recording
+    /// goes on with the mic only.
+    private(set) var systemAudioFailure: String?
+    /// The saved mic isn't connected; the system default stands in.
+    private(set) var usingFallbackMic = false
+    /// Sources that stopped delivering mid-recording and are being reopened.
+    private(set) var interruptedSources: Set<MixedCapture.Source> = []
 
-    /// Input devices for the source menu, re-read on each open so plugging
-    /// in a mic shows up without a restart.
-    var availableMicrophones: [AudioInputDevice] {
-        AudioInputDevices.list()
+    /// Where the transcription of this note stands. On hold, the pane says
+    /// why; the audio waits on disk.
+    private(set) var transcription = TranscriptionStatus()
+
+    /// Nothing captured is left to transcribe or to review.
+    var isSettled: Bool {
+        transcription.isComplete
+            && (fixerActivity.status == .off || fixerActivity.status == .done)
     }
 
     /// Coarse fixer status (off/waiting/working/done) for the header button.
@@ -106,13 +121,16 @@ public final class RecordingController {
     private var capture: MixedCapture?
     private var ingestTask: Task<Void, Never>?
     private var liveTask: Task<Void, Never>?
+    private var transcriptionTask: Task<Void, Never>?
+    /// Waits for the last cues after a stop.
+    private var stoppedTask: Task<Void, Never>?
     private var watcher: FileTreeWatcher?
 
     public init(noteFolderURL: URL) {
         self.noteFolderURL = noteFolderURL
         self.pipeline = RecordingPipeline(
             noteFolderURL: noteFolderURL,
-            transcriber: CodexTranscriber(),
+            transcriber: CodexServices.transcriber(),
             diarizer: NemotronStream())
         let state = NoteRecordingState.current(noteFolder: noteFolderURL)
         self.hasRecording = state.sessionCount > 0 || state.activeSession != nil
@@ -125,12 +143,31 @@ public final class RecordingController {
         watcher = FileTreeWatcher.observing(url: noteFolderURL) { [weak self] in
             self?.refreshFileState()
         }
+        transcriptionTask = Task { [weak self, pipeline] in
+            for await status in await pipeline.transcriptionUpdates() {
+                self?.transcription = status
+            }
+        }
+    }
+
+    /// The note folder is about to move: see `NoteControllers.retire`.
+    func retire() {
+        watcher = nil
+        onRecordingStopped = nil
+        transcriptionTask?.cancel()
+        stoppedTask?.cancel()
+        Task { [pipeline] in await pipeline.retire() }
+    }
+
+    /// Renames a speaker throughout the transcript.
+    func renameSpeaker(from: String, to: String) async throws {
+        try await pipeline.renameSpeaker(from: from, to: to)
     }
 
     /// state.json is also plain-file state. Adopt external bookkeeping while
     /// idle; during capture the live pipeline remains its single writer.
     func refreshFileState() {
-        guard status == .idle else { return }
+        guard !status.isCapturing else { return }
         let state = NoteRecordingState.current(noteFolder: noteFolderURL)
         hasRecording = state.sessionCount > 0 || state.activeSession != nil
         hasFixerThread = state.fixerThreadId != nil
@@ -140,10 +177,7 @@ public final class RecordingController {
     /// Called when the note opens: transcribes cues an earlier run left on
     /// disk (signed out, or quit before the uploads finished).
     func resumePendingTranscription() {
-        switch status {
-        case .idle, .failed: break
-        case .preparing, .recording, .stopping: return
-        }
+        guard !status.isCapturing else { return }
         Task { [pipeline] in
             do {
                 try await pipeline.resumePendingTranscription()
@@ -154,13 +188,12 @@ public final class RecordingController {
     }
 
     private func persistSources() {
-        let home = SimbiHome()
-        var settings = SimbiSettings.current(home: home)
-        settings.micEnabled = micEnabled
-        settings.micDeviceUID = micDeviceUID
-        settings.systemAudioEnabled = systemAudioEnabled
         do {
-            try settings.save(to: home.settingsFileURL)
+            try SimbiSettings.update {
+                $0.micEnabled = micEnabled
+                $0.micDeviceUID = micDeviceUID
+                $0.systemAudioEnabled = systemAudioEnabled
+            }
         } catch {
             Log.ui.error("persisting recording sources to settings.json failed: \(error)")
         }
@@ -225,64 +258,34 @@ public final class RecordingController {
         // after that point closes it again (see the catch below).
         var pipelineStarted = false
         do {
-            // Fixer: reuses the note's saved thread if any.
-            // A thread created under older instructions — a contract
-            // version bump or a user edit to FIXER.md — is retired; a
-            // fresh thread with the current prompt starts instead.
-            let settings = SimbiSettings.current()
-            if settings.transcriptFixerEnabled {
-                let noteState = NoteRecordingState.current(noteFolder: noteFolderURL)
-                let fixerInstructions = AgentInstructions.fixer.resolve(
-                    homeRootURL: SimbiHome().rootURL)
-                let savedThreadId =
-                    noteState.fixerInstructionsVersion == TranscriptFixer.instructionsVersion
-                        && noteState.fixerInstructionsHash
-                            == AgentInstructions.fingerprint(fixerInstructions)
-                    ? noteState.fixerThreadId : nil
-                let choice = settings[.fixer]
-                let fixer = TranscriptFixer(
-                    noteFolderURL: noteFolderURL, client: CodexServices.appServer,
-                    savedThreadId: savedThreadId, model: choice.model,
-                    effort: choice.effort,
-                    instructions: fixerInstructions)
-                let activity = fixerActivity
-                await fixer.setEventSink { event in
-                    Task { @MainActor in activity.handle(event) }
-                }
-                await pipeline.attachFixer(fixer)
-            } else {
-                await pipeline.attachFixer(nil)
+            let fixer = CodexServices.fixer(noteFolderURL: noteFolderURL)
+            await fixer?.setEventSink { [weak self] event in
+                Task { @MainActor in self?.handle(event) }
             }
+            await pipeline.attachFixer(fixer)
             try await pipeline.start()
             pipelineStarted = true
-            // Refresh right after pipeline.start(): that's where the fixer
-            // thread is (or isn't) created. When codex is unavailable no
-            // thread exists, the status stays .off, and the sparkles button
-            // stays hidden (degraded state).
-            if settings.transcriptFixerEnabled {
-                hasFixerThread =
-                    NoteRecordingState.current(noteFolder: noteFolderURL).fixerThreadId != nil
-                if hasFixerThread {
-                    fixerActivity.noteRecordingStarted()
-                }
-            }
             let capture = MixedCapture()
             self.capture = capture
-            // A saved mic that's unplugged degrades to the default device
-            // (with a banner) rather than blocking the recording.
-            var deviceUID = micDeviceUID
-            var micBanner: String?
-            if micEnabled, let uid = deviceUID, AudioInputDevices.deviceID(forUID: uid) == nil {
-                deviceUID = nil
-                micBanner = "Selected microphone isn't connected. Using the system default."
-            }
+            interruptedSources = []
             let stream = try capture.start(
                 config: .init(
-                    micEnabled: micEnabled,
-                    micDeviceUID: deviceUID,
-                    systemAudioEnabled: systemAudioEnabled))
-            systemAudioBanner = capture.systemAudioFailure ?? micBanner
+                    micEnabled: micEnabled, micDeviceUID: micDeviceUID,
+                    systemAudioEnabled: systemAudioEnabled),
+                onInterruption: { [weak self] source, isOut in
+                    Task { @MainActor in
+                        if isOut {
+                            self?.interruptedSources.insert(source)
+                        } else {
+                            self?.interruptedSources.remove(source)
+                        }
+                    }
+                })
+            systemAudioFailure = capture.systemAudioFailure
+            usingFallbackMic =
+                micEnabled && micDeviceUID.map { AudioInputDevices.deviceID(forUID: $0) == nil } == true
             status = .recording
+            stoppedTask?.cancel()
             hasRecording = true
 
             liveTask = Task { [pipeline] in
@@ -315,17 +318,15 @@ public final class RecordingController {
                     Log.recording.error("closing the session of a failed start failed: \(error)")
                 }
             }
-            if let modelError = error as? SpeechModelError {
-                Log.recording.error("recording could not start: \(String(reflecting: modelError))")
-                status = .failed(modelError.description)
-            } else if !micEnabled {
+            Log.recording.error("recording could not start: \(String(reflecting: error))")
+            if pipelineStarted, !micEnabled {
                 // System-only has no mic to degrade to; the tap failing is
                 // almost always the screen/system-audio TCC permission.
                 status = .failed(
-                    "System audio capture couldn't start (check the System Audio Recording "
-                        + "permission in System Settings, or enable the microphone): \(error)")
+                    "System audio can't be recorded. Check the System Audio Recording permission "
+                        + "in System Settings, or turn on the microphone.")
             } else {
-                status = .failed("Could not start recording: \(error)")
+                status = .failed("Recording couldn't start. \(error.localizedDescription)")
             }
         }
     }
@@ -346,7 +347,7 @@ public final class RecordingController {
             Log.recording.error("closing the failed session failed: \(error)")
         }
         tentativeSpeaker = nil
-        status = .failed("Recording failed: \(error)")
+        status = .failed("Recording stopped. \(error.localizedDescription)")
     }
 
     private func stop() async {
@@ -363,28 +364,29 @@ public final class RecordingController {
             try await pipeline.stop()
             status = .idle
             tentativeSpeaker = nil
-            notifyStoppedAfterTranscriptDrain()
+            notifyStoppedOnceTranscribed()
         } catch {
-            status = .failed("Could not stop cleanly: \(error)")
+            Log.recording.error("closing the session failed: \(error)")
+            status = .failed("The end of the recording may be missing. \(error.localizedDescription)")
         }
     }
 
-    /// Fires `onRecordingStopped` only after the pending-upload queue has
-    /// drained (bounded): `pipeline.stop()` returns
-    /// while the final cues' transcriptions are still in flight, and the
-    /// summary must not be generated from a transcript missing its last
-    /// utterances. Degraded recordings never drain; when the bound
-    /// expires the trigger fires with whatever transcript exists (an
-    /// empty one is skipped quietly downstream). A recording restarted
-    /// during the wait swallows the trigger: no trigger while recording.
-    private func notifyStoppedAfterTranscriptDrain() {
-        Task { [pipeline] in
-            _ = await TranscriptDrainWait.wait {
-                await pipeline.isTranscriptDrained
-            }
-            guard status == .idle else { return }
+    /// Fires `onRecordingStopped` only once the last cues are in the
+    /// transcript: `pipeline.stop()` returns while they are still uploading,
+    /// and AI notes must not miss the last utterances. Offline or signed out
+    /// that waits as long as it has to (the jobs behind the hook need
+    /// ChatGPT too). A new recording drops the wait; its own stop fires.
+    private func notifyStoppedOnceTranscribed() {
+        stoppedTask?.cancel()
+        stoppedTask = Task { [pipeline] in
+            await pipeline.waitUntilTranscribed()
+            guard !Task.isCancelled else { return }
             onRecordingStopped?()
         }
     }
 
+    private func handle(_ event: FixerEvent) {
+        if event == .threadReady { hasFixerThread = true }
+        fixerActivity.handle(event)
+    }
 }

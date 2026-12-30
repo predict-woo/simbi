@@ -41,7 +41,7 @@ public enum OnboardingState {
     /// into settings. Throws before the completion flag would be set; the
     /// caller marks completion only after this succeeds.
     public static func apply(_ draft: Draft, defaults: UserDefaults = .standard) throws {
-        persistRootOverride(draft.rootURL, defaults: defaults)
+        SimbiHome.setRootURL(draft.rootURL, in: defaults)
         let home = SimbiHome(rootURL: draft.rootURL)
         try home.bootstrap()
         var settings = SimbiSettings.current(home: home)
@@ -49,13 +49,5 @@ public enum OnboardingState {
             settings[role] = draft[role]
         }
         try settings.save(to: home.settingsFileURL)
-    }
-
-    /// Writes the override only for a non-default root; a default choice
-    /// clears any stale override instead.
-    static func persistRootOverride(_ rootURL: URL, defaults: UserDefaults) {
-        let isDefault =
-            rootURL.standardizedFileURL == SimbiHome.defaultRootURL.standardizedFileURL
-        SimbiHome.setOverrideRootURL(isDefault ? nil : rootURL, in: defaults)
     }
 }
