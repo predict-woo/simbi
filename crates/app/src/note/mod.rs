@@ -4,6 +4,7 @@ mod files;
 mod snapshot;
 mod title;
 
+use std::mem;
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName;
@@ -13,8 +14,8 @@ use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div,
+    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div,
 };
 use simbi_core::NoteFolder;
 use simbi_core::transcript::citation;
@@ -44,6 +45,8 @@ pub struct NoteView {
     transcript: Entity<Transcript>,
     panel: Entity<TranscriptPanel>,
     page: Page,
+    /// What the jobs were doing when they were last looked at.
+    activity: Activity,
     _subscriptions: Vec<Subscription>,
     /// Replaced together with the jobs.
     _jobs_subscription: Subscription,
@@ -53,6 +56,18 @@ pub struct NoteView {
 enum Page {
     MyNotes,
     AiNotes,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Activity {
+    is_listening: bool,
+    is_writing: bool,
+}
+
+impl Activity {
+    fn of(jobs: &Entity<NoteJobs>, cx: &App) -> Self {
+        Self { is_listening: jobs.read(cx).is_listening(cx), is_writing: is_writing(jobs, cx) }
+    }
 }
 
 impl NoteView {
@@ -85,9 +100,10 @@ impl NoteView {
             cx.observe(&ai_notes, |_, _, cx| cx.notify()),
             cx.observe(&transcript, |_, _, cx| cx.notify()),
         ];
-        let page =
-            if ai_notes.read(cx).exists() && !jobs.read(cx).is_listening(cx) { Page::AiNotes } else { Page::MyNotes };
-        let jobs_subscription = Self::follow_jobs(&jobs, cx);
+        let activity = Activity::of(&jobs, cx);
+        ai_notes.update(cx, |document, cx| document.set_locked(activity.is_writing, cx));
+        let page = if ai_notes.read(cx).exists() && !activity.is_listening { Page::AiNotes } else { Page::MyNotes };
+        let jobs_subscription = cx.observe_in(&jobs, window, |this, _, window, cx| this.jobs_changed(window, cx));
         Self {
             note,
             library,
@@ -99,26 +115,44 @@ impl NoteView {
             transcript,
             panel,
             page,
+            activity,
             _subscriptions: subscriptions,
             _jobs_subscription: jobs_subscription,
         }
     }
 
     /// Shows what the user will want to see when a job starts.
-    fn follow_jobs(jobs: &Entity<NoteJobs>, cx: &mut Context<Self>) -> Subscription {
-        let (mut was_writing, mut was_listening) = (is_writing(jobs, cx), jobs.read(cx).is_listening(cx));
-        cx.observe(jobs, move |this, jobs, cx| {
-            let (is_writing, is_listening) = (is_writing(&jobs, cx), jobs.read(cx).is_listening(cx));
-            if is_listening && !was_listening {
-                this.page = Page::MyNotes;
-            } else if is_writing && !was_writing {
-                this.page = Page::AiNotes;
-            }
+    fn jobs_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = Activity::of(&self.jobs, cx);
+        let before = mem::replace(&mut self.activity, now);
+        if now.is_listening && !before.is_listening {
+            self.show(Page::MyNotes, window, cx);
+        } else if now.is_writing && !before.is_writing && !self.my_notes.read(cx).is_being_edited(cx) {
+            self.show(Page::AiNotes, window, cx);
+        }
+        self.ai_notes.update(cx, |document, cx| {
             // Codex is about to replace the text.
-            this.ai_notes.update(cx, |document, cx| document.set_locked(is_writing, cx));
-            (was_writing, was_listening) = (is_writing, is_listening);
-            cx.notify();
-        })
+            document.set_locked(now.is_writing, cx);
+            if before.is_writing && !now.is_writing {
+                document.read(cx);
+            }
+        });
+        cx.notify();
+    }
+
+    /// Turns to `page`. If the user was in the text of the other one, they are in this one now.
+    fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        let was_in_text = self.editor(cx).contains_focused(window, cx);
+        self.page = page;
+        if was_in_text {
+            window.focus(&self.editor(cx), cx);
+        }
+        cx.notify();
+    }
+
+    /// The text that is shown.
+    fn editor(&self, cx: &App) -> FocusHandle {
+        self.document(cx).read(cx).editor().focus_handle(cx)
     }
 
     pub fn note(&self) -> &NoteFolder {
@@ -135,11 +169,13 @@ impl NoteView {
         self.title.update(cx, |title, cx| title.set_title(note.name().as_str().to_owned().into(), window, cx));
         self.my_notes.update(cx, |document, cx| document.moved(note.note_file(), cx));
         self.ai_notes.update(cx, |document, cx| document.moved(note.summary_file(), cx));
-        self.transcript.update(cx, |transcript, _| transcript.moved(note.clone()));
+        self.transcript.update(cx, |transcript, cx| transcript.moved(note.clone(), cx));
 
         let jobs = Simbi::global(cx).jobs.clone();
         self.jobs = jobs.update(cx, |jobs, cx| jobs.of(&note, cx));
-        self._jobs_subscription = Self::follow_jobs(&self.jobs, cx);
+        self._jobs_subscription =
+            cx.observe_in(&self.jobs, window, |this, _, window, cx| this.jobs_changed(window, cx));
+        self.jobs_changed(window, cx);
         let files = self.jobs.read(cx).files().clone();
         self.files.update(cx, |shelf, cx| shelf.moved(note.clone(), files, cx));
         self.panel.update(cx, |panel, cx| panel.moved(&note, self.jobs.clone(), cx));
@@ -160,13 +196,13 @@ impl NoteView {
         cx: &mut Context<Self>,
     ) {
         match event {
+            TitleEvent::Typed(title) => {
+                self.library.update(cx, |library, _| library.set_typed_name(self.note.path(), title.clone()));
+            }
             TitleEvent::Entered(title) => {
                 self.library.update(cx, |library, cx| library.rename(self.note.path(), title, cx));
             }
-            TitleEvent::Left => {
-                let editor = self.document(cx).read(cx).editor().focus_handle(cx);
-                window.focus(&editor, cx);
-            }
+            TitleEvent::Left => window.focus(&self.editor(cx), cx),
         }
     }
 
@@ -182,7 +218,11 @@ impl NoteView {
 
     /// Whether there are AI notes, or there is something to say about them.
     fn has_ai_page(&self, cx: &App) -> bool {
-        self.ai_notes.read(cx).exists() || !matches!(self.jobs.read(cx).summary().read(cx).state(), SummaryState::Idle)
+        let ai_notes = self.ai_notes.read(cx);
+        ai_notes.exists()
+            || !matches!(self.jobs.read(cx).summary().read(cx).state(), SummaryState::Idle)
+            // They have just been written.
+            || (self.page == Page::AiNotes && ai_notes.is_being_read())
     }
 
     fn page(&self, cx: &App) -> Page {
@@ -234,9 +274,8 @@ impl NoteView {
             .selected_index(page as usize)
             .child(Tab::new().label("My notes"))
             .child(Tab::new().label("AI notes"))
-            .on_click(cx.listener(|this, index, _, cx| {
-                this.page = if *index == Page::AiNotes as usize { Page::AiNotes } else { Page::MyNotes };
-                cx.notify();
+            .on_click(cx.listener(|this, index, window, cx| {
+                this.show(if *index == Page::AiNotes as usize { Page::AiNotes } else { Page::MyNotes }, window, cx);
             }));
         let can_start_over = page == Page::AiNotes && !jobs.is_listening(cx);
         let row = h_flex()
@@ -281,6 +320,8 @@ impl NoteView {
             matches!(self.jobs.read(cx).summary().read(cx).state(), SummaryState::Writing { is_first: true, .. });
         if self.page(cx) == Page::AiNotes && is_first_summary {
             return v_flex()
+                // Stands in for the text that is about to be there.
+                .track_focus(&self.editor(cx))
                 .size_full()
                 .items_center()
                 .justify_center()

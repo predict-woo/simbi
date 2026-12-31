@@ -62,8 +62,11 @@ impl Transcript {
     }
 
     /// The note is at another path now.
-    pub fn moved(&mut self, note: NoteFolder) {
+    pub fn moved(&mut self, note: NoteFolder, cx: &mut Context<Self>) {
         self.note = note;
+        // What was read at the old path says nothing any more.
+        (self.read, self.is_stale) = (None, false);
+        self.read(cx);
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {

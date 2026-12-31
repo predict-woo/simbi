@@ -128,7 +128,7 @@ impl Chats {
 }
 
 impl Render for Chats {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let new_chat = icon_button("new-chat", IconName::Plus, "New chat about this note")
             .on_click(cx.listener(|this, _, window, cx| this.start(window, cx)));
         let tabs = (self.open.len() > 1).then(|| self.render_tabs(cx));
@@ -136,7 +136,7 @@ impl Render for Chats {
             title_bar(title_of(self.note.path()), cx).child(h_flex().pr_2().gap_2().children(tabs).child(new_chat));
         let terminal = self.open.get(self.selected).map(|chat| chat.terminal.clone());
         let trouble = self.trouble.map(|trouble| div().p_4().child(Banner::new(trouble)));
-        frame("chats", cx)
+        frame("chats", window, cx)
             .on_action(cx.listener(|this, _: &NewChat, window, cx| this.start(window, cx)))
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(this.selected, window, cx)))
             .child(bar)

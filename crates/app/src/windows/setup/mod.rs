@@ -288,7 +288,7 @@ fn render_step(step: Step, is_last: bool, cx: &App) -> impl IntoElement {
 }
 
 impl Render for Setup {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let steps = [
             self.folder_step(cx),
             self.microphone_step(cx),
@@ -318,10 +318,11 @@ impl Render for Setup {
             .enumerate()
             .map(|(index, step)| render_step(step, index == last, cx).into_any_element())
             .collect();
+        let frame = frame("setup", window, cx);
         let theme = cx.theme();
         let list =
             v_flex().rounded(theme.radius_lg).border_1().border_color(theme.border).bg(theme.background).children(rows);
-        frame("setup", cx).child(title_bar("", cx)).child(
+        frame.child(title_bar("", cx)).child(
             v_flex()
                 .flex_1()
                 .px_8()

@@ -45,8 +45,6 @@ struct MainWindow {
     note: Option<Entity<NoteView>>,
     /// The note the user picked last is being read. The one before it stays until then.
     loading: Option<Task<()>>,
-    /// The next note to be shown was just created, and asks for a title.
-    is_new_note: bool,
     is_sidebar_shown: bool,
     is_transcript_shown: bool,
     columns: Entity<ResizableState>,
@@ -62,6 +60,8 @@ impl MainWindow {
         let subscriptions = vec![
             cx.subscribe_in(&library, window, Self::library_event),
             cx.observe(&library, |_, _, cx| cx.notify()),
+            // Closing the window enters a title that is being typed.
+            cx.on_release(|this, cx| this.library.update(cx, Library::apply_typed_name)),
             cx.observe_window_bounds(window, |_, window, cx| placement::save(&Simbi::global(cx).defaults, window)),
         ];
         let mut this = Self {
@@ -70,7 +70,6 @@ impl MainWindow {
             footer: cx.new(Footer::new),
             note: None,
             loading: None,
-            is_new_note: false,
             is_sidebar_shown: true,
             is_transcript_shown: true,
             columns: cx.new(|_| ResizableState::default()),
@@ -91,7 +90,6 @@ impl MainWindow {
     ) {
         match event {
             LibraryEvent::Opened => self.load(window, cx),
-            LibraryEvent::Created => self.is_new_note = true,
             LibraryEvent::Moved(moved) => self.follow(moved, window, cx),
             LibraryEvent::Failed(failure) => {
                 let failure = failure.clone();
@@ -128,7 +126,7 @@ impl MainWindow {
                 cx.notify();
             }
         }));
-        if std::mem::take(&mut self.is_new_note) {
+        if self.library.update(cx, |library, _| library.wants_name()) {
             note.update(cx, |note, cx| note.edit_title(window, cx));
         }
         self.note = Some(note);
@@ -206,7 +204,7 @@ impl MainWindow {
 }
 
 impl Render for MainWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let transcript = self.note.as_ref().map(|note| note.read(cx).panel().clone());
         let is_transcript_shown = self.is_transcript_shown && transcript.is_some();
         let columns = h_resizable("columns")
@@ -238,7 +236,7 @@ impl Render for MainWindow {
                     .visible(is_transcript_shown)
                     .children(transcript),
             );
-        frame("main", cx)
+        frame("main", window, cx)
             .key_context("Main")
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::toggle_transcript))

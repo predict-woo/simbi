@@ -110,8 +110,8 @@ impl ThreadView {
 }
 
 impl Render for ThreadView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = self.render_state(cx);
-        frame("thread", cx).child(title_bar(self.thread.title.clone(), cx)).child(sheet(content, cx))
+        frame("thread", window, cx).child(title_bar(self.thread.title.clone(), cx)).child(sheet(content, cx))
     }
 }

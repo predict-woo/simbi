@@ -50,6 +50,10 @@ impl Sync {
         self.conflict.is_some()
     }
 
+    pub fn is_edited(&self) -> bool {
+        self.is_edited
+    }
+
     pub fn wants_saving(&self) -> bool {
         self.is_edited && self.conflict.is_none() && !self.is_unreadable()
     }
@@ -92,10 +96,10 @@ impl Sync {
         self.settle(FileText::Text(text));
     }
 
-    pub fn take_file(&mut self) {
-        if let Some(latest) = self.conflict.take() {
-            self.settle(latest);
-        }
+    /// The file counts, and not what the editor holds.
+    pub fn drop_edits(&mut self) {
+        let latest = self.conflict.take().unwrap_or_else(|| self.file.clone());
+        self.settle(latest);
     }
 
     pub fn keep_edits(&mut self) {
@@ -137,7 +141,7 @@ mod tests {
         assert!(!sync.file_changed(text("theirs"), "mine"));
         assert!(sync.has_conflict() && !sync.wants_saving());
 
-        sync.take_file();
+        sync.drop_edits();
         assert_eq!((sync.shown(), sync.has_conflict(), sync.wants_saving()), ("theirs", false, false));
     }
 

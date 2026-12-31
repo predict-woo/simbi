@@ -1,7 +1,9 @@
 //! A whole app without windows, a real notes folder or Codex.
 
+use std::cell::RefCell;
 use std::fs;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,6 +19,7 @@ use tokio::runtime::{self, EnterGuard, Runtime};
 
 use crate::app::{Foundation, Simbi};
 use crate::codex::Codex;
+use crate::library::{Failure, LibraryEvent};
 use crate::sound::{Input, Microphones, Sound};
 
 /// Hears the same in everything.
@@ -120,5 +123,24 @@ impl TestApp {
     pub fn add_note(&self, path: &str, cx: &mut TestAppContext) -> NoteFolder {
         self.add_notes(&[path], cx);
         NoteFolder::new(self.path(path))
+    }
+    /// Everything that could not be done from here on.
+    pub fn failures(&self, cx: &mut TestAppContext) -> Rc<RefCell<Vec<Failure>>> {
+        let failures = Rc::<RefCell<Vec<_>>>::default();
+        let log = failures.clone();
+        cx.update(|cx| {
+            cx.subscribe(&self.simbi.library, move |_, event, _| {
+                if let LibraryEvent::Failed(failure) = event {
+                    log.borrow_mut().push(failure.clone());
+                }
+            })
+            .detach();
+        });
+        failures
+    }
+
+    /// Waits the way the app does when it quits: nothing happens on the main thread meanwhile.
+    pub fn block_on<T>(&self, future: impl Future<Output = T>) -> T {
+        self.runtime.block_on(future)
     }
 }

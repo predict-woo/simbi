@@ -3,7 +3,7 @@
 use gpui_kit::component::input::{Escape, InputEvent, Textarea, TextareaState};
 use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
+    App, AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, relative,
 };
 
@@ -11,7 +11,7 @@ use gpui_kit::{
 const MAX_LINES: usize = 4;
 
 /// The title as text the user can change, on as many lines as it needs. It takes effect once
-/// they leave it.
+/// they leave it. What they have typed until then is reported, for when the whole note goes.
 pub struct TitleField {
     /// The title the note has.
     title: SharedString,
@@ -20,6 +20,8 @@ pub struct TitleField {
 }
 
 pub enum TitleEvent {
+    /// The user is typing this title, or `None` once they entered it or gave it up.
+    Typed(Option<SharedString>),
     /// The user entered another title.
     Entered(SharedString),
     /// The user is done here, and goes on to write.
@@ -43,7 +45,11 @@ impl TitleField {
                 cx.emit(TitleEvent::Left);
             }
             InputEvent::Blur => this.commit(window, cx),
-            InputEvent::Change | InputEvent::Focus => {}
+            InputEvent::Change => {
+                let typed = Some(this.typed(cx)).filter(|typed| *typed != this.title);
+                cx.emit(TitleEvent::Typed(typed));
+            }
+            InputEvent::Focus => {}
         });
         Self { title, input, _subscription: subscription }
     }
@@ -65,8 +71,12 @@ impl TitleField {
         });
     }
 
+    fn typed(&self, cx: &App) -> SharedString {
+        single_line(&self.input.read(cx).value())
+    }
+
     fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let entered = single_line(&self.input.read(cx).value());
+        let entered = self.typed(cx);
         // It shows the note's real title until that has changed, which can fail.
         self.reset(window, cx);
         if entered != self.title {
@@ -76,6 +86,7 @@ impl TitleField {
 
     fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| input.set_value(self.title.clone(), window, cx));
+        cx.emit(TitleEvent::Typed(None));
     }
 }
 

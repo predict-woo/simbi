@@ -2,9 +2,12 @@ use std::fs;
 use std::time::Duration;
 
 use gpui_kit::{Entity, TestAppContext};
-use simbi_core::{NoteFolder, Transcript};
+use simbi_audio::duration_of;
+use simbi_audio::webm::AudioFile;
+use simbi_core::{NoteFolder, NoteState, Transcript};
 
 use super::*;
+use crate::library::Library;
 use crate::testing::TestApp;
 
 const TRANSCRIPT: &str = "WEBVTT\n\n1\n00:00:00.000 --> 00:00:02.000\n<v Dana>Shall we start?\n";
@@ -27,9 +30,42 @@ impl TestApp {
         })
     }
 
+    fn jobs_of(&self, note: &str, cx: &mut TestAppContext) -> Entity<NoteJobs> {
+        let note = NoteFolder::new(self.path(note));
+        self.simbi.jobs.update(cx, |jobs, cx| jobs.of(&note, cx))
+    }
+
+    /// Opens a note and records it for a few seconds.
+    fn record(&self, name: &str, cx: &mut TestAppContext) -> Entity<Recorder> {
+        let note = self.add_note(name, cx);
+        self.simbi.library.update(cx, |library, cx| library.open(note.path(), cx));
+        let recorder = self.jobs_of(name, cx).read_with(cx, |jobs, _| jobs.recorder().clone());
+        recorder.update(cx, Recorder::start);
+        self.wait(Duration::from_secs(8), cx);
+        assert!(is_recording(&recorder, cx));
+        recorder
+    }
+
     fn turns(&self) -> usize {
         self.server.requests("turn/start").len()
     }
+}
+
+fn is_recording(recorder: &Entity<Recorder>, cx: &mut TestAppContext) -> bool {
+    recorder.read_with(cx, |recorder, _| matches!(recorder.state(), RecorderState::Recording(_)))
+}
+
+fn texts(note: &NoteFolder) -> Vec<String> {
+    Transcript::load(&note.transcript_file()).unwrap().cues().map(|cue| cue.text.clone()).collect()
+}
+
+/// How long the note's recording is. The audio file and the note's records have to agree.
+fn recorded(note: &NoteFolder) -> Duration {
+    let file = duration_of(AudioFile::open(&note.audio_file()).unwrap().end());
+    let records = duration_of(NoteState::load(note).unwrap().recording.total_samples);
+    // The file ends with a whole packet.
+    assert!(file.abs_diff(records) < Duration::from_millis(20), "{file:?} and {records:?}");
+    records
 }
 
 #[gpui_kit::test]
@@ -121,7 +157,7 @@ fn a_recording_becomes_a_transcript_and_then_ai_notes(cx: &mut TestAppContext) {
     recorder.update(cx, Recorder::start);
     let speaker = |cx: &mut TestAppContext| recorder.read_with(cx, |recorder, _| recorder.status().unwrap().speaker);
     app.wait(Duration::from_secs(3), cx);
-    assert!(recorder.read_with(cx, |recorder, _| matches!(recorder.state(), RecorderState::Recording(_))));
+    assert!(is_recording(&recorder, cx));
     assert_eq!(speaker(cx), Some(0));
     app.wait(Duration::from_secs(5), cx);
     assert_eq!(speaker(cx), None);
@@ -132,8 +168,7 @@ fn a_recording_becomes_a_transcript_and_then_ai_notes(cx: &mut TestAppContext) {
     app.wait(Duration::from_secs(5), cx);
     assert!(recorder.read_with(cx, |recorder, _| matches!(recorder.state(), RecorderState::Idle)));
     assert!(!is_saving(cx));
-    let transcript = Transcript::load(&note.transcript_file()).unwrap();
-    assert_eq!(transcript.cues().map(|cue| &*cue.text).collect::<Vec<_>>(), ["Hello"]);
+    assert_eq!(texts(&note), ["Hello"]);
     assert_eq!(app.summary_state(&jobs, cx), "writing the first");
 }
 
@@ -151,4 +186,47 @@ fn a_recording_that_is_called_off_leaves_nothing(cx: &mut TestAppContext) {
     assert!(!recorder.read_with(cx, |recorder, _| recorder.is_active()));
     assert!(!note.audio_file().exists());
     assert_eq!(app.turns(), 0);
+}
+
+#[gpui_kit::test]
+fn quitting_right_after_stopping_waits_until_everything_is_saved(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    let recorder = app.record("Standup", cx);
+    recorder.update(cx, Recorder::stop);
+    app.simbi.library.update(cx, |library, _| library.set_typed_name(&app.path("Standup"), Some("Daily".into())));
+    let finished = app.simbi.library.update(cx, Library::finish);
+    app.block_on(finished);
+
+    assert!(recorded(&NoteFolder::new(app.path("Daily"))) > Duration::from_secs(7));
+}
+
+#[gpui_kit::test]
+fn a_recording_goes_on_when_someone_else_renames_its_note(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    app.record("Standup", cx);
+    fs::rename(app.path("Standup"), app.path("Daily")).unwrap();
+    app.disk_changed(cx);
+    app.wait(Duration::from_secs(4), cx);
+
+    let recorder = app.jobs_of("Daily", cx).read_with(cx, |jobs, _| jobs.recorder().clone());
+    assert!(is_recording(&recorder, cx));
+    recorder.update(cx, Recorder::stop);
+    app.wait(Duration::from_secs(4), cx);
+    let note = NoteFolder::new(app.path("Daily"));
+    assert!(recorded(&note) > Duration::from_secs(10));
+    assert_eq!(texts(&note)[0], "Hello");
+    assert!(!app.path("Standup").exists());
+}
+
+#[gpui_kit::test]
+fn a_recording_ends_when_its_note_is_deleted(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    let recorder = app.record("Standup", cx);
+    let failures = app.failures(cx);
+    fs::remove_dir_all(app.path("Standup")).unwrap();
+    app.disk_changed(cx);
+    app.wait(Duration::from_secs(4), cx);
+    assert_eq!(failures.borrow()[0].title, "The recording of “Standup” has ended");
+    assert!(!recorder.read_with(cx, |recorder, _| recorder.is_active()));
+    assert!(!app.path("Standup").exists());
 }

@@ -1,6 +1,4 @@
-use std::cell::RefCell;
 use std::fs;
-use std::rc::Rc;
 
 use gpui_kit::{AppContext as _, TestAppContext};
 use simbi_core::NoteFolder;
@@ -13,21 +11,6 @@ impl TestApp {
         let result = self.simbi.library.update(cx, act);
         self.settle(cx);
         result
-    }
-
-    /// Everything that could not be done from here on.
-    fn failures(&self, cx: &mut TestAppContext) -> Rc<RefCell<Vec<Failure>>> {
-        let failures = Rc::<RefCell<Vec<_>>>::default();
-        let log = failures.clone();
-        cx.update(|cx| {
-            cx.subscribe(&self.simbi.library, move |_, event, _| {
-                if let LibraryEvent::Failed(failure) = event {
-                    log.borrow_mut().push(failure.clone());
-                }
-            })
-            .detach();
-        });
-        failures
     }
 
     fn open_path(&self, cx: &mut TestAppContext) -> Option<PathBuf> {
@@ -216,4 +199,18 @@ fn an_unavailable_notes_folder_can_be_tried_again(cx: &mut TestAppContext) {
     fs::remove_file(&root).unwrap();
     library.update(cx, Library::load);
     assert!(!library.read_with(cx, |library, _| library.is_unavailable()));
+}
+
+#[gpui_kit::test]
+fn a_name_that_was_typed_but_not_entered_counts_when_another_note_opens(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    app.add_notes(&["Standup", "Ideas"], cx);
+    app.library(cx, |library, cx| {
+        let root = library.home().root().to_owned();
+        library.open(&root.join("Standup"), cx);
+        library.set_typed_name(&root.join("Standup"), Some("Daily".into()));
+        library.open(&root.join("Ideas"), cx);
+    });
+    assert!(app.path("Daily").exists());
+    assert_eq!(app.open_path(cx), Some(app.path("Ideas")));
 }

@@ -5,9 +5,11 @@
 //! matter who made it.
 
 mod dragging;
+mod following;
 mod rows;
 mod sidebar;
 
+use std::mem;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{Context, Entity, EventEmitter, SharedString, Subscription, Task};
@@ -15,7 +17,7 @@ use simbi_core::operations::{self, OperationError};
 use simbi_core::tree::{FileId, Node};
 use simbi_core::{Changes, FileName, FileTree, Home, SidebarOrder};
 
-use crate::disk::{self, Disk};
+use crate::disk::Disk;
 use crate::documents::Documents;
 use crate::jobs::{Jobs, Titled};
 
@@ -39,14 +41,16 @@ struct OpenItem {
     path: PathBuf,
     /// Finds the item again when someone else moves it.
     id: Option<FileId>,
+    /// It was just created, and nobody has been asked for its name yet.
+    is_new: bool,
+    /// The name the user is typing for it. It counts once they turn to something else.
+    typed_name: Option<SharedString>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LibraryEvent {
     /// Another item is open now, or none.
     Opened,
-    /// A note was just created. It is open, and nobody has named it yet.
-    Created,
     /// An item is at another path now, with everything in it.
     Moved(Move),
     /// Something the user asked for could not be done.
@@ -129,9 +133,52 @@ impl Library {
     /// Opens a note or a loose file.
     pub fn open(&mut self, path: &Path, cx: &mut Context<Self>) {
         if self.open_path() != Some(path) {
-            self.open = Some(OpenItem { path: path.to_owned(), id: FileId::of(path) });
+            self.apply_typed_name(cx);
+            let id = FileId::of(path);
+            self.open = Some(OpenItem { path: path.to_owned(), id, is_new: false, typed_name: None });
             cx.emit(LibraryEvent::Opened);
             cx.notify();
+        }
+    }
+
+    /// Whether to ask the user for the name of the open note, because it was just created. Asks
+    /// for it once.
+    pub fn wants_name(&mut self) -> bool {
+        self.open.as_mut().is_some_and(|open| mem::take(&mut open.is_new))
+    }
+
+    /// Remembers what the user is typing as the name of the open item at `path`, until they
+    /// enter it or give it up.
+    pub fn set_typed_name(&mut self, path: &Path, name: Option<SharedString>) {
+        if let Some(open) = self.open.as_mut().filter(|open| open.path == path) {
+            open.typed_name = name;
+        }
+    }
+
+    /// Renames the open item to what the user was typing, because they turned to something else
+    /// instead of entering it.
+    pub fn apply_typed_name(&mut self, cx: &mut Context<Self>) {
+        if let Some(open) = &mut self.open
+            && let Some(name) = open.typed_name.take()
+        {
+            let path = open.path.clone();
+            self.rename(&path, &name, cx);
+        }
+    }
+
+    /// Ends everything that works in the notes, because the app is quitting. Once the future is
+    /// ready, all sound is on disk and the open item has the name the user was typing.
+    pub fn finish(&mut self, cx: &mut Context<Self>) -> impl Future<Output = ()> + use<> {
+        let retired = self.jobs.update(cx, |jobs, cx| jobs.retire(self.home.root(), cx));
+        let typed = self.open.as_mut().and_then(|open| Some((open.path.clone(), open.typed_name.take()?)));
+        async move {
+            retired.await;
+            if let Some((path, typed)) = typed
+                && let Some(name) = operations::entered_name(&typed)
+                && let Err(error) = rename(&path, &name)
+            {
+                tracing::error!("the name typed last is lost: {error}");
+            }
         }
     }
 
@@ -139,61 +186,6 @@ impl Library {
         self.open = None;
         cx.emit(LibraryEvent::Opened);
         cx.notify();
-    }
-}
-
-/// Following the disk.
-impl Library {
-    /// The disk changes several times a second during a recording, so the tree is read off the
-    /// main thread, and once more after a change that came in the middle.
-    fn scan_in_background(&mut self, cx: &mut Context<Self>) {
-        if self.scan.is_some() {
-            self.is_stale = true;
-            return;
-        }
-        let root = self.home.root().to_owned();
-        let scan = disk::read(
-            &cx.entity(),
-            move || FileTree::scan(&root),
-            |this, tree, cx| {
-                this.scan = None;
-                this.adopt(tree, cx);
-                if std::mem::take(&mut this.is_stale) {
-                    this.scan_in_background(cx);
-                }
-            },
-            cx,
-        );
-        self.scan = Some(scan);
-    }
-
-    /// Reads the tree at once, after Simbi itself changed it.
-    fn rescan(&mut self, cx: &mut Context<Self>) {
-        self.scan = None;
-        self.is_stale = false;
-        self.adopt(FileTree::scan(self.home.root()), cx);
-    }
-
-    fn adopt(&mut self, tree: FileTree, cx: &mut Context<Self>) {
-        if self.tree != tree {
-            self.tree = tree;
-            cx.notify();
-        }
-        let Some(open) = &mut self.open else { return };
-        if let Some(node) = self.tree.find(&open.path) {
-            open.id = Some(node.id);
-        } else if let Some(moved) = open.id.and_then(|id| self.tree.find_by_id(id)) {
-            // Renamed or moved by someone else.
-            let from = std::mem::replace(&mut open.path, moved.path.clone());
-            let to = open.path.clone();
-            let retired = self.jobs.update(cx, |jobs, cx| jobs.retire(&from, cx));
-            cx.spawn(async move |_, _| retired.await).detach();
-            cx.emit(LibraryEvent::Moved(Move { from, to }));
-        } else if !open.path.exists() {
-            // Missing from the tree alone is not enough: a scan can miss an item while files
-            // around it are being replaced, and a recording must not lose its view for that.
-            self.close(cx);
-        }
     }
 }
 
@@ -212,7 +204,9 @@ impl Library {
             Ok(note) => {
                 self.rescan(cx);
                 self.open(note.path(), cx);
-                cx.emit(LibraryEvent::Created);
+                if let Some(open) = &mut self.open {
+                    open.is_new = true;
+                }
             }
             Err(error) => self.report(format!("Couldn't create “{name}”"), &error, cx),
         }
@@ -239,19 +233,9 @@ impl Library {
         let old_name = FileName::of(path);
         let Some(name) = operations::entered_name(entered).filter(|name| old_name != name.as_str()) else { return };
         let title = format!("Couldn't rename “{old_name}”");
-        let (from, new_name) = (path.to_owned(), FileName::from(name.as_str()));
-        self.relocate(
-            path,
-            title,
-            move |path| operations::rename(path, &name),
-            cx,
-            move |this, renamed, cx| {
-                if let Some(folder) = from.parent() {
-                    SidebarOrder::of(folder).rename(&old_name, new_name);
-                }
-                this.follow(&from, &renamed, cx);
-            },
-        );
+        let from = path.to_owned();
+        let action = move |path: &Path| rename(path, &name);
+        self.relocate(path, title, action, cx, move |this, renamed, cx| this.follow(&from, &renamed, cx));
     }
 
     fn apply_title(&mut self, Titled { note, title }: &Titled, cx: &mut Context<Self>) {
@@ -370,6 +354,15 @@ impl Library {
         };
         cx.emit(LibraryEvent::Failed(Failure { title: title.into(), reason }));
     }
+}
+
+/// Renames an item, which keeps its place in the sidebar.
+fn rename(path: &Path, name: &str) -> Result<PathBuf, OperationError> {
+    let renamed = operations::rename(path, name)?;
+    if let Some(folder) = path.parent() {
+        SidebarOrder::of(folder).rename(&FileName::of(path), name.into());
+    }
+    Ok(renamed)
 }
 
 #[cfg(test)]

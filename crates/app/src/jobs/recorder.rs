@@ -9,7 +9,6 @@ use simbi_core::{NoteFolder, Settings};
 use simbi_recording::models::ModelStatus;
 use simbi_recording::recording::{Recording, RecordingError, RecordingPhase, RecordingStatus};
 use simbi_recording::transcription::Transcription;
-use tokio::sync::watch;
 
 use super::JobContext;
 use crate::follow::follow;
@@ -22,7 +21,9 @@ pub struct Recorder {
     state: RecorderState,
     /// What the running recording last said about itself, ten times a second.
     status: Option<RecordingStatus>,
-    fixer: Option<watch::Receiver<FixerStatus>>,
+    /// The transcript fixer goes on after the recording, until it has seen the last words.
+    fixer: FixerStatus,
+    _following_fixer: Option<Task<()>>,
     session: Option<Task<()>>,
 }
 
@@ -48,7 +49,8 @@ pub enum RecorderFailure {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecorderEvent {
-    /// It is in another state now. What a running recording reports is only worth a `notify`.
+    /// It or the fixer is in another state now. What a running recording reports is only worth
+    /// a `notify`.
     Changed,
     /// A recording is over. What was said last may still have to be transcribed.
     SessionEnded,
@@ -58,7 +60,16 @@ impl EventEmitter<RecorderEvent> for Recorder {}
 
 impl Recorder {
     pub fn new(note: NoteFolder, context: JobContext, transcription: Transcription) -> Self {
-        Self { note, context, transcription, state: RecorderState::Idle, status: None, fixer: None, session: None }
+        Self {
+            note,
+            context,
+            transcription,
+            state: RecorderState::Idle,
+            status: None,
+            fixer: FixerStatus::Off,
+            _following_fixer: None,
+            session: None,
+        }
     }
 
     pub fn state(&self) -> &RecorderState {
@@ -74,10 +85,15 @@ impl Recorder {
         self.status.as_ref()
     }
 
-    /// What the transcript fixer is doing during this recording. It has a Codex thread unless
+    /// What the transcript fixer of the last recording is doing. It has a Codex thread unless
     /// this is [`FixerStatus::Off`].
     pub fn fixer_status(&self) -> FixerStatus {
-        self.fixer.as_ref().map(|status| *status.borrow()).unwrap_or_default()
+        self.fixer
+    }
+
+    /// Whether the transcript fixer may still change something.
+    pub fn is_fixing(&self) -> bool {
+        matches!(self.fixer, FixerStatus::Waiting | FixerStatus::Working)
     }
 
     pub fn start(&mut self, cx: &mut Context<Self>) {
@@ -85,7 +101,8 @@ impl Recorder {
             return;
         }
         let fixer = self.context.agents.fixer(&self.note);
-        self.fixer = fixer.as_ref().map(TranscriptFixer::status);
+        self.fixer = FixerStatus::Off;
+        self._following_fixer = fixer.as_ref().map(|fixer| follow(fixer.status(), Self::fixer_advanced, cx));
         let start = Start {
             transcription: self.transcription.clone(),
             sources: sources(self.context.settings.read(cx).current()),
@@ -118,6 +135,12 @@ impl Recorder {
         }
     }
 
+    fn fixer_advanced(&mut self, status: FixerStatus, cx: &mut Context<Self>) {
+        self.fixer = status;
+        cx.emit(RecorderEvent::Changed);
+        cx.notify();
+    }
+
     /// Ends the recording, or the preparations for it.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         match self.state {
@@ -128,21 +151,10 @@ impl Recorder {
         }
     }
 
-    /// The running recording, for whoever has to wait for its end: the app is quitting.
-    pub fn take_recording(&mut self) -> Option<Recording> {
-        match std::mem::replace(&mut self.state, RecorderState::Stopping) {
-            RecorderState::Recording(recording) => Some(recording),
-            other => {
-                self.state = other;
-                None
-            }
-        }
-    }
-
     fn set_state(&mut self, state: RecorderState, cx: &mut Context<Self>) {
         self.state = state;
         if !self.is_active() {
-            (self.session, self.status, self.fixer) = (None, None, None);
+            (self.session, self.status) = (None, None);
         }
         cx.emit(RecorderEvent::Changed);
         cx.notify();

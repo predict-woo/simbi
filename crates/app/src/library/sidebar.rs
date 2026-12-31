@@ -83,7 +83,7 @@ impl Sidebar {
         let subscriptions = [
             cx.observe(&library, |this, _, cx| this.update_rows(cx)),
             cx.subscribe(&library, |this, library, event, cx| match event {
-                LibraryEvent::Opened | LibraryEvent::Created | LibraryEvent::Moved(_) => {
+                LibraryEvent::Opened | LibraryEvent::Moved(_) => {
                     let path = library.read(cx).open_path().map(Path::to_owned);
                     this.show(path, cx);
                 }

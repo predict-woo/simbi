@@ -4,11 +4,11 @@
 //! the user decides. An edit is never dropped or written over a newer file without asking.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{fs, io, mem};
 
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task, WeakEntity, Window};
-use simbi_core::{Changes, write_atomically};
+use simbi_core::{Changes, FileName, NoteFolder, operations, write_atomically};
 use simbi_editor::{Editor, EditorEvent, EditorOptions};
 
 use crate::disk::{self, Disk};
@@ -23,6 +23,9 @@ use sync::Sync;
 /// How long after the last keystroke an edit is saved.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 
+/// How long someone who is writing may stop to think.
+const THINKING_TIME: Duration = Duration::from_secs(10);
+
 /// One file and its editor.
 pub struct Document {
     path: PathBuf,
@@ -32,6 +35,7 @@ pub struct Document {
     has_save_failed: bool,
     /// The user can only read for now.
     is_locked: bool,
+    last_edit: Option<Instant>,
     save: Option<Task<()>>,
     read: Option<Task<()>>,
     _subscriptions: [Subscription; 3],
@@ -55,10 +59,19 @@ pub struct Documents(Vec<WeakEntity<Document>>);
 impl Global for Documents {}
 
 impl Documents {
-    /// Saves all pending edits: before notes are moved, before an agent reads them, at quit.
+    /// Saves all pending edits: before notes are moved and before an agent reads them.
     pub fn save_all(cx: &mut App) {
+        Self::update_all(cx, Document::save);
+    }
+
+    /// Brings all edits to disk, because the app is quitting.
+    pub fn close_all(cx: &mut App) {
+        Self::update_all(cx, |document, cx| document.close(cx));
+    }
+
+    fn update_all(cx: &mut App, update: impl Fn(&mut Document, &mut Context<Document>)) {
         let documents = mem::take(&mut cx.default_global::<Self>().0);
-        let open = documents.into_iter().filter(|document| document.update(cx, Document::save).is_ok()).collect();
+        let open = documents.into_iter().filter(|document| document.update(cx, &update).is_ok()).collect();
         cx.default_global::<Self>().0 = open;
     }
 }
@@ -91,7 +104,7 @@ impl Document {
                 }
             }),
             // The user can type until the very moment it is closed.
-            cx.on_release(Self::write),
+            cx.on_release(Self::close),
         ];
         let this = cx.weak_entity();
         cx.default_global::<Documents>().0.push(this);
@@ -101,6 +114,7 @@ impl Document {
             sync,
             has_save_failed: false,
             is_locked: false,
+            last_edit: None,
             save: None,
             read: None,
             _subscriptions: subscriptions,
@@ -123,6 +137,9 @@ impl Document {
         let folder = path.parent().map(Path::to_owned).unwrap_or_default();
         self.editor.update(cx, |editor, cx| editor.set_folder(folder, cx));
         self.path = path;
+        // What was read or written at the old path says nothing any more.
+        self.read(cx);
+        self.save(cx);
     }
 
     /// Whether the file is there. A note has AI notes once it has the file for them.
@@ -140,12 +157,22 @@ impl Document {
         }
     }
 
+    pub fn is_being_read(&self) -> bool {
+        self.read.is_some()
+    }
+
+    /// Whether the user is in the middle of writing.
+    pub fn is_being_edited(&self, cx: &App) -> bool {
+        self.last_edit.is_some_and(|edit| cx.background_executor().now() - edit < THINKING_TIME)
+    }
+
     fn text(&self, cx: &mut App) -> String {
         self.editor.update(cx, |editor, _| editor.markdown().to_owned())
     }
 
     fn edited(&mut self, cx: &mut Context<Self>) {
         self.sync.edited();
+        self.last_edit = Some(cx.background_executor().now());
         self.save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
             // It was saved already if it is closed by now.
@@ -156,7 +183,24 @@ impl Document {
     /// Writes pending edits now.
     pub fn save(&mut self, cx: &mut Context<Self>) {
         self.write(cx);
+        if self.read.is_some() {
+            // It may show the file as it was before.
+            self.read(cx);
+        }
         cx.notify();
+    }
+
+    /// Saves for the last time. Nobody will be there to settle a conflict or to try again, so
+    /// edits that can't be saved go into a file of their own.
+    fn close(&mut self, cx: &mut App) {
+        self.write(cx);
+        if !self.sync.is_edited() {
+            return;
+        }
+        match keep_aside(&self.path, &self.text(cx)) {
+            Ok(()) => self.sync.drop_edits(),
+            Err(error) => tracing::error!("the edits of {} are lost: {error}", self.path.display()),
+        }
     }
 
     fn write(&mut self, cx: &mut App) {
@@ -178,7 +222,8 @@ impl Document {
         self.has_save_failed = result.is_err();
     }
 
-    fn read(&mut self, cx: &mut Context<Self>) {
+    /// Shows what the file holds now. A change is noticed by itself, but a little later.
+    pub fn read(&mut self, cx: &mut Context<Self>) {
         let path = self.path.clone();
         let read = disk::read(&cx.entity(), move || read_file(&path), Self::file_read, cx);
         self.read = Some(read);
@@ -222,7 +267,7 @@ impl Document {
 
     /// Settles a conflict: shows the file and drops the edits.
     pub fn take_file(&mut self, cx: &mut Context<Self>) {
-        self.sync.take_file();
+        self.sync.drop_edits();
         self.show_file(cx);
         cx.notify();
     }
@@ -242,16 +287,27 @@ pub fn read_text(path: &Path) -> FileText {
     })
 }
 
-/// Reads a file that may be missing or may not be text.
+/// Reads a file that may be missing or may not be text. Without its folder it isn't missing: the
+/// folder was moved, and we will hear where to.
 fn read_file(path: &Path) -> io::Result<FileText> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(FileText::Text(text)),
         Err(error) => match error.kind() {
-            io::ErrorKind::NotFound => Ok(FileText::Missing),
+            io::ErrorKind::NotFound if path.parent().is_some_and(Path::exists) => Ok(FileText::Missing),
             io::ErrorKind::InvalidData | io::ErrorKind::PermissionDenied => Ok(FileText::Unreadable),
             _ => Err(error),
         },
     }
+}
+
+/// Writes edits of the file at `path` into a new file: among the attached files of a note, where
+/// the user sees it, and otherwise next to the original.
+fn keep_aside(path: &Path, edits: &str) -> io::Result<()> {
+    let folder = path.parent().filter(|folder| folder.exists()).ok_or(io::ErrorKind::NotFound)?;
+    let folder = if NoteFolder::exists_at(folder) { NoteFolder::new(folder).files_dir() } else { folder.to_owned() };
+    fs::create_dir_all(&folder)?;
+    let name = format!("Unsaved edits of {}", FileName::of(path));
+    write_atomically(&folder.join(operations::available_file_name(&folder, &name)), edits)
 }
 
 #[cfg(test)]

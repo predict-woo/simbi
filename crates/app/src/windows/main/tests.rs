@@ -3,6 +3,7 @@ use std::fs;
 use gpui_kit::{AnyWindowHandle, ClipboardItem, Modifiers, TestAppContext, VisualTestContext, point};
 
 use super::*;
+use crate::menus::CloseWindow;
 use crate::testing::TestApp;
 
 /// The app with its main window, used the way a user does.
@@ -99,4 +100,92 @@ fn line_breaks_pasted_into_a_title_become_spaces(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(desk.window, "cmd-v enter");
     desk.app.settle(cx);
     assert_eq!(desk.text("Weekly review"), "");
+}
+
+#[gpui_kit::test]
+fn a_title_that_is_being_typed_counts_however_the_note_is_left(cx: &mut TestAppContext) {
+    let desk = Desk::with_notes(&["Ideas"], cx);
+    let create_note = |cx: &mut TestAppContext| {
+        desk.app.simbi.library.update(cx, |library, cx| library.create_note(None, cx));
+        desk.app.settle(cx);
+    };
+    create_note(cx);
+    cx.simulate_input(desk.window, "Standup");
+    create_note(cx);
+    assert!(desk.app.path("Standup").exists());
+
+    cx.simulate_input(desk.window, "Retro");
+    cx.dispatch_action(desk.window, CloseWindow);
+    desk.app.settle(cx);
+    assert!(desk.app.path("Retro").exists());
+}
+
+#[gpui_kit::test]
+fn a_note_that_is_created_without_a_window_asks_for_its_title(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    cx.update(show_main);
+    app.simbi.library.update(cx, |library, cx| library.create_note(None, cx));
+    app.settle(cx);
+    let window = cx.windows()[0];
+    cx.simulate_input(window, "Standup");
+    cx.simulate_keystrokes(window, "enter");
+    app.settle(cx);
+    assert!(app.path("Standup").exists());
+}
+
+const TRANSCRIPT: &str = "WEBVTT\n\n1\n00:00:00.000 --> 00:00:02.000\n<v Dana>Shall we start?\n";
+
+#[gpui_kit::test]
+fn ai_notes_do_not_interrupt_whoever_is_writing(cx: &mut TestAppContext) {
+    let desk = Desk::with_notes(&["Standup"], cx);
+    let note = NoteFolder::new(desk.app.path("Standup"));
+    fs::write(note.transcript_file(), TRANSCRIPT).unwrap();
+    desk.open("Standup", cx);
+    desk.click_text(cx);
+    cx.simulate_input(desk.window, "one");
+    let jobs = desk.app.simbi.jobs.update(cx, |jobs, cx| jobs.of(&note, cx));
+    jobs.update(cx, |jobs, cx| jobs.write_summary(false, cx));
+    desk.app.settle(cx);
+    cx.simulate_input(desk.window, " two");
+    cx.update(Documents::save_all);
+    assert_eq!(desk.text("Standup").trim_end(), "one two");
+}
+
+#[gpui_kit::test]
+fn commands_arrive_after_the_text_is_replaced_by_the_ai_notes(cx: &mut TestAppContext) {
+    let desk = Desk::with_notes(&["Standup"], cx);
+    let note = NoteFolder::new(desk.app.path("Standup"));
+    fs::write(note.transcript_file(), TRANSCRIPT).unwrap();
+    desk.open("Standup", cx);
+    desk.click_text(cx);
+    let jobs = desk.app.simbi.jobs.update(cx, |jobs, cx| jobs.of(&note, cx));
+    jobs.update(cx, |jobs, cx| jobs.write_summary(false, cx));
+    desk.app.settle(cx);
+    let is_available = |cx: &mut TestAppContext| {
+        desk.window.update(cx, |_, window, cx| window.is_action_available(&ToggleSidebar, cx)).unwrap()
+    };
+    assert!(is_available(cx));
+    // The text is written into what was only a spinner before.
+    fs::write(note.summary_file(), "# Summary").unwrap();
+    desk.app.server.end_turn();
+    desk.app.settle(cx);
+    assert!(is_available(cx));
+    cx.simulate_input(desk.window, "!");
+    cx.update(Documents::save_all);
+    assert!(fs::read_to_string(note.summary_file()).unwrap().contains('!'));
+}
+
+#[gpui_kit::test]
+fn ai_notes_that_are_being_written_cannot_be_edited_in_a_note_that_opens(cx: &mut TestAppContext) {
+    let desk = Desk::with_notes(&["Standup"], cx);
+    let note = NoteFolder::new(desk.app.path("Standup"));
+    fs::write(note.transcript_file(), TRANSCRIPT).unwrap();
+    fs::write(note.summary_file(), "old").unwrap();
+    let jobs = desk.app.simbi.jobs.update(cx, |jobs, cx| jobs.of(&note, cx));
+    jobs.update(cx, |jobs, cx| jobs.write_summary(false, cx));
+    desk.open("Standup", cx);
+    desk.click_text(cx);
+    cx.simulate_input(desk.window, "mine");
+    cx.update(Documents::save_all);
+    assert_eq!(fs::read_to_string(note.summary_file()).unwrap(), "old");
 }

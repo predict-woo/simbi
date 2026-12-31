@@ -109,12 +109,12 @@ fn a_file_that_cannot_be_written_is_reported_and_tried_again(cx: &mut TestAppCon
     page.document.update(cx, |document, cx| document.moved(path.clone(), cx));
     page.edit("new", cx);
     page.document.update(cx, Document::save);
-    assert_eq!(page.trouble(cx), Some(Trouble::Conflict), "the file is not where it was");
-
-    page.document.update(cx, Document::keep_edits);
     assert_eq!(page.trouble(cx), Some(Trouble::SaveFailed));
+
     fs::create_dir(path.parent().unwrap()).unwrap();
     page.document.update(cx, Document::save);
+    assert_eq!(page.trouble(cx), Some(Trouble::Conflict), "the folder is back, but not the file");
+    page.document.update(cx, Document::keep_edits);
     assert_eq!(page.trouble(cx), None);
     assert_eq!(fs::read_to_string(path).unwrap().trim_end(), "new");
 }
@@ -140,4 +140,43 @@ fn an_edit_is_saved_when_the_document_is_closed_right_after_it(cx: &mut TestAppC
     cx.update(|_, _| drop(document));
     cx.run_until_parked();
     assert_eq!(fs::read_to_string(folder.path().join("note.md")).unwrap(), "two");
+}
+
+#[gpui_kit::test]
+fn edits_that_are_still_in_conflict_at_the_end_get_a_file_of_their_own(cx: &mut TestAppContext) {
+    let (page, cx) = Page::open(Some("old"), cx);
+    let aside = |name: &str| fs::read_to_string(page.folder.path().join("files").join(name));
+    page.edit("mine", cx);
+    page.write("theirs", cx);
+    assert_eq!(page.trouble(cx), Some(Trouble::Conflict));
+    // Once at quit, and once more when it is let go of.
+    cx.update(|_, cx| Documents::close_all(cx));
+    drop(page.document);
+    cx.update(|_, _| {});
+    assert_eq!(fs::read_to_string(page.folder.path().join("note.md")).unwrap(), "theirs");
+    assert_eq!(aside("Unsaved edits of note.md").unwrap(), "mine");
+    assert!(aside("Unsaved edits of note 2.md").is_err());
+}
+
+#[gpui_kit::test]
+fn a_document_whose_folder_moves_away_keeps_its_text_and_its_edits(cx: &mut TestAppContext) {
+    let (page, cx) = Page::open(Some("important"), cx);
+    let (old, new) = (page.folder.path().join("old"), page.folder.path().join("new"));
+    fs::create_dir(&old).unwrap();
+    fs::rename(page.folder.path().join("note.md"), old.join("note.md")).unwrap();
+    page.document.update(cx, |document, cx| document.moved(old.join("note.md"), cx));
+    cx.run_until_parked();
+
+    fs::rename(&old, &new).unwrap();
+    page.disk.update(cx, |_, cx| cx.emit(Changes::Everything));
+    cx.run_until_parked();
+    assert_eq!(page.text(cx).trim_end(), "important");
+    page.edit("important, and more", cx);
+    cx.update(|_, cx| Documents::save_all(cx));
+    assert_eq!(page.trouble(cx), Some(Trouble::SaveFailed));
+
+    page.document.update(cx, |document, cx| document.moved(new.join("note.md"), cx));
+    cx.run_until_parked();
+    assert_eq!(page.trouble(cx), None);
+    assert_eq!(fs::read_to_string(new.join("note.md")).unwrap().trim_end(), "important, and more");
 }

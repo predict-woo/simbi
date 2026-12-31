@@ -67,14 +67,14 @@ impl TextFile {
 }
 
 impl Render for TextFile {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let trouble = trouble_banner(&self.document, cx).map(|banner| div().p_3().child(banner));
         let hint = self
             .hint
             .clone()
             .map(|hint| div().px_3().py_2().text_xs().text_color(cx.theme().muted_foreground).child(hint));
         let editor = div().flex_1().min_h_0().child(self.document.read(cx).editor().clone());
-        frame("text", cx)
+        frame("text", window, cx)
             .child(title_bar(self.title.clone(), cx))
             .child(sheet(div().size_full().flex().flex_col().children(trouble).child(editor).children(hint), cx))
     }

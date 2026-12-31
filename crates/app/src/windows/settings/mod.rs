@@ -43,7 +43,7 @@ impl SettingsWindow {
 }
 
 impl Render for SettingsWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_unreadable = Simbi::global(cx).settings.read(cx).is_unreadable();
         let trouble = is_unreadable.then(|| {
             div().px_4().pb_2().child(Banner::new(
@@ -57,7 +57,7 @@ impl Render for SettingsWindow {
             .page(general::page(cx))
             .page(recording::page(cx))
             .page(codex::page(cx));
-        frame("settings", cx)
+        frame("settings", window, cx)
             .child(title_bar("Settings", cx))
             .children(trouble)
             .child(div().flex_1().min_h_0().child(pages))

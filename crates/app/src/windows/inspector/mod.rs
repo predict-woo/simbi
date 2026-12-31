@@ -183,7 +183,7 @@ fn list<E: IntoElement>(
 }
 
 impl Render for Inspector {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = format!("Pipeline inspector: {}", self.note.name());
         let is_empty = self.timeline.latest.samples == 0;
         let content = if is_empty {
@@ -211,6 +211,6 @@ impl Render for Inspector {
                         .child(self.render_log(cx)),
                 )
         };
-        frame("inspector", cx).child(title_bar(title, cx)).child(sheet(content, cx))
+        frame("inspector", window, cx).child(title_bar(title, cx)).child(sheet(content, cx))
     }
 }

@@ -15,9 +15,9 @@ use std::path::PathBuf;
 
 use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
 use gpui_kit::{
-    AnyWindowHandle, App, Bounds, Div, Entity, FontWeight, Global, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, SharedString, Size, Stateful, Styled as _, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, div,
+    AnyWindowHandle, App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, Global, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, Size, Stateful, Styled as _, Subscription,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div,
 };
 
 use simbi_core::Home;
@@ -178,8 +178,27 @@ fn open<V: Render>(
     .detach();
 }
 
+/// Has the focus of a window while nothing else in it does. Commands go to what has the focus,
+/// and from there outwards, so without any they would not arrive at all.
+struct Fallback {
+    focus: FocusHandle,
+    _subscription: Subscription,
+}
+
+impl Fallback {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        if window.focused(cx).is_none() {
+            window.focus(&focus, cx);
+        }
+        let subscription = cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx));
+        Self { focus, _subscription: subscription }
+    }
+}
+
 /// The outermost element of every window, with the commands every window has.
-fn frame(id: &'static str, cx: &App) -> Stateful<Div> {
+fn frame(id: &'static str, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let fallback = window.use_keyed_state("fallback", cx, Fallback::new).read(cx).focus.clone();
     let theme = cx.theme();
     div()
         .id(id)
@@ -194,6 +213,8 @@ fn frame(id: &'static str, cx: &App) -> Stateful<Div> {
         })
         .on_action(|_: &Minimize, window, _| window.minimize_window())
         .on_action(|_: &Zoom, window, _| window.zoom_window())
+        // Without a size, so that no click ends up here.
+        .child(div().track_focus(&fallback))
 }
 
 /// The title of a window other than the main one.

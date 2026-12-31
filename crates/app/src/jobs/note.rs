@@ -35,6 +35,13 @@ pub enum NoteJobsEvent {
 
 impl EventEmitter<NoteJobsEvent> for NoteJobs {}
 
+/// What was going on in a note and doesn't pick itself up again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unfinished {
+    Recording,
+    AiNotes,
+}
+
 impl NoteJobs {
     pub fn new(note: NoteFolder, context: JobContext, cx: &mut Context<Self>) -> Self {
         let transcriber = cx.new(|cx| Transcriber::new(note.clone(), &context.sound, cx));
@@ -126,6 +133,23 @@ impl NoteJobs {
         }
     }
 
+    pub fn unfinished(&self, cx: &App) -> Option<Unfinished> {
+        if self.recorder.read(cx).is_active() {
+            // The AI notes follow by themselves.
+            Some(Unfinished::Recording)
+        } else {
+            self.summary.read(cx).is_writing().then_some(Unfinished::AiNotes)
+        }
+    }
+
+    /// Goes on with what the jobs before these had to break off.
+    pub fn resume(&mut self, unfinished: Unfinished, cx: &mut Context<Self>) {
+        match unfinished {
+            Unfinished::Recording => self.recorder.update(cx, Recorder::start),
+            Unfinished::AiNotes => self.write_summary(false, cx),
+        }
+    }
+
     fn sound_changed(&mut self, cx: &mut Context<Self>) {
         if self.is_listening(cx) {
             // The title may no longer fit in the end.
@@ -136,7 +160,9 @@ impl NoteJobs {
 
     fn changed(&mut self, cx: &mut Context<Self>) {
         cx.notify();
+        // Renaming moves the folder that all of them work in.
         if self.titler.read(cx).has_title()
+            && !self.recorder.read(cx).is_fixing()
             && self.reason_to_stay(cx).is_none()
             && let Some(title) = self.titler.update(cx, |titler, _| titler.take_title())
         {

@@ -17,12 +17,11 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Subscription};
 use simbi_codex::Jobs as Agents;
 use simbi_core::NoteFolder;
-use simbi_recording::recording::Recording;
-use simbi_recording::transcription::Transcription;
+use simbi_core::tree::FileId;
 
 pub use files::{AttachedFile, FileState, Files};
 pub use importer::Importer;
-pub use note::{NoteJobs, NoteJobsEvent};
+pub use note::{NoteJobs, NoteJobsEvent, Unfinished};
 pub use recorder::{Recorder, RecorderFailure, RecorderState};
 pub use summary::{Summary, SummaryState};
 
@@ -49,6 +48,8 @@ pub struct Jobs {
 }
 
 struct Running {
+    /// Finds the note again when someone else moves it.
+    id: Option<FileId>,
     jobs: Entity<NoteJobs>,
     _subscriptions: [Subscription; 2],
 }
@@ -81,7 +82,10 @@ impl Jobs {
             }
         });
         let changes = cx.observe(&jobs, |_, _, cx| cx.notify());
-        self.notes.insert(path, Running { jobs: jobs.clone(), _subscriptions: [titles, changes] });
+        self.notes.insert(
+            path,
+            Running { id: FileId::of(note.path()), jobs: jobs.clone(), _subscriptions: [titles, changes] },
+        );
         jobs
     }
 
@@ -95,31 +99,26 @@ impl Jobs {
         self.inside(folder).find_map(|jobs| jobs.read(cx).reason_to_stay(cx))
     }
 
-    /// Lets go of the notes in `folder`, so that it can be moved. Once the future is ready,
-    /// nothing writes into them any more. Asking for a note again starts new jobs.
-    pub fn retire(&mut self, folder: &Path, cx: &App) -> impl Future<Output = ()> + use<> {
-        let transcriptions: Vec<Transcription> =
-            self.inside(folder).map(|jobs| jobs.read(cx).transcriber().read(cx).transcription().clone()).collect();
-        self.notes.retain(|note, _| !note.starts_with(folder));
-        async move {
-            for transcription in transcriptions {
-                transcription.retire().await;
-            }
-        }
+    /// The notes that have jobs, and what to find them by.
+    pub fn places(&self) -> impl Iterator<Item = (&Path, Option<FileId>)> {
+        self.notes.iter().map(|(note, running)| (note.as_path(), running.id))
     }
 
-    /// Ends every recording. The future is ready when all sound is on disk.
-    pub fn stop_recordings(&self, cx: &mut App) -> impl Future<Output = ()> + use<> {
-        let recorders: Vec<_> = self.notes.values().map(|note| note.jobs.read(cx).recorder().clone()).collect();
-        let recordings: Vec<Recording> = recorders
-            .iter()
-            .filter_map(|recorder| recorder.update(cx, |recorder, _| recorder.take_recording()))
-            .collect();
+    /// What would be cut off if the note at this path were retired now.
+    pub fn unfinished(&self, note: &Path, cx: &App) -> Option<Unfinished> {
+        self.notes.get(note)?.jobs.read(cx).unfinished(cx)
+    }
+
+    /// Lets go of the notes in `folder`: before it is moved, and at quit. Recordings end. Once
+    /// the future is ready, all sound is on disk and nothing writes into the notes any more.
+    /// Asking for a note again starts new jobs.
+    pub fn retire(&mut self, folder: &Path, cx: &App) -> impl Future<Output = ()> + use<> {
+        let retired: Vec<_> =
+            self.inside(folder).map(|jobs| jobs.read(cx).transcriber().read(cx).transcription().retire()).collect();
+        self.notes.retain(|note, _| !note.starts_with(folder));
         async move {
-            for recording in recordings {
-                if let Err(error) = recording.stop().await {
-                    tracing::error!("the last recording failed: {error}");
-                }
+            for retired in retired {
+                retired.await;
             }
         }
     }

@@ -29,19 +29,20 @@ use tokio::time::timeout;
 
 use app::{Foundation, Simbi};
 use documents::Documents;
+use library::Library;
 
 /// How long quitting may take.
 const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Brings edits and running recordings to disk. The app is gone right after this.
 fn finish_everything(cx: &mut App) {
-    Documents::save_all(cx);
+    Documents::close_all(cx);
     // Quitting during the setup leaves nothing to finish.
     let Some(simbi) = cx.try_global::<Simbi>() else { return };
-    let recordings = simbi.jobs.clone().update(cx, |jobs, cx| jobs.stop_recordings(cx));
+    let finished = simbi.library.clone().update(cx, Library::finish);
     // Whatever is missing then is recovered with the next launch.
-    if Handle::current().block_on(async { timeout(PATIENCE, recordings).await }).is_err() {
-        tracing::error!("a recording took too long to stop");
+    if Handle::current().block_on(async { timeout(PATIENCE, finished).await }).is_err() {
+        tracing::error!("a note took too long to let go of");
     }
 }
 

@@ -183,9 +183,15 @@ impl Transcription {
     /// Leaves the note's folder alone, so that it can be renamed, moved or deleted. A
     /// recording and an import end first. Returns when nothing touches the folder any
     /// more. Open the note again at its new place.
-    pub async fn retire(&self) {
-        // An error means that it is retired already.
-        _ = self.ask(Command::Retire).await;
+    ///
+    /// All of that also happens if nobody waits for it.
+    pub fn retire(&self) -> impl Future<Output = ()> + use<> {
+        let (done, retired) = oneshot::channel();
+        self.send(Command::Retire(done));
+        async move {
+            // An error means that it is retired already.
+            _ = retired.await;
+        }
     }
 
     /// Every event of every cue, until the work that is going on is over and written.
