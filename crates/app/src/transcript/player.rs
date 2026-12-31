@@ -221,3 +221,50 @@ impl Player {
         self.position = Duration::ZERO;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+    use simbi_audio::webm::write_clip;
+
+    use super::*;
+    use crate::testing::TestApp;
+
+    fn player(app: &TestApp, file: PathBuf, cx: &mut TestAppContext) -> Entity<Player> {
+        let player = cx.new(|cx| Player::new(file, &app.simbi.disk, cx));
+        app.settle(cx);
+        player
+    }
+
+    #[gpui_kit::test]
+    fn a_damaged_recording_is_reported_until_there_is_a_good_one(cx: &mut TestAppContext) {
+        let app = TestApp::start(cx);
+        let file = app.path("audio.webm");
+        fs::write(&file, "not a recording").unwrap();
+        let player = player(&app, file.clone(), cx);
+        player.update(cx, Player::toggle);
+        app.settle(cx);
+        assert!(player.read_with(cx, |player, _| player.failure().is_some() && !player.is_playing()));
+
+        write_clip(&file, &[0.; 32_000]).unwrap();
+        app.disk_changed(cx);
+        player.read_with(cx, |player, _| {
+            assert_eq!((player.failure(), player.duration()), (None, Some(Duration::from_secs(2))));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn nothing_is_played_while_the_recording_grows(cx: &mut TestAppContext) {
+        let app = TestApp::start(cx);
+        let file = app.path("audio.webm");
+        write_clip(&file, &[0.; 32_000]).unwrap();
+        let player = player(&app, file, cx);
+        player.update(cx, |player, cx| player.seek(Duration::from_secs(1), cx));
+        assert_eq!(player.read_with(cx, |player, _| player.position()), Duration::from_secs(1));
+        player.update(cx, |player, cx| player.set_busy(true, cx));
+        assert!(player.read_with(cx, |player, _| !player.is_available() && player.has_audio()));
+        player.update(cx, |player, cx| player.set_busy(false, cx));
+        app.settle(cx);
+        assert!(player.read_with(cx, |player, _| player.is_available() && player.duration().is_some()));
+    }
+}

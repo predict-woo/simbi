@@ -1,11 +1,13 @@
 use std::fs;
+use std::path::Path;
 use std::time::Duration;
 
 use gpui_kit::{Entity, TestAppContext};
-use simbi_audio::duration_of;
 use simbi_audio::webm::AudioFile;
+use simbi_audio::{SAMPLE_RATE, duration_of};
 use simbi_codex::ServerEvent;
 use simbi_core::{NoteFolder, NoteState, Transcript};
+use simbi_recording::import::ImportStage;
 
 use super::*;
 use crate::library::Library;
@@ -264,4 +266,59 @@ fn a_note_gets_its_title_only_once_its_transcript_is_corrected(cx: &mut TestAppC
     app.server.send(&ServerEvent::TurnEnded { thread, turn: Some("turn-1".into()), failure: None });
     app.wait(Duration::from_secs(1), cx);
     assert!(app.path("Weekly Sync").exists());
+}
+
+/// Eight seconds of silence, in which the scripted models hear someone talk.
+fn write_wav(path: &Path) {
+    const SAMPLES: u32 = 8 * SAMPLE_RATE;
+    let mut file = Vec::new();
+    file.extend(b"RIFF");
+    file.extend((36 + 2 * SAMPLES).to_le_bytes());
+    file.extend(b"WAVEfmt ");
+    file.extend(16_u32.to_le_bytes());
+    // Whole numbers, one channel.
+    file.extend([1_u16, 1].map(u16::to_le_bytes).concat());
+    file.extend([SAMPLE_RATE, 2 * SAMPLE_RATE].map(u32::to_le_bytes).concat());
+    file.extend([2_u16, 16].map(u16::to_le_bytes).concat());
+    file.extend(b"data");
+    file.extend((2 * SAMPLES).to_le_bytes());
+    file.resize(file.len() + 2 * SAMPLES as usize, 0);
+    fs::write(path, file).unwrap();
+}
+
+#[gpui_kit::test]
+fn an_imported_file_waits_for_the_recording_and_follows_it(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    // The fixer has nothing to correct, neither in the recording nor in the file.
+    (0..8).for_each(|_| app.server.end_next_turn(None));
+    let recorder = app.record("Standup", cx);
+    let (note, jobs) = (NoteFolder::new(app.path("Standup")), app.jobs_of("Standup", cx));
+    let importer = jobs.read_with(cx, |jobs, _| jobs.importer().clone());
+    let file = app.path("call.wav");
+    write_wav(&file);
+
+    importer.update(cx, |importer, cx| importer.start(&file, cx));
+    app.wait(Duration::from_secs(1), cx);
+    let is_waiting = |importer: &Importer| matches!(importer.current().unwrap().stage, ImportStage::Waiting);
+    assert!(importer.read_with(cx, |importer, _| is_waiting(importer)));
+    assert!(is_recording(&recorder, cx));
+
+    recorder.update(cx, Recorder::stop);
+    app.wait(Duration::from_secs(10), cx);
+    assert!(!importer.read_with(cx, |importer, _| importer.is_active()));
+    assert_eq!(texts(&note), ["Hello", "Hello"]);
+    assert!(recorded(&note) > Duration::from_secs(15));
+}
+
+#[gpui_kit::test]
+fn a_file_without_sound_is_not_imported_and_says_so(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    let note = app.add_note("Standup", cx);
+    let importer = app.jobs_of("Standup", cx).read_with(cx, |jobs, _| jobs.importer().clone());
+    let file = app.path("call.mp3");
+    fs::write(&file, "not a recording").unwrap();
+    importer.update(cx, |importer, cx| importer.start(&file, cx));
+    app.wait(Duration::from_secs(1), cx);
+    assert!(importer.read_with(cx, |importer, _| !importer.is_active() && importer.failure().is_some()));
+    assert!(!note.audio_file().exists());
 }
