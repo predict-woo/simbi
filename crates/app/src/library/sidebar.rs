@@ -1,12 +1,14 @@
 //! The list of notes at the window's left side.
 
+mod editing;
+
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::input::{Escape, Input};
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -17,6 +19,8 @@ use gpui_kit::{
     uniform_list,
 };
 use simbi_core::tree::FileId;
+
+use editing::Renaming;
 
 use super::dragging::{DragPreview, DraggedItem, DropTarget, Hover, Mark, drop_target};
 use super::rows::{Row, RowKind, folders_around, rows};
@@ -64,12 +68,6 @@ pub struct Sidebar {
     drop: Option<DropTarget>,
     scroll: UniformListScrollHandle,
     _subscriptions: [Subscription; 2],
-}
-
-struct Renaming {
-    path: PathBuf,
-    name: Entity<InputState>,
-    _subscription: Subscription,
 }
 
 impl Focusable for Sidebar {
@@ -185,102 +183,6 @@ impl Sidebar {
             RowKind::File if event.click_count() == 2 => cx.open_with_system(&row.path),
             RowKind::Note | RowKind::File => self.go_to(index, cx),
         }
-    }
-}
-
-/// Creating, renaming and trashing.
-impl Sidebar {
-    fn create_note(&mut self, folder: Option<&Path>, cx: &mut Context<Self>) {
-        self.library.update(cx, |library, cx| library.create_note(folder, cx));
-    }
-
-    /// Creates a folder in `folder`, or next to the open item, and asks for its name.
-    pub fn create_folder(&mut self, folder: Option<&Path>, window: &mut Window, cx: &mut Context<Self>) {
-        let created = self.library.update(cx, |library, cx| library.create_folder(folder, cx));
-        if let Some(path) = created {
-            self.show(Some(path.clone()), cx);
-            self.start_renaming(path, window, cx);
-        }
-    }
-
-    fn rename(&mut self, _: &Rename, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(path) = self.cursor.clone() {
-            self.start_renaming(path, window, cx);
-        }
-    }
-
-    fn start_renaming(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(row) = self.rows.iter().find(|row| row.path == path) else { return };
-        let name = row.name.clone();
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
-        input.update(cx, |input, cx| {
-            input.focus(window, cx);
-            input.select_all(window, cx);
-        });
-        let subscription = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
-            InputEvent::PressEnter { .. } => {
-                this.finish_renaming(cx);
-                window.focus(&this.focus, cx);
-            }
-            InputEvent::Blur => this.finish_renaming(cx),
-            InputEvent::Change | InputEvent::Focus => {}
-        });
-        self.renaming = Some(Renaming { path, name: input, _subscription: subscription });
-        cx.notify();
-    }
-
-    fn finish_renaming(&mut self, cx: &mut Context<Self>) {
-        let Some(renaming) = self.renaming.take() else { return };
-        let name = renaming.name.read(cx).value();
-        self.library.update(cx, |library, cx| library.rename(&renaming.path, &name, cx));
-        cx.notify();
-    }
-
-    fn cancel_renaming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.renaming = None;
-        window.focus(&self.focus, cx);
-        cx.notify();
-    }
-
-    fn trash(&mut self, _: &Trash, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(path) = self.cursor.clone() {
-            self.library.update(cx, |library, cx| library.trash(&path, cx));
-        }
-    }
-
-    /// The menu for the item under the pointer, or for the notes folder itself.
-    fn menu(sidebar: &Entity<Self>, row: Option<&Row>, menu: PopupMenu, window: &Window) -> PopupMenu {
-        let path = row.map(|row| row.path.clone());
-        let item = |label: &'static str, action: fn(&mut Self, Option<&Path>, &mut Window, &mut Context<Self>)| {
-            let path = path.clone();
-            PopupMenuItem::new(label).on_click(
-                window.listener_for(sidebar, move |this, _, window, cx| action(this, path.as_deref(), window, cx)),
-            )
-        };
-        let holds_items = row.is_none_or(|row| matches!(row.kind, RowKind::Folder { .. }));
-        menu.when(holds_items, |menu| {
-            menu.item(item("New note", |this, path, _, cx| this.create_note(path, cx)))
-                .item(item("New folder", Self::create_folder))
-        })
-        .when(holds_items && row.is_some(), PopupMenu::separator)
-        .when(row.is_some(), |menu| {
-            menu.item(item("Rename", |this, path, window, cx| {
-                if let Some(path) = path {
-                    this.start_renaming(path.to_owned(), window, cx);
-                }
-            }))
-            .item(item("Reveal in Finder", |_, path, _, cx| {
-                if let Some(path) = path {
-                    cx.reveal_path(path);
-                }
-            }))
-            .separator()
-            .item(item("Move to Trash", |this, path, _, cx| {
-                if let Some(path) = path {
-                    this.library.update(cx, |library, cx| library.trash(path, cx));
-                }
-            }))
-        })
     }
 }
 
