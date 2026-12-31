@@ -25,19 +25,21 @@ pub struct Draft {
 }
 
 impl Draft {
-    /// Stores the choice of folder, sets the folder up and adds the models to its
-    /// settings. Call [`mark_completed`] once this has worked.
+    /// Sets the folder up, adds the models to its settings and stores the choice of folder.
+    /// Call [`mark_completed`] once this has worked.
     pub fn apply(&self, defaults: &Defaults) -> Result<Home, FileError> {
-        Home::choose_root(&self.root, defaults);
         let home = Home::new(&self.root);
         home.bootstrap()?;
-        Settings { models: self.models.clone(), ..Settings::current(&home) }.save(&home)?;
+        Settings::update(&home, |settings| settings.models = self.models.clone())?;
+        Home::choose_root(&self.root, defaults);
         Ok(home)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
     use crate::testing::TemporaryDefaults;
 
@@ -70,5 +72,19 @@ mod tests {
         assert_eq!(Home::custom_root(&defaults), Some(draft.root.clone()));
         let saved = Settings::load(&home).unwrap();
         assert_eq!(saved, Some(Settings { models: draft.models, ..Settings::default() }));
+    }
+    #[test]
+    fn settings_that_cannot_be_read_are_left_alone() {
+        let defaults = TemporaryDefaults::new();
+        let folder = tempfile::tempdir().unwrap();
+        let home = Home::new(folder.path());
+        home.bootstrap().unwrap();
+        fs::write(home.settings_file(), "{ \"fixerModel\": \"mine\", }").unwrap();
+        let draft = Draft { root: folder.path().into(), models: ModelChoices::default() };
+
+        draft.apply(&defaults).unwrap_err();
+
+        assert!(fs::read_to_string(home.settings_file()).unwrap().contains("mine"));
+        assert_eq!(Home::custom_root(&defaults), None);
     }
 }

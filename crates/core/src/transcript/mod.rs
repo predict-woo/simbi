@@ -16,7 +16,7 @@ use std::{fs, io};
 
 use crate::WallClock;
 
-pub use parse::ParseError;
+pub use parse::{ParseError, is_newline};
 pub use write::{header, split_voice, voice, voice_tag};
 
 /// A parsed transcript. Parse one from text with [`str::parse`].

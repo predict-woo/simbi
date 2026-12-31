@@ -1,5 +1,7 @@
+use std::ffi::CString;
 use std::fs::{self, Permissions};
 use std::io::{self, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -38,6 +40,26 @@ pub fn write_atomically(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<(
     Ok(())
 }
 
+/// Renames an item, unless there is something at `to` already
+/// ([`AlreadyExists`](io::ErrorKind::AlreadyExists)).
+pub(crate) fn rename_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
+    let [from_c, to_c] = [from, to].map(|path| CString::new(path.as_os_str().as_bytes()));
+    // SAFETY: both are strings that end with a zero, and live until the call returns.
+    let result = unsafe { libc::renamex_np(from_c?.as_ptr(), to_c?.as_ptr(), libc::RENAME_EXCL) };
+    if result == 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() != Some(libc::ENOTSUP) {
+        return Err(error);
+    }
+    // Some network and USB drives can't do it in one step.
+    if fs::symlink_metadata(to).is_ok() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    fs::rename(from, to)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -58,6 +80,19 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "new");
         assert_eq!(mode(&path), 0o640);
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1, "no temporary file is left");
+    }
+
+    #[test]
+    fn a_rename_never_replaces_anything() {
+        let folder = tempfile::tempdir().unwrap();
+        let [from, taken, free] = ["from", "taken", "free"].map(|name| folder.path().join(name));
+        fs::write(&from, "new").unwrap();
+        fs::write(&taken, "old").unwrap();
+        assert_eq!(rename_without_replacing(&from, &taken).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&taken).unwrap(), "old");
+        rename_without_replacing(&from, &free).unwrap();
+        assert_eq!(fs::read_to_string(&free).unwrap(), "new");
+        assert!(!from.exists());
     }
 
     #[test]

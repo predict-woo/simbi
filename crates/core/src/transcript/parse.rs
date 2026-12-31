@@ -91,8 +91,8 @@ pub(super) fn number(digits: &str) -> Option<u64> {
     all_digits.then(|| digits.parse::<u32>().ok())?.map(u64::from)
 }
 
-/// The line breaks of Unicode, not only of WebVTT.
-fn is_newline(c: char) -> bool {
+/// Whether `c` ends a line. The line breaks of Unicode, not only of WebVTT.
+pub fn is_newline(c: char) -> bool {
     matches!(c, '\n'..='\r' | '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 

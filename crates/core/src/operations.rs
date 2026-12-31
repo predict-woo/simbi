@@ -1,6 +1,6 @@
 //! Creating, renaming and trashing notes and folders, and the names they can have.
 
-use std::io;
+use std::io::{self, ErrorKind};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::{fs, iter};
@@ -8,6 +8,7 @@ use std::{fs, iter};
 use objc2::rc::Retained;
 use objc2_foundation::{NSError, NSFileManager, NSURL};
 
+use crate::file::rename_without_replacing;
 use crate::{FileName, NoteFolder, SidebarOrder};
 
 #[derive(Debug, thiserror::Error)]
@@ -51,11 +52,16 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<PathBuf> {
 pub fn rename(path: &Path, new_name: &str) -> Result<PathBuf> {
     let destination = path.with_file_name(new_name);
     // Changing only upper and lower case finds the item itself there.
-    if is_taken(&destination) && !is_same_item(path, &destination) {
-        return Err(OperationError::AlreadyExists(destination));
+    let renamed = if is_same_item(path, &destination) {
+        fs::rename(path, &destination)
+    } else {
+        rename_without_replacing(path, &destination)
+    };
+    match renamed {
+        Ok(()) => Ok(destination),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Err(OperationError::AlreadyExists(destination)),
+        Err(error) => Err(error.into()),
     }
-    fs::rename(path, &destination)?;
-    Ok(destination)
 }
 
 pub fn trash(path: &Path) -> Result<()> {
@@ -72,7 +78,14 @@ pub fn attach(note: &NoteFolder, source: &Path) -> Result<()> {
     let hidden = tempfile::Builder::new().prefix(".").tempdir_in(&folder)?;
     let partial = hidden.path().join(name.as_str());
     NSFileManager::defaultManager().copyItemAtURL_toURL_error(&*url(source)?, &*url(&partial)?)?;
-    Ok(fs::rename(&partial, folder.join(available_file_name(&folder, name.as_str())))?)
+    loop {
+        let destination = folder.join(available_file_name(&folder, name.as_str()));
+        match rename_without_replacing(&partial, &destination) {
+            // Another file has just got the name.
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            renamed => return Ok(renamed?),
+        }
+    }
 }
 
 fn url(path: &Path) -> io::Result<Retained<NSURL>> {
@@ -196,6 +209,20 @@ mod tests {
         assert_eq!(names, ["plan 2.pdf", "plan.pdf", "slides.key"]);
         assert_eq!(fs::read_to_string(note.files_dir().join("slides.key/data")).unwrap(), "slides");
         assert!(file.exists());
+    }
+
+    #[test]
+    fn files_that_are_attached_at_once_all_get_a_name() {
+        let root = tempfile::tempdir().unwrap();
+        let note = create_note(root.path(), "Standup").unwrap();
+        let file = root.path().join("plan.pdf");
+        fs::write(&file, "plan").unwrap();
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| (0..10).for_each(|_| attach(&note, &file).unwrap()));
+            }
+        });
+        assert_eq!(names_in(&note.files_dir()).len(), 80);
     }
 
     #[test]
