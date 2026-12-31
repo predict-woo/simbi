@@ -1,5 +1,6 @@
 use serde::Deserialize;
 use serde_json::json;
+use simbi_core::ModelChoice;
 
 use crate::app_server::AppServer;
 
@@ -39,6 +40,28 @@ impl AppServer {
 pub fn efforts_for<'a>(chosen: Option<&str>, models: &'a [Model]) -> &'a [Effort] {
     let model = models.iter().find(|model| chosen.map_or(model.is_default, |chosen| model.id == chosen));
     model.map_or(&[], |model| &model.efforts)
+}
+
+/// What agents start out with on the user's plan, such as "plus": good enough for the job
+/// without using the plan up. `None` when the account doesn't have that model, because every
+/// agent would fail with it.
+pub fn suggested_choice(plan: Option<&str>, models: &[Model]) -> Option<ModelChoice> {
+    let (model, effort) = match plan.map(str::to_lowercase).as_deref() {
+        Some(
+            "prolite"
+            | "pro"
+            | "self_serve_business_usage_based"
+            | "ent26"
+            | "enterprise_cbp_automation"
+            | "enterprise_cbp_usage_based",
+        ) => ("gpt-6-sol", "high"),
+        Some("plus" | "team" | "self_serve_business_prolite" | "business" | "enterprise" | "edu") => {
+            ("gpt-6-luna", "high")
+        }
+        _ => ("gpt-6-luna", "medium"),
+    };
+    let is_offered = models.iter().any(|offered| offered.id == model);
+    is_offered.then(|| ModelChoice { model: Some(model.into()), effort: Some(effort.into()) })
 }
 
 /// Codex has sent this list in several shapes. All of them are understood, because

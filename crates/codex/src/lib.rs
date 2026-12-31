@@ -35,7 +35,7 @@ pub use app_server::{AppServer, AppServerError, ServerEvent, ThreadHold};
 pub use fixer::{FixerHandle, FixerPass, FixerStatus, TranscriptFixer};
 pub use installation::Installation;
 pub use jobs::{ConversionTurn, JobError, Jobs, follow_conversion};
-pub use models::{Effort, Model, efforts_for};
+pub use models::{Effort, Model, efforts_for, suggested_choice};
 pub use setup::SetupState;
 pub use terminal::TerminalLaunch;
 pub use transcription::{TranscriptionClient, TranscriptionError};

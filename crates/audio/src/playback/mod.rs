@@ -67,6 +67,11 @@ impl Playback {
         Ok(Self { file, engine: Arc::new(engine), progress, feeder: None })
     }
 
+    /// Plays without a sound from here on, for tests on a Mac that someone sits at.
+    pub fn mute(&mut self) {
+        self.engine.mute();
+    }
+
     pub fn duration(&self) -> Duration {
         duration_of(self.file.end())
     }

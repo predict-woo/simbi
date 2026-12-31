@@ -1,4 +1,5 @@
 use std::env;
+use std::path::PathBuf;
 
 /// The environment variables that change how a launch behaves, for development. They
 /// are read once, at launch; an unset or unknown value means "off".
@@ -9,6 +10,11 @@ pub struct Flags {
     /// `SIMBI_NO_SPARKLE`, with any value: don't start the updater. When its check
     /// fails it shows an alert that blocks the whole app.
     pub no_sparkle: bool,
+    /// `SIMBI_CAPTURE_FILE`: an audio file that recordings hear instead of the
+    /// microphone and the system.
+    pub capture_file: Option<PathBuf>,
+    /// `SIMBI_MUTE`, with any value: recordings play without a sound.
+    pub mute: bool,
 }
 
 /// Design review: rare states show without recording, playing or storing anything.
@@ -54,7 +60,12 @@ impl Flags {
                 _ => None,
             },
         });
-        Self { preview, no_sparkle: variable("SIMBI_NO_SPARKLE").is_some() }
+        Self {
+            preview,
+            no_sparkle: variable("SIMBI_NO_SPARKLE").is_some(),
+            capture_file: variable("SIMBI_CAPTURE_FILE").map(PathBuf::from),
+            mute: variable("SIMBI_MUTE").is_some(),
+        }
     }
 }
 
@@ -83,7 +94,13 @@ mod tests {
     }
 
     #[test]
-    fn any_value_turns_sparkle_off() {
+    fn a_file_can_stand_in_for_the_microphone() {
+        assert_eq!(read(&[("SIMBI_CAPTURE_FILE", "/tmp/talk.wav")]).capture_file, Some("/tmp/talk.wav".into()));
+    }
+
+    #[test]
+    fn any_value_turns_sparkle_and_the_sound_off() {
         assert!(read(&[("SIMBI_NO_SPARKLE", "")]).no_sparkle);
+        assert!(read(&[("SIMBI_MUTE", "")]).mute);
     }
 }

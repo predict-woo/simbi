@@ -57,6 +57,18 @@ fn a_recording_is_heard_from_the_middle_to_its_end() {
 }
 
 #[test]
+fn muted_it_plays_on_without_a_sound() {
+    let mut silent = silent(|path| write_clip(path, &tone(3.0)).unwrap());
+    let playback = &mut silent.playback;
+    playback.mute();
+    playback.play_from(Duration::ZERO).unwrap();
+    render_until(playback, |sound| {
+        assert_eq!(loudness(sound), 0.0);
+        playback.position() > Duration::from_secs(1)
+    });
+}
+
+#[test]
 fn a_pause_keeps_the_position() {
     let mut silent = silent(|path| write_clip(path, &tone(3.0)).unwrap());
     let playback = &mut silent.playback;

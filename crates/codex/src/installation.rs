@@ -40,10 +40,13 @@ impl Installation {
     /// Where "Get ChatGPT" sends the user.
     pub const DOWNLOAD_URL: &str = "https://chatgpt.com/download";
 
-    /// `/Applications/ChatGPT.app` and `~/.codex`.
+    /// `/Applications/ChatGPT.app`, and `~/.codex` unless `CODEX_HOME` says otherwise, as
+    /// Codex itself does it.
     pub fn standard() -> Self {
-        let user_folder = env::home_dir().expect("every macOS user has a home folder");
-        Self::new("/Applications/ChatGPT.app", user_folder.join(".codex"))
+        let codex_home = env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| env::home_dir().expect("every macOS user has a home folder").join(".codex"));
+        Self::new("/Applications/ChatGPT.app", codex_home)
     }
 
     pub fn new(app: impl Into<PathBuf>, codex_home: impl Into<PathBuf>) -> Self {

@@ -79,6 +79,11 @@ impl Engine {
         Ok(Self { engine, player, format, heard, configuration_observer })
     }
 
+    pub(super) fn mute(&self) {
+        // SAFETY: no conditions.
+        unsafe { self.engine.mainMixerNode().setOutputVolume(0.0) };
+    }
+
     /// Opens the output device.
     pub(super) fn start(&self) -> Result<(), PlaybackError> {
         // SAFETY: the engine is set up.
