@@ -2,6 +2,8 @@
 
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, actions};
+use objc2::MainThreadMarker;
+use objc2_app_kit::NSApplication;
 use simbi_editor::{EditLink, KEY_CONTEXT as EDITOR, ToggleFormat, TurnInto};
 
 use crate::app::Simbi;
@@ -12,6 +14,7 @@ actions!(
     simbi,
     [
         Quit,
+        ShowAbout,
         CheckForUpdates,
         ShowSettings,
         ShowSetup,
@@ -51,6 +54,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("alt-cmd-3", TurnInto::Heading(3), Some(EDITOR)),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &ShowAbout, _| show_about());
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -74,10 +78,18 @@ pub fn init_for_notes(cx: &mut App) {
     }
 }
 
+/// The Mac's own panel, with the icon and the version from the app's `Info.plist`.
+fn show_about() {
+    if let Some(main_thread) = MainThreadMarker::new() {
+        NSApplication::sharedApplication(main_thread).orderFrontStandardAboutPanel(None);
+    }
+}
+
 fn menus() -> Vec<Menu> {
     let separator = MenuItem::separator;
     vec![
         Menu::new("Simbi").items([
+            MenuItem::action("About Simbi", ShowAbout),
             MenuItem::action("Check for Updates…", CheckForUpdates),
             separator(),
             MenuItem::action("Settings…", ShowSettings),
@@ -125,6 +137,7 @@ fn menus() -> Vec<Menu> {
             MenuItem::action("Quote", TurnInto::Quote),
             MenuItem::action("Code Block", TurnInto::Code),
         ]),
+        // AppKit adds the item for full screen.
         Menu::new("View").items([
             MenuItem::action("Show or Hide Sidebar", ToggleSidebar),
             MenuItem::action("Show or Hide Transcript", ToggleTranscript),
