@@ -1,4 +1,5 @@
-//! The strip below the list of notes: a new version, Codex and the settings.
+//! The strip below the list of notes: a recording that goes on elsewhere, a new version, Codex
+//! and the settings.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -9,6 +10,7 @@ use gpui_kit::{
     Subscription, Window, div,
 };
 use simbi_codex::SetupState;
+use simbi_core::NoteFolder;
 use simbi_core::updates::UpdateNotice;
 
 use super::account::AccountPanel;
@@ -20,13 +22,18 @@ use crate::updates::Updates;
 pub struct Footer {
     /// Exists while the panel is open.
     account: Option<Entity<AccountPanel>>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 4],
 }
 
 impl Footer {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let Simbi { codex, updates, .. } = Simbi::global(cx).clone();
-        let subscriptions = [cx.observe(&codex, |_, _, cx| cx.notify()), cx.observe(&updates, |_, _, cx| cx.notify())];
+        let Simbi { codex, updates, library, jobs, .. } = Simbi::global(cx).clone();
+        let subscriptions = [
+            cx.observe(&codex, |_, _, cx| cx.notify()),
+            cx.observe(&updates, |_, _, cx| cx.notify()),
+            cx.observe(&library, |_, _, cx| cx.notify()),
+            cx.observe(&jobs, |_, _, cx| cx.notify()),
+        ];
         Self { account: None, _subscriptions: subscriptions }
     }
 
@@ -66,6 +73,28 @@ impl Footer {
     }
 }
 
+/// Leads back to a note that is being recorded while another one is open.
+fn render_recordings(cx: &App) -> Vec<AnyElement> {
+    let Simbi { library, jobs, .. } = Simbi::global(cx).clone();
+    let open = library.read(cx).open_path();
+    let elsewhere = jobs.read(cx).recorded(cx).filter(|note| Some(note.path()) != open);
+    let button = |(index, note): (usize, &NoteFolder)| {
+        let (library, path) = (library.clone(), note.path().to_owned());
+        let dot = div().flex_shrink_0().size_1p5().rounded_full().bg(cx.theme().danger);
+        let name = div().truncate().child(note.name().to_string());
+        Button::new(("recording", index))
+            .ghost()
+            .small()
+            .max_w_full()
+            .child(h_flex().min_w_0().gap_2().child(dot).child(name))
+            .accessibility_label(format!("Go to {}, which is being recorded", note.name()))
+            .tooltip("Go to the note that is being recorded")
+            .on_click(move |_, _, cx| library.update(cx, |library, cx| library.open(&path, cx)))
+            .into_any_element()
+    };
+    elsewhere.enumerate().map(button).collect()
+}
+
 /// The only thing that ever asks the user to update.
 fn render_update(cx: &App) -> Option<AnyElement> {
     let updates = Simbi::global(cx).updates.clone();
@@ -99,7 +128,7 @@ impl Render for Footer {
             .flex_shrink_0()
             .p_2()
             .gap_1()
-            .children(render_update(cx).map(|update| h_flex().child(update)))
+            .children(render_recordings(cx).into_iter().chain(render_update(cx)).map(|item| h_flex().child(item)))
             .child(h_flex().justify_between().child(self.render_codex(cx)).child(settings))
     }
 }

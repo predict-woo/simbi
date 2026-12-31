@@ -94,6 +94,15 @@ impl Jobs {
         self.notes.values().any(|note| note.jobs.read(cx).is_saving_sound(cx))
     }
 
+    /// The notes that are being recorded.
+    pub fn recorded<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a NoteFolder> {
+        let recorded = |running: &'a Running| {
+            let jobs = running.jobs.read(cx);
+            jobs.recorder().read(cx).is_active().then(|| jobs.note())
+        };
+        self.notes.values().filter_map(recorded)
+    }
+
     /// Why `folder`, a note or a folder with notes in it, can't be moved right now.
     pub fn reason_to_stay(&self, folder: &Path, cx: &App) -> Option<&'static str> {
         self.inside(folder).find_map(|jobs| jobs.read(cx).reason_to_stay(cx))
