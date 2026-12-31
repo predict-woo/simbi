@@ -26,6 +26,7 @@ concurrency:
 env:
   APP: target/bundle/Simbi.app
   FEED_URL: https://predict-woo.github.io/simbi/appcast.xml
+  PUBLIC_KEY: ZsYijCb8MDRcgW5HoikpRVQvjicU/mC+7F8+sQLqczE=
 
 jobs:
   build:
@@ -90,6 +91,12 @@ jobs:
           test "$(plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist")" = app.getsimbi.mac
           test "$(plutil -extract CFBundleVersion raw "$APP/Contents/Info.plist")" = '${{ steps.meta.outputs.build }}'
           test "$(plutil -extract SUFeedURL raw "$APP/Contents/Info.plist")" = "$FEED_URL"
+          test "$(plutil -extract SUPublicEDKey raw "$APP/Contents/Info.plist")" = "$PUBLIC_KEY"
+          # Built for a newer macOS than it says, it would be offered to Macs that can't open it.
+          OLDEST=$(plutil -extract LSMinimumSystemVersion raw "$APP/Contents/Info.plist")
+          for BINARY in "$APP/Contents/MacOS/Simbi" "$APP/Contents/Helpers/anydoc"; do
+            test "$(vtool -show-build "$BINARY" | awk '$1 == "minos" { print $2 }')" = "$OLDEST"
+          done
           # The notary service and Gatekeeper want our identity and the hardened runtime on
           # everything that runs.
           SPARKLE="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
@@ -220,6 +227,8 @@ jobs:
           SIGNATURE=$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' <<<"$SIGNED")
           LENGTH=$(sed -n 's/.*length="\([0-9]*\)".*/\1/p' <<<"$SIGNED")
           test -n "$SIGNATURE" && test -n "$LENGTH"
+          # The secret has to be the other half of the key in the app, or no Mac takes the update.
+          scripts/verify-update.sh "$APP" "dist/$DMG" "$SIGNATURE"
 
           BASE="https://github.com/${{ github.repository }}/releases/download/$TAG"
           python3 scripts/appcast.py \
