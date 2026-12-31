@@ -31,11 +31,19 @@ struct DeviceState {
     sound: Vec<f32>,
     status: InputStatus,
     closed: bool,
+    /// Closing waits for a message from here.
+    hang: Option<std::sync::mpsc::Receiver<()>>,
 }
 
 impl TestDevice {
     fn new(format: Format) -> Self {
-        Self(Arc::new(Mutex::new(DeviceState { format, sound: Vec::new(), status: InputStatus::Open, closed: false })))
+        Self(Arc::new(Mutex::new(DeviceState {
+            format,
+            sound: Vec::new(),
+            status: InputStatus::Open,
+            closed: false,
+            hang: None,
+        })))
     }
 
     fn deliver(&self, sound: &[f32]) {
@@ -44,6 +52,10 @@ impl TestDevice {
 
     fn end(&self) {
         self.0.lock().unwrap().status = InputStatus::Ended;
+    }
+
+    fn hang_until(&self, message: std::sync::mpsc::Receiver<()>) {
+        self.0.lock().unwrap().hang = Some(message);
     }
 
     fn is_closed(&self) -> bool {
@@ -67,6 +79,10 @@ impl Input for TestInput {
 
 impl Drop for TestInput {
     fn drop(&mut self) {
+        let hang = self.0.0.lock().unwrap().hang.take();
+        if let Some(message) = hang {
+            message.recv().unwrap();
+        }
         self.0.0.lock().unwrap().closed = true;
     }
 }
@@ -384,6 +400,26 @@ async fn stopping_works_while_no_device_is_there() {
     let heard = listen_to_the_end(&mut capture).await;
     assert_eq!(heard.sound, [0.5; 10]);
     assert_eq!(heard.states.last(), Some(&(Source::Microphone, SourceState::Interrupted)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_that_hangs_while_closing_does_not_hold_up_the_end() {
+    let script = Arc::new(Script::default());
+    let device = script.add_microphone(MONO, false);
+    let mut capture = Capture::start(MICROPHONE, script).await.unwrap();
+    device.deliver(&[0.5; 10]);
+    let (closes, hang) = std::sync::mpsc::channel();
+    device.hang_until(hang);
+    capture.stop();
+    let end = tokio::spawn(async move { listen_to_the_end(&mut capture).await });
+    // The clock doesn't advance by itself while a thread is blocked.
+    while !end.is_finished() {
+        advance(MOMENT).await;
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(end.await.unwrap().sound, [0.5; 10]);
+    assert!(!device.is_closed());
+    closes.send(()).unwrap();
 }
 
 #[tokio::test(start_paused = true)]

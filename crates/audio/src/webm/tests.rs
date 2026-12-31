@@ -197,6 +197,24 @@ fn a_damaged_file_is_only_replaced_when_nothing_was_recorded() {
 }
 
 #[test]
+fn a_long_file_is_never_replaced_even_if_none_of_it_can_be_read() {
+    let folder = Folder::new();
+    let path = folder.audio();
+    write_clip(&path, &tone(60.0)).unwrap();
+    let whole = fs::read(&path).unwrap();
+    let first_cluster = AudioFile::open(&path).unwrap().clusters()[0].byte_offset as usize;
+    for damaged in [0, first_cluster] {
+        let mut bytes = whole.clone();
+        bytes[damaged..damaged + 8].fill(0);
+        fs::write(&path, &bytes).unwrap();
+        for position in [0, 60 * SECOND] {
+            assert!(Encoder::resume(&path, position).is_err(), "damaged at {damaged}, resumed at {position}");
+            assert!(fs::read(&path).unwrap() == bytes);
+        }
+    }
+}
+
+#[test]
 fn a_session_that_must_not_have_happened_is_cut_off() {
     let folder = Folder::new();
     let path = folder.audio();

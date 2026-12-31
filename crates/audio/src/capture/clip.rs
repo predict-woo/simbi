@@ -7,7 +7,7 @@ use tokio::time::Instant;
 
 use super::{Devices, Format, Input, InputStatus, Microphone, OpenError, OpenMicrophone};
 use crate::webm::{self, AudioFile};
-use crate::{MediaError, MediaStream, SAMPLE_RATE, samples_in};
+use crate::{MediaError, MediaStream, SAMPLE_RATE, whole_samples_in};
 
 /// Sound to play instead of a device's.
 #[derive(Clone, Debug)]
@@ -97,8 +97,8 @@ impl Input for ClipInput {
 
     fn read(&mut self, sound: &mut Vec<f32>) -> InputStatus {
         let due = match self.pace {
-            Pace::RealTime => samples_in(self.opened.elapsed()) as usize,
-            Pace::FullSpeed => self.position + samples_in(Duration::from_secs(1)) as usize,
+            Pace::RealTime => whole_samples_in(self.opened.elapsed()) as usize,
+            Pace::FullSpeed => self.position + whole_samples_in(Duration::from_secs(1)) as usize,
         };
         let end = due.min(self.samples.len());
         sound.extend_from_slice(&self.samples[self.position..end]);

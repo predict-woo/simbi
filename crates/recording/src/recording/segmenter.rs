@@ -3,10 +3,11 @@ use std::ops::Range;
 
 use super::Inspector;
 use crate::cut::{CutEngine, Decision, Flush};
-use crate::grid::{FRAME_SAMPLES, samples_time};
+use crate::grid::FRAME_SAMPLES;
 use crate::inspector::{InspectorEvent, InspectorStep};
 use crate::speech::{Detectors, Frame, Listener};
 use crate::transcription::timeline::{StageError, Timeline};
+use simbi_audio::duration_of;
 
 /// Turns the sound of a session into cues that wait for their text.
 ///
@@ -94,7 +95,7 @@ impl Segmenter {
         self.tell(|this| {
             InspectorEvent::Step(InspectorStep {
                 recording: !last,
-                session_start: samples_time(this.base),
+                session_start: duration_of(this.base),
                 samples: this.heard,
                 voice_chunks,
                 speaker_frames,

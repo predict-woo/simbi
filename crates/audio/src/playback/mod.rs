@@ -12,7 +12,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 use crate::webm::{self, AudioFile};
-use crate::{SAMPLE_RATE, duration_of, samples_in};
+use crate::{SAMPLE_RATE, duration_of, whole_samples_in};
 use engine::{Engine, Output};
 use timeline::Timeline;
 
@@ -79,7 +79,7 @@ impl Playback {
     /// Plays from `position`, also when it is playing already.
     pub fn play_from(&mut self, position: Duration) -> Result<(), PlaybackError> {
         self.stop();
-        let position = samples_in(position).min(self.file.end());
+        let position = whole_samples_in(position).min(self.file.end());
         *self.progress.timeline() = Timeline::starting_at(position);
         self.engine.start()?;
         self.progress.playing.send_replace(true);

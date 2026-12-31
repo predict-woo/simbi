@@ -4,13 +4,13 @@ use std::path::Path;
 use std::sync::Arc;
 
 use simbi_audio::webm::Encoder;
-use simbi_audio::{Capture, CaptureEvent, Source, SourceState};
+use simbi_audio::{Capture, CaptureEvent, Source, SourceState, duration_of};
 use tokio::sync::{oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
 
 use super::segmenter::Segmenter;
 use super::{RecordingError, RecordingPhase, RecordingStatus};
-use crate::grid::{SAMPLE_RATE, samples_time};
+use crate::grid::SAMPLE_RATE;
 use crate::transcription::timeline::{StageError, Timeline};
 
 /// How much sound there is between two updates of the status.
@@ -47,7 +47,7 @@ impl Session {
         let base = segmenter.timeline.state.total_samples;
         let (sender, status) = watch::channel(RecordingStatus {
             phase: RecordingPhase::Recording,
-            elapsed: samples_time(base),
+            elapsed: duration_of(base),
             level: 0.0,
             speaker: None,
             microphone: None,
@@ -73,7 +73,7 @@ impl Session {
         let recorded = self.record().await;
         // Nothing more is heard from here on.
         self.capture.stop();
-        let elapsed = samples_time(self.base + self.written as u64);
+        let elapsed = duration_of(self.base + self.written as u64);
         self.status.send_modify(|status| {
             *status = RecordingStatus {
                 phase: RecordingPhase::Stopping,
@@ -140,7 +140,7 @@ impl Session {
         if self.since_status >= STATUS_SAMPLES {
             self.since_status = 0;
             let level = std::mem::take(&mut self.level).min(1.0);
-            let elapsed = samples_time(self.base + self.written as u64);
+            let elapsed = duration_of(self.base + self.written as u64);
             self.status.send_modify(|status| (status.elapsed, status.level) = (elapsed, level));
         }
         Ok(())

@@ -111,14 +111,15 @@ impl SpeechModels {
     pub fn check_out(&self) -> impl Future<Output = Result<Detectors, SpeechModelError>> + Send + use<> {
         let source = self.0.clone();
         async move {
-            let pool = match source {
-                Source::CoreMl(pool) => pool,
+            match source {
+                Source::CoreMl(pool) => {
+                    let (voice, speakers) = pool.check_out().await?;
+                    let voice = SileroVoice::new(voice).map_err(|error| SpeechModelError::Load(error.to_string()))?;
+                    Ok(Detectors { voice: Box::new(voice), speakers: Box::new(NemotronSpeakers::new(speakers)) })
+                }
                 #[cfg(feature = "testing")]
-                Source::Scripted(script) => return Ok(script.detectors()),
-            };
-            let (voice, speakers) = pool.check_out().await?;
-            let voice = SileroVoice::new(voice).map_err(|error| SpeechModelError::Load(error.to_string()))?;
-            Ok(Detectors { voice: Box::new(voice), speakers: Box::new(NemotronSpeakers::new(speakers)) })
+                Source::Scripted(script) => Ok(script.detectors()),
+            }
         }
     }
 }

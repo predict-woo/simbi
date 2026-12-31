@@ -188,6 +188,25 @@ async fn a_failed_cue_gets_a_second_chance_when_the_note_is_opened_again() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_audio_of_a_failed_cue_stays_until_its_text_is_written() {
+    let mut note = Fixture::new(1, FakeTranscriber::new(|_, _| Err(turned_down())));
+    note.settle().await;
+    // By hand, and in the wrong place.
+    let whole = fs::read_to_string(note.note.transcript_file()).unwrap();
+    fs::write(note.note.transcript_file(), format!("{whole}\nsomething else\n")).unwrap();
+    note.relaunch(FakeTranscriber::working()).await;
+    note.settle().await;
+    assert_eq!(note.transcriber.attempts(1), 1);
+    assert_eq!(files_in(&note.note.failed_dir()), ["1.json", "1.webm"]);
+
+    fs::write(note.note.transcript_file(), whole).unwrap();
+    note.relaunch(FakeTranscriber::working()).await;
+    note.settle().await;
+    assert_eq!(note.transcript(), ["1 Speaker 1: text 1"]);
+    assert!(files_in(&note.note.failed_dir()).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_second_chance_is_a_single_attempt_until_the_next_launch() {
     let mut note = Fixture::new(1, FakeTranscriber::new(|_, _| Err(turned_down())));
     note.settle().await;

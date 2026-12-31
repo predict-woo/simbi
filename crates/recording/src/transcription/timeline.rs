@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use simbi_audio::webm;
+use simbi_audio::{duration_of, webm};
 use simbi_core::note::{ActiveImport, ActiveSession, ImportPhase, ImportStatus, MediaImport, RecordingState};
 use simbi_core::transcript::{Entry, SessionMark};
 use simbi_core::{FileError, FileName, NoteFolder, NoteState, WallClock};
@@ -10,7 +10,6 @@ use tokio::sync::{mpsc, watch};
 
 use super::segment::{Segment, Segments};
 use super::{Command, Item};
-use crate::grid::samples_time;
 
 /// The right to add audio and cues to a note. There is one at a time, so a recording
 /// and an import can never mix up a note's timeline.
@@ -55,7 +54,7 @@ impl Timeline {
         begun.save(&self.note)?;
         self.state = begun;
         let mark =
-            SessionMark { session: session.number, at: session.started, offset: samples_time(session.base_samples) };
+            SessionMark { session: session.number, at: session.started, offset: duration_of(session.base_samples) };
         self.add([Item::Entry(Entry::SessionStart(mark))]);
         Ok(())
     }
@@ -122,7 +121,7 @@ impl Timeline {
     /// Queues what a completed import adds to the transcript.
     pub fn add_import(&self, base_samples: u64, items: Vec<Item>, file: FileName) {
         let Some(at) = self.state.last_session_end else { return };
-        let start = SessionMark { session: self.state.session_count, at, offset: samples_time(base_samples) };
+        let start = SessionMark { session: self.state.session_count, at, offset: duration_of(base_samples) };
         let [start, end] = [Entry::SessionStart(start), self.last_session_end()].map(Item::Entry);
         self.add([start].into_iter().chain(items).chain([end]));
         self.send(Command::Imported(file));
@@ -142,7 +141,7 @@ impl Timeline {
         Entry::SessionEnd(SessionMark {
             session: self.state.session_count,
             at: self.state.last_session_end.unwrap_or_else(WallClock::now),
-            offset: samples_time(self.state.total_samples),
+            offset: duration_of(self.state.total_samples),
         })
     }
 
@@ -165,7 +164,7 @@ impl Timeline {
         let pending = Segments::pending(&self.note);
         self.note.create_dir(pending.folder())?;
         webm::write_clip(&pending.audio(cue), audio)?;
-        let (start, end) = (samples_time(samples.start), samples_time(samples.end));
+        let (start, end) = (duration_of(samples.start), duration_of(samples.end));
         let segment = Segment { cue, start, end, speaker, continuation: false };
         pending.describe(&segment)?;
         Ok(segment)

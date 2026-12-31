@@ -1,4 +1,5 @@
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
+use std::io::ErrorKind;
 use std::path::Path;
 
 use super::container::Muxer;
@@ -13,6 +14,9 @@ const MAX_PACKET_BYTES: usize = 4000;
 /// How far a file may be off from the note's records: a crash can leave the two one
 /// cluster apart.
 const TOLERANCE: u64 = CLUSTER_SAMPLES + PACKET_SAMPLES as u64;
+
+/// A file this small holds the header and at most a fraction of a second of sound.
+const HEADER_BYTES: u64 = 1024;
 
 /// Writes one session of a recording. Everything encoded so far is in the file after
 /// every call.
@@ -34,24 +38,25 @@ impl Encoder {
     /// Opens a note's audio for a session that starts at `position`. Whatever a crash
     /// left half written at the end is cut off first. If the file is gone, a new one
     /// starts at `position`, so that old timestamps stay valid.
+    ///
+    /// A file that may hold sound is never replaced, even if none of it can be read.
     pub fn resume(path: &Path, position: u64) -> Result<Self> {
+        let size = match fs::metadata(path) {
+            Ok(file) => file.len(),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Self::create_at(path, position),
+            Err(error) => return Err(Error::Read(error)),
+        };
         let existing = match AudioFile::open(path) {
             Ok(file) => file,
-            Err(Error::Read(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Self::create_at(path, position);
-            }
             // The first session never got to its first packet.
-            Err(Error::Damaged) if position == 0 => return Self::create_at(path, position),
+            Err(Error::Damaged) if position == 0 && size <= HEADER_BYTES => return Self::create_at(path, position),
             Err(error) => return Err(error),
         };
         if existing.is_empty() {
-            return Self::create_at(path, position);
+            return if size <= HEADER_BYTES { Self::create_at(path, position) } else { Err(Error::Damaged) };
         }
-        if existing.end().abs_diff(position) > TOLERANCE {
+        if position == 0 || existing.end().abs_diff(position) > TOLERANCE {
             return Err(Error::TimelineMismatch);
-        }
-        if position == 0 {
-            return Self::create_at(path, position);
         }
         let file = OpenOptions::new().append(true).open(path).map_err(Error::Write)?;
         // Nothing behind half a packet could be read back.

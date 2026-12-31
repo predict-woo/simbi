@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::task::{JoinError, JoinHandle, spawn_blocking};
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout};
 
 use super::{Devices, Input, InputStatus, Microphone, OpenError, Source, SourceState};
 use crate::resampler::Resampler;
@@ -13,6 +13,10 @@ const REOPEN_AFTER: Duration = Duration::from_millis(300);
 /// A working microphone delivers all the time, also in a silent room. One that doesn't
 /// is replaced after this time. The system's audio may rightly be quiet.
 const HANGS_AFTER: Duration = Duration::from_secs(3);
+
+/// How long the end of a recording waits for a device. One that hangs is left to close
+/// by itself.
+const CLOSES_WITHIN: Duration = Duration::from_secs(1);
 
 /// One source for as long as a recording runs, through any number of devices.
 pub(super) struct Feed {
@@ -113,7 +117,10 @@ impl Feed {
             sound.append(&mut device.resampler.finish());
         }
         if let Stretch::Open(device) = self.stretch {
-            _ = device.close().await;
+            let source = &self.request;
+            if timeout(CLOSES_WITHIN, device.close()).await.is_err() {
+                tracing::warn!(?source, "the device takes long to close");
+            }
         }
         sound
     }

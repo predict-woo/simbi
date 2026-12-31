@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use simbi_audio::webm::Encoder;
-use simbi_audio::{MediaError, MediaStream};
+use simbi_audio::{MediaError, MediaStream, duration_of};
 use simbi_core::FileName;
 use simbi_core::transcript::Entry;
 use tokio::runtime::Handle;
@@ -11,7 +11,7 @@ use tokio::sync::watch;
 use super::spool::Spool;
 use super::{ImportError, ImportStage};
 use crate::blocks::{self, Span};
-use crate::grid::{FRAME_SAMPLES, SAMPLE_RATE, samples_time};
+use crate::grid::{FRAME_SAMPLES, SAMPLE_RATE};
 use crate::speech::{Detectors, FileListener, Frame};
 use crate::transcription::timeline::{StageError, Timeline};
 use crate::transcription::{Item, Retired};
@@ -73,7 +73,7 @@ impl Job {
             })?;
             encoder.write(&block).map_err(|error| self.write_error(error))?;
             audio.write(&block).map_err(|error| self.write_error(error))?;
-            self.stage.send_replace(ImportStage::Analyzing { decoded: samples_time(audio.len() as u64) });
+            self.stage.send_replace(ImportStage::Analyzing { decoded: duration_of(audio.len() as u64) });
         }
         if audio.len() == 0 {
             return Err(ImportError::NoAudio(self.file.clone()));
@@ -105,7 +105,7 @@ impl Job {
         let length = audio.len();
         // The file may end within the last frame.
         let samples = |frames: &Range<usize>| frames.start * FRAME_SAMPLES..length.min(frames.end * FRAME_SAMPLES);
-        let time = |sample: usize| samples_time(base + sample as u64);
+        let time = |sample: usize| duration_of(base + sample as u64);
         let mut items = Vec::new();
         for span in blocks::divide(frames) {
             check(timeline)?;

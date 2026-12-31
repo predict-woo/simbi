@@ -5,13 +5,14 @@ use std::time::Duration;
 use std::{fs, io};
 
 use simbi_audio::webm::{self, AudioFile};
+use simbi_audio::{duration_of, first_sample_at};
 use simbi_core::note::{ActiveImport, ActiveSession, ImportPhase, ImportStatus, MediaImport, RecordingState};
 use simbi_core::transcript::{Entry, SessionMark};
 use simbi_core::{FileError, FileName, NoteFolder, NoteState, Transcript, WallClock};
 
 use super::segment::{Segment, Segments};
 use super::{INAUDIBLE, Item, edits};
-use crate::grid::{SAMPLES_PER_MS, samples_at, samples_time};
+use crate::grid::SAMPLES_PER_MS;
 
 /// What recovery found.
 pub(super) struct Leftovers {
@@ -208,11 +209,11 @@ fn close(
     // Later sessions must not overlap what is in the transcript.
     let transcript = transcript.parse::<Transcript>().unwrap_or_default();
     let ends = transcript.cues().map(|cue| cue.end).chain(segments.iter().map(|segment| segment.end));
-    let last_cue = samples_at(ends.max().unwrap_or_default());
+    let last_cue = first_sample_at(ends.max().unwrap_or_default());
     state.total_samples = recorded.max(last_cue).max(session.base_samples);
     state.session_count = session.number;
     // When it really ended is unknown.
-    let length = samples_time(state.total_samples - session.base_samples);
+    let length = duration_of(state.total_samples - session.base_samples);
     state.last_session_end = Some((session.started.timestamp() + length).into());
     tracing::warn!("closed session {}, which was interrupted", session.number);
 }
@@ -245,7 +246,7 @@ fn missing_around_crash(
     segments: &[Segment],
     marks: &HashSet<Mark>,
 ) -> Vec<Entry> {
-    let base = samples_time(session.base_samples);
+    let base = duration_of(session.base_samples);
     let mark = |session, at, offset| SessionMark { session, at, offset };
     let mut missing = Vec::new();
     if !marks.contains(&Mark::Start(session.number)) {
@@ -276,7 +277,7 @@ fn missing_after_quit(
         missing.push(Entry::SessionStart(SessionMark {
             session: import.session,
             at: state.last_session_end.unwrap_or_else(WallClock::now),
-            offset: samples_time(import.base_samples),
+            offset: duration_of(import.base_samples),
         }));
     }
     if !missing.is_empty() || !segments.is_empty() || marks.contains(&Mark::Start(last)) {
@@ -289,7 +290,7 @@ fn last_end_mark(state: &RecordingState) -> Entry {
     Entry::SessionEnd(SessionMark {
         session: state.session_count,
         at: state.last_session_end.unwrap_or_else(WallClock::now),
-        offset: samples_time(state.total_samples),
+        offset: duration_of(state.total_samples),
     })
 }
 

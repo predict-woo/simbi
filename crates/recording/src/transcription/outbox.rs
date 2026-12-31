@@ -93,15 +93,13 @@ impl Outbox {
         })
     }
 
-    /// Edits what is in the file already. Returns whether anything changed.
-    pub fn edit(&self, edits: &CueEdits) -> io::Result<bool> {
-        if edits.is_empty() || !self.path.exists() {
-            return Ok(false);
+    /// Edits what is in the file already.
+    pub fn edit(&self, edits: &CueEdits) -> io::Result<()> {
+        if edits.is_empty() {
+            return Ok(());
         }
-        match edits::apply(&fs::read_to_string(&self.path)?, edits) {
-            Some(edited) => write_atomically(&self.path, edited).map(|()| true),
-            None => Ok(false),
-        }
+        let edited = edits::apply(&fs::read_to_string(&self.path)?, edits).map_err(io::Error::other)?;
+        edited.map_or(Ok(()), |edited| write_atomically(&self.path, edited))
     }
 }
 

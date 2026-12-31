@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use simbi_core::Transcript;
-use simbi_core::transcript::{split_voice, voice};
+use simbi_core::transcript::{ParseError, is_newline, split_voice, voice};
 
 /// A change to one cue. Its number and its times are never changed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -51,19 +51,17 @@ pub(super) fn between(before: &str, after: &str) -> CueEdits {
     after.cues().filter_map(edit).collect()
 }
 
-/// Applies the edits. Everything else stays as it is, byte by byte. `None` when that
-/// changes nothing, or when the result isn't a valid transcript.
-pub(super) fn apply(transcript: &str, edits: &CueEdits) -> Option<String> {
+/// Applies the edits. Everything else stays as it is, byte by byte. `None` when nothing
+/// has to be changed. Fails when the result wouldn't be a valid transcript, which is also
+/// the case if it isn't one now.
+pub(super) fn apply(transcript: &str, edits: &CueEdits) -> Result<Option<String>, ParseError> {
     let edited: Vec<_> = transcript.split("\n\n").map(|block| edit(block, edits)).collect();
     let edited = edited.join("\n\n");
     if edited == transcript {
-        return None;
+        return Ok(None);
     }
-    if let Err(error) = edited.parse::<Transcript>() {
-        tracing::error!("edits would break the transcript, so they are dropped: {error}");
-        return None;
-    }
-    Some(edited)
+    edited.parse::<Transcript>()?;
+    Ok(Some(edited))
 }
 
 fn edit(block: &str, edits: &CueEdits) -> String {
@@ -122,10 +120,7 @@ fn valid_speaker(speaker: &str) -> String {
 }
 
 fn one_line(text: &str) -> String {
-    let lines: Vec<_> = text
-        .split(|c| matches!(c, '\n'..='\r' | '\u{85}' | '\u{2028}' | '\u{2029}'))
-        .filter(|line| !line.is_empty())
-        .collect();
+    let lines: Vec<_> = text.split(is_newline).filter(|line| !line.is_empty()).collect();
     lines.join(" ").trim().to_owned()
 }
 
@@ -149,7 +144,7 @@ NOTE fixer was here
 ";
 
     fn apply_between(live: &str, before: &str, after: &str) -> String {
-        apply(live, &between(before, after)).unwrap_or_else(|| live.into())
+        apply(live, &between(before, after)).unwrap().unwrap_or_else(|| live.into())
     }
 
     #[test]
@@ -196,7 +191,7 @@ NOTE fixer was here
             speaker: Change::between("Speaker 1", "A > B\n"),
             text: Change::between("Hello their.", " one\n\ntwo --> three\r\n "),
         };
-        let edited = apply(LIVE, &CueEdits::from([(1, edit)])).unwrap();
+        let edited = apply(LIVE, &CueEdits::from([(1, edit)])).unwrap().unwrap();
         assert!(edited.contains("<v A  B>one two → three\n"), "{edited}");
         edited.parse::<Transcript>().unwrap();
     }
@@ -209,10 +204,10 @@ NOTE fixer was here
     }
 
     #[test]
-    fn edits_that_break_the_transcript_are_dropped() {
+    fn a_transcript_that_is_not_valid_is_not_edited() {
         let broken = LIVE.replace("NOTE fixer was here", "broken block");
         let edits = between(LIVE, &LIVE.replace("their", "there"));
-        assert_eq!(apply(&broken, &edits), None);
+        apply(&broken, &edits).unwrap_err();
     }
 
     #[test]

@@ -4,7 +4,7 @@ use std::sync::mpsc as blocking;
 
 use simbi_audio::capture::{Format, Input, InputStatus, OpenError, OpenMicrophone};
 use simbi_audio::webm::AudioFile;
-use simbi_audio::{Clip, ClipDevices, Microphone, Pace};
+use simbi_audio::{Clip, ClipDevices, Microphone, Pace, duration_of};
 use simbi_codex::TranscriptionError;
 use simbi_core::{NoteFolder, NoteState, Transcript};
 use tempfile::TempDir;
@@ -12,7 +12,7 @@ use tokio::sync::Notify;
 use tokio::time::sleep;
 
 use super::*;
-use crate::grid::{FRAME_SAMPLES, SAMPLE_RATE, samples_time};
+use crate::grid::{FRAME_SAMPLES, SAMPLE_RATE};
 use crate::inspector::InspectorTimeline;
 use crate::speech::scripted::Script;
 use crate::speech::{ModelError, Probabilities, SpeakerDetector};
@@ -113,7 +113,7 @@ async fn the_status_shows_time_level_speaker_and_sources() {
     let shown = status.borrow().clone();
     assert!(matches!(shown.phase, RecordingPhase::Ended));
     assert_eq!((shown.level, shown.speaker), (0.0, None));
-    assert_eq!(shown.elapsed, samples_time(fixture.state().recording.total_samples));
+    assert_eq!(shown.elapsed, duration_of(fixture.state().recording.total_samples));
 }
 
 #[tokio::test(start_paused = true)]

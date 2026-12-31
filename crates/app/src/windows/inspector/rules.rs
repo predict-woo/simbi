@@ -3,9 +3,10 @@
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::{App, FontWeight, IntoElement, ParentElement as _, SharedString, Styled as _, div};
+use simbi_audio::duration_of;
 use simbi_core::transcript::speaker;
 use simbi_recording::cut::{CutState, LATENCY_LIMIT, LONG_SILENCE, SILENCE_CUT, SPEAKER_STABLE, STAGING_LIMIT};
-use simbi_recording::grid::{FRAME_SAMPLES, VOICE_CHUNK_SAMPLES, frame_time, samples_time};
+use simbi_recording::grid::{FRAME_SAMPLES, VOICE_CHUNK_SAMPLES, frame_time};
 use simbi_recording::inspector::InspectorStep;
 
 use super::quiet;
@@ -56,7 +57,7 @@ fn rules(state: &CutState) -> [Rule; 5] {
 
 /// How far each model is behind what was heard, in seconds.
 fn delays(step: &InspectorStep) -> [(&'static str, f32); 2] {
-    let behind = |samples: usize| samples_time(step.samples.saturating_sub(samples) as u64).as_secs_f32();
+    let behind = |samples: usize| duration_of(step.samples.saturating_sub(samples) as u64).as_secs_f32();
     [
         ("Voice model", behind(step.voice_chunks * VOICE_CHUNK_SAMPLES)),
         ("Speaker model", behind(step.speaker_frames * FRAME_SAMPLES)),

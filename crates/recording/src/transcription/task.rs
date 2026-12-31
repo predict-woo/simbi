@@ -243,11 +243,12 @@ impl<T: Transcriber> Task<T> {
 
     /// A cue that was given up on has a text after all.
     fn fill_in_later(&self, cue: u32, text: String) {
-        // Unless someone has filled it in by hand.
+        // Nothing happens if someone has filled it in by hand.
         let change = Change { from: INAUDIBLE.into(), to: text };
         let edits = CueEdits::from([(cue, CueEdit { text: Some(change), speaker: None })]);
         match self.outbox.edit(&edits) {
-            Ok(_) => Segments::failed(&self.note).remove(cue),
+            Ok(()) => Segments::failed(&self.note).remove(cue),
+            // Its audio stays for another chance.
             Err(error) => tracing::error!("writing recovered cue {cue} failed: {error}"),
         }
     }
