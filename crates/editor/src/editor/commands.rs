@@ -22,7 +22,6 @@ impl Editor {
             return cx.notify();
         }
         self.move_caret(action.motion, action.extend, cx);
-        self.insert_menu = None;
     }
 
     pub(super) fn on_delete(&mut self, DeleteTo(motion): &DeleteTo, _: &mut Window, cx: &mut Context<Self>) {
@@ -39,9 +38,10 @@ impl Editor {
                 self.core.sel = Selection::caret(self.core.sel.anchor);
             }
         }
-        let forward = matches!(motion, Motion::Character(Direction::Forward));
-        self.edit(cx, |core| if forward { core.delete_forward() } else { core.backspace() });
-        self.update_insert_menu("");
+        self.edit(cx, |core| match motion.direction() {
+            Direction::Back => core.backspace(),
+            Direction::Forward => core.delete_forward(),
+        });
     }
 
     pub(super) fn on_newline(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
@@ -91,6 +91,7 @@ impl Editor {
             self.core.cell_sel = None;
             self.core.block_sel = None;
             self.core.sel = Selection::caret(self.core.sel.head);
+            self.caret_moved(cx);
         }
         cx.notify();
     }
@@ -108,7 +109,9 @@ impl Editor {
         let cell = whole(caret, caret, &self.core);
         self.core.sel = if in_table && self.core.sel != cell { cell } else { whole(first.id, last.id, &self.core) };
         self.core.cell_sel = None;
-        cx.notify();
+        self.caret_moved(cx);
+        // The text stays where the person was reading it.
+        self.reveal_caret = false;
     }
 
     pub(super) fn on_undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {

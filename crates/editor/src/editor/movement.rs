@@ -23,6 +23,19 @@ pub(crate) enum Motion {
     Document(Direction),
 }
 
+impl Motion {
+    pub fn direction(self) -> Direction {
+        match self {
+            Self::Character(direction)
+            | Self::Word(direction)
+            | Self::Row(direction)
+            | Self::RowEdge(direction)
+            | Self::Page(direction)
+            | Self::Document(direction) => direction,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Direction {
     Back,

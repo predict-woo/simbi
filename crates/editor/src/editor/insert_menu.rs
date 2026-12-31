@@ -1,5 +1,7 @@
 //! The menu a typed `/` opens, to insert or turn into another kind of block.
 
+use std::ops::Range;
+
 use fdl_core::{
     editor::core::{Core, Pos, Selection},
     model::{Block, BlockId, BlockKind, Table, TableCell},
@@ -17,8 +19,8 @@ use crate::actions::TurnInto;
 /// An open menu. What is typed after the slash filters it.
 pub(super) struct InsertMenu {
     block: BlockId,
-    /// Where the slash is.
-    slash: usize,
+    /// The slash and what follows it, up to the caret.
+    typed: Range<usize>,
     choices: Vec<&'static Choice>,
     selected: usize,
 }
@@ -80,37 +82,42 @@ impl InsertMenu {
 }
 
 impl Editor {
-    /// Opens, filters or closes the menu after `typed` was typed.
-    pub(super) fn update_insert_menu(&mut self, typed: &str) {
+    /// Opens the menu for the slash before the caret, if a block can be inserted there.
+    pub(super) fn open_insert_menu(&mut self) {
         let Pos { block, offset } = self.core.sel.head;
         // Code is literal, and a table's cell has no room for blocks.
         let takes_blocks =
             !matches!(self.core.kind_of(block), Some(BlockKind::Code { .. })) && !self.core.is_in_table(block);
-        let slash = match &self.insert_menu {
-            Some(menu) if menu.block == block => menu.slash,
-            _ if typed == "/" && takes_blocks && self.core.sel.is_collapsed() => offset - 1,
-            _ => {
-                self.insert_menu = None;
-                return;
-            }
-        };
-        let text = self.text_of(block);
-        let starts_word = text[..slash.min(text.len())].chars().next_back().is_none_or(char::is_whitespace);
-        let query = text.get(slash..offset).and_then(|text| text.strip_prefix('/'));
-        let choices = query.filter(|_| starts_word).map(matching).unwrap_or_default();
-        self.insert_menu = (!choices.is_empty()).then_some(InsertMenu { block, slash, choices, selected: 0 });
+        let before = self.text_of(block)[..offset].strip_suffix('/');
+        if let Some(before) = before.filter(|before| takes_blocks && !before.ends_with(|c: char| !c.is_whitespace())) {
+            let typed = before.len()..offset;
+            self.insert_menu = Some(InsertMenu { block, typed, choices: matching(""), selected: 0 });
+        }
+    }
+
+    /// Keeps to what follows the slash. Closes the menu when the caret has left that, or when
+    /// nothing is called so.
+    pub(super) fn filter_insert_menu(&mut self) {
+        let Some(InsertMenu { block, typed, .. }) = self.insert_menu.take() else { return };
+        let Pos { block: caret_block, offset } = self.core.sel.head;
+        if caret_block != block || !self.core.sel.is_collapsed() {
+            return;
+        }
+        let query = self.text_of(block).get(typed.start..offset).and_then(|text| text.strip_prefix('/'));
+        let choices = query.map(matching).unwrap_or_default();
+        if !choices.is_empty() {
+            self.insert_menu = Some(InsertMenu { block, typed: typed.start..offset, choices, selected: 0 });
+        }
     }
 
     /// Runs the selected choice. False if there is none to run.
     pub(super) fn accept_insert_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(menu) = self.insert_menu.take() else { return false };
         let Some(choice) = menu.choices.get(menu.selected) else { return false };
-        let block = menu.block;
+        let InsertMenu { block, typed, .. } = menu;
         let mut equation = None;
         self.edit(cx, |core| {
-            let caret = core.sel.head.offset;
-            core.replace_in_block(block, menu.slash..caret, "");
-            core.sel = Selection::caret(Pos::new(block, menu.slash));
+            core.replace_in_block(block, typed, "");
             match choice.insert {
                 Insert::Turn(into) => core.turn_into(&[block], into.kind()),
                 Insert::Table => insert_table(core, block),

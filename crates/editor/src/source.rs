@@ -3,12 +3,18 @@
 //! The engine writes a block that has not changed exactly as the file has it,
 //! so opening and saving a note never reflows what its author wrote.
 
-use std::path::{Path, PathBuf};
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+};
 
 use fdl_core::{
     markdown::{Options, front_matter, parse_file, write_file_with},
-    model::Document,
+    model::{Block, BlockKind, Document, RichText},
 };
+
+/// Some Windows editors start a file with it.
+const BYTE_ORDER_MARK: char = '\u{feff}';
 
 /// The text a document was read from, which it is written back against.
 pub(crate) struct Source {
@@ -44,21 +50,44 @@ impl Source {
 
     /// The document as Markdown, which later writes are then made against.
     pub fn write(&mut self, document: &Document) -> &str {
-        let (front, _) = front_matter(&self.text);
+        let original = self.text.trim_start_matches(BYTE_ORDER_MARK);
+        let mark = &self.text[..self.text.len() - original.len()];
+        let (front, _) = front_matter(original);
         let options = Options {
             in_place: true,
             file: true,
             base: Some(&self.folder),
-            original: Some(&self.text),
+            original: Some(original),
             ..Options::default()
         };
-        let mut text = write_file_with(document, front, &options).text;
+        let mut text = write_file_with(&without_trailing_spaces(document), front, &options).text;
         if self.has_variables {
             text = unescape_variables(&text);
         }
+        text.insert_str(0, mark);
         self.text = text;
         &self.text
     }
+}
+
+/// A reader drops the spaces at the end of a block, so the engine writes the last one as `&#32;`.
+/// They are only there because someone paused between two words.
+fn without_trailing_spaces(document: &Document) -> Cow<'_, Document> {
+    let kept = |block: &Block| match block.kind {
+        BlockKind::Code { .. } => block.text.len(),
+        _ => block.text.text.trim_end_matches(' ').len(),
+    };
+    let mut has_any = false;
+    document.for_each_block(|block| has_any |= kept(block) < block.text.len());
+    if !has_any {
+        return Cow::Borrowed(document);
+    }
+    let mut document = document.clone();
+    document.for_each_block_mut(|block| {
+        let (kept, len) = (kept(block), block.text.len());
+        block.text.replace(kept..len, &RichText::default());
+    });
+    Cow::Owned(document)
 }
 
 /// Takes back the escapes the engine put inside `{{ note_path }}`, where they
@@ -122,6 +151,8 @@ mod tests {
             "one line, no newline",
             "\n\nblank lines first\n\n\n\nand between\n",
             "---\ntags: [a]\n---\n\n# Body\n",
+            "\u{feff}---\ntags: [a]\n---\n\n# Body\n",
+            "spaces \n\nat the end  \n",
         ] {
             assert_eq!(round_trip(text), text);
         }

@@ -169,19 +169,24 @@ impl Editor {
 
     /// The file is in another folder now.
     pub fn set_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
-        // The document has the full paths of its images, which are different ones now.
-        let markdown = self.markdown().to_owned();
+        // The document has the full paths of its images. The old ones are wrong even in the past
+        // that undo goes back to.
+        self.core.follow_assets(&[(self.source.folder().to_owned(), folder.clone())]);
         self.source.set_folder(folder);
-        self.read(&markdown, cx);
+        cx.notify();
     }
 
     fn read(&mut self, markdown: &str, cx: &mut Context<Self>) {
+        let selected = self.core.selected_text();
         self.core.take_revision(self.source.read(markdown));
-        self.composing = None;
-        self.insert_menu = None;
-        self.keep_caret_in_body();
+        if self.core.selected_text() != selected {
+            // What the form is about is gone.
+            self.form = None;
+        }
+        let reveal_caret = self.reveal_caret;
+        self.caret_moved(cx);
+        self.reveal_caret = reveal_caret;
         self.sync_lines();
-        cx.notify();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -219,6 +224,7 @@ impl Editor {
         self.caret_at_row_end = false;
         self.goal_x = None;
         self.composing = None;
+        self.filter_insert_menu();
         self.reveal_caret = true;
         self.blink.update(cx, Blink::restart);
         cx.notify();

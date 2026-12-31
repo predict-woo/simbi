@@ -2,7 +2,7 @@
 //! equation's source.
 
 use fdl_core::{
-    editor::core::{Pos, Selection},
+    editor::core::{Core, Pos, Selection},
     model::Marks,
 };
 use gpui_kit::{
@@ -34,8 +34,8 @@ pub(super) struct Form {
 enum Subject {
     /// The selected text's address. One that exists can be opened and removed.
     Link { exists: bool },
-    /// The equation at a place in the text.
-    Equation(Pos),
+    /// The selected equation's source.
+    Equation,
 }
 
 impl Editor {
@@ -58,7 +58,7 @@ impl Editor {
         let Some(source) = self.core.equation_source(pos) else { return false };
         let end = Pos::new(pos.block, pos.offset + OBJECT_LEN);
         self.core.sel = Selection { anchor: pos, head: end };
-        self.open_form(Subject::Equation(pos), source.trim().to_owned(), window, cx);
+        self.open_form(Subject::Equation, source.trim().to_owned(), window, cx);
         true
     }
 
@@ -69,7 +69,7 @@ impl Editor {
         let input = cx.new(|cx| {
             let mut input = InputState::new(window, cx).placeholder(match subject {
                 Subject::Link { .. } => "Paste a link",
-                Subject::Equation(_) => "LaTeX, such as E = mc^2",
+                Subject::Equation => "LaTeX, such as E = mc^2",
             });
             input.set_value(text, window, cx);
             input
@@ -79,7 +79,8 @@ impl Editor {
                 let text = input.read(cx).value().trim().to_owned();
                 this.submit_form(text, window, cx);
             }
-            InputEvent::Blur => {
+            // Whoever fetches an address from another app comes back to the form.
+            InputEvent::Blur if window.is_window_active() => {
                 this.form = None;
                 cx.notify();
             }
@@ -102,12 +103,11 @@ impl Editor {
                     core.sel = Selection::caret(core.ordered().1);
                 });
             }
-            Subject::Equation(_) if text.is_empty() => self.edit(cx, |core| {
-                core.delete_selection();
-            }),
-            Subject::Equation(pos) => self.edit(cx, |core| {
-                core.set_equation_source(pos, &text);
-                core.sel = Selection::caret(core.ordered().1);
+            Subject::Equation if text.is_empty() => self.edit(cx, Core::delete_selection),
+            Subject::Equation => self.edit(cx, |core| {
+                let (start, end) = core.ordered();
+                core.set_equation_source(start, &text);
+                core.sel = Selection::caret(end);
             }),
         }
     }
@@ -152,7 +152,7 @@ impl Editor {
                 let open = button("open-link", IconName::ExternalLink, "Open link");
                 row.child(open.on_click(move |_, _, cx| cx.open_url(&url))).child(remove("remove-link", "Remove link"))
             }
-            Subject::Equation(_) => row.child(remove("remove-equation", "Remove equation")),
+            Subject::Equation => row.child(remove("remove-equation", "Remove equation")),
         };
         Some(row.into_any_element())
     }

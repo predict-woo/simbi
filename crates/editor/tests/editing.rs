@@ -24,6 +24,7 @@ impl Page {
         let mut editor = None;
         let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
             let options = EditorOptions {
+                folder: "/notes/Old".into(),
                 is_known_target: |target| target.contains(':'),
                 has_variables: true,
                 ..EditorOptions::default()
@@ -252,10 +253,106 @@ fn an_input_method_composes_in_place(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_moved_note_keeps_its_relative_images_and_unsaved_words(cx: &mut TestAppContext) {
-    let page = Page::open("![A plan](files/plan.png)\n\nWords\n", cx);
+fn text_composed_next_to_an_image_leaves_the_image_alone(cx: &mut TestAppContext) {
+    for block in ["![A plan](files/plan.png)", "---"] {
+        let page = Page::open(&format!("{block}\n\nWords\n"), cx);
+        let editor = page.editor.clone();
+        page.with_window(cx, |window, cx| {
+            editor.update(cx, |editor, cx| {
+                for composed in ["ㅎ", "하", "한"] {
+                    editor.replace_and_mark_text_in_range(None, composed, None, window, cx);
+                }
+                editor.replace_text_in_range(None, "한", window, cx);
+            });
+        });
+        assert_eq!(page.markdown(cx), format!("{block}\n\n한\n\nWords\n"));
+        page.press("cmd-z cmd-z", cx);
+        assert_eq!(page.markdown(cx), format!("{block}\n\nWords\n"));
+    }
+}
+
+#[gpui_kit::test]
+fn composed_text_replaces_what_is_selected(cx: &mut TestAppContext) {
+    let page = Page::open("some words\n\nand more\n", cx);
+    let editor = page.editor.clone();
+    page.press("cmd-a", cx);
+    page.with_window(cx, |window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.replace_and_mark_text_in_range(None, "하", None, window, cx);
+            editor.replace_text_in_range(None, "한", window, cx);
+        });
+    });
+    assert_eq!(page.markdown(cx).trim_end(), "한");
+    page.press("cmd-z cmd-z", cx);
+    assert_eq!(page.markdown(cx), "some words\n\nand more\n");
+}
+
+#[gpui_kit::test]
+fn deleting_forward_at_the_end_of_a_block_pulls_the_next_one_up(cx: &mut TestAppContext) {
+    for key in ["delete", "alt-delete", "ctrl-k"] {
+        let page = Page::open("hello\n\nworld\n", cx);
+        page.press("end", cx);
+        page.press(key, cx);
+        assert_eq!(page.markdown(cx), "helloworld\n", "{key}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_insert_menu_closes_when_the_caret_leaves_it(cx: &mut TestAppContext) {
+    for (keys, after) in [("cmd-a", ""), ("cmd-down", "some words /\n\nx\n")] {
+        let page = Page::open("some words\n\nx\n", cx);
+        page.press("end", cx);
+        page.type_text(" /", cx);
+        page.press(keys, cx);
+        page.press("enter", cx);
+        assert_eq!(page.markdown(cx), after, "{keys}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_moved_note_keeps_its_images_even_when_changes_are_undone(cx: &mut TestAppContext) {
+    let note = "![A plan](files/plan.png)\n\nWords and [a file](files/plan.pdf)\n";
+    let page = Page::open(note, cx);
     page.press("cmd-down", cx);
     page.type_text(" and more", cx);
-    page.editor.update(cx, |editor, cx| editor.set_folder("/elsewhere".into(), cx));
-    assert_eq!(page.markdown(cx), "![A plan](files/plan.png)\n\nWords and more\n");
+    page.editor.update(cx, |editor, cx| editor.set_folder("/notes/New".into(), cx));
+    assert_eq!(page.markdown(cx), note.replace(".pdf)", ".pdf) and more"));
+    page.press("cmd-z", cx);
+    assert_eq!(page.markdown(cx), note);
+}
+
+#[gpui_kit::test]
+fn a_form_stays_with_its_equation_when_the_file_changes(cx: &mut TestAppContext) {
+    for (outside, after) in [("First\n\n$x$ is it\n", "First\n\n$z$ is it\n"), ("Words only\n", "Words only\n")] {
+        let page = Page::open("$x$ is it\n", cx);
+        page.click(44., 32., cx);
+        page.press("cmd-a", cx);
+        page.type_text("z", cx);
+        page.editor.update(cx, |editor, cx| editor.set_markdown(outside, cx));
+        page.press("enter", cx);
+        assert_eq!(page.markdown(cx), after);
+    }
+}
+
+#[gpui_kit::test]
+fn an_image_is_cut_like_text(cx: &mut TestAppContext) {
+    let page = Page::open("![A plan](files/plan.png)\n\nWords\n", cx);
+    page.press("cmd-x", cx);
+    assert_eq!(page.markdown(cx), "Words\n");
+    page.press("cmd-down enter cmd-v", cx);
+    assert_eq!(page.markdown(cx), "Words\n\n![A plan](files/plan.png)\n");
+}
+
+#[gpui_kit::test]
+fn a_space_at_the_end_of_a_line_is_not_written_into_the_file(cx: &mut TestAppContext) {
+    for block in ["one", "- one", "# one", "| a | b |\n| --- | --- |\n| 1 | 2 |"] {
+        let page = Page::open(&format!("{block}\n"), cx);
+        page.press("cmd-down", cx);
+        page.type_text(" ", cx);
+        assert_eq!(page.markdown(cx), format!("{block}\n"));
+    }
+    let page = Page::open("one\n", cx);
+    page.press("cmd-down", cx);
+    page.type_text(" two", cx);
+    assert_eq!(page.markdown(cx), "one two\n");
 }

@@ -30,7 +30,9 @@ impl Editor {
             }
             core.markdown_inline_shortcut();
         });
-        self.update_insert_menu(text);
+        if text == "/" {
+            self.open_insert_menu();
+        }
     }
 
     /// The text around the caret, which is all an input method gets to see.
@@ -110,26 +112,26 @@ impl EntityInputHandler for Editor {
             return;
         }
         let composing = self.composing.take();
-        if composing.is_none() && self.core.sel.anchor.block != self.core.sel.head.block {
-            self.edit(cx, Core::delete_selection);
+        if let (None, Some(range)) = (&composing, range) {
+            let (block, content) = self.input_block();
+            let range = from_utf16(content, &range);
+            Self::select_in_block(&mut self.core, block, range);
         }
-        let (block, content) = self.input_block();
-        let selection = self.core.ordered();
-        let range = match (composing, range) {
-            (Some((_, range)), _) => range,
-            (None, Some(range)) => from_utf16(content, &range),
-            (None, None) => selection.0.offset..selection.1.offset,
-        };
-        let composed = range.start..range.start + text.len();
-        let caret = selected.map_or(composed.clone(), |selected| {
-            let selected = from_utf16(text, &selected);
-            range.start + selected.start..range.start + selected.end
-        });
+        let mut composed = None;
         self.edit(cx, |core| {
+            if composing.is_none() && (!core.sel.is_collapsed() || core.caret_on_atomic()) {
+                // Makes room as typing would: in place of the selection, or below an image.
+                core.insert_text("");
+            }
+            let Pos { block, offset } = core.sel.head;
+            let range = composing.map_or(offset..offset, |(_, range)| range);
+            let start = range.start;
             core.replace_in_block(block, range, text);
-            Self::select_in_block(core, block, caret);
+            let caret = selected.map_or(0..text.len(), |selected| from_utf16(text, &selected));
+            Self::select_in_block(core, block, start + caret.start..start + caret.end);
+            composed = Some((block, start..start + text.len()));
         });
-        self.composing = (!text.is_empty()).then_some((block, composed));
+        self.composing = composed.filter(|(_, range)| !range.is_empty());
     }
 
     fn bounds_for_range(

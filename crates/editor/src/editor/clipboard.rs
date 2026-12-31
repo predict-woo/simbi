@@ -24,14 +24,13 @@ impl Editor {
         self.on_copy(&Copy, window, cx);
         if self.core.cell_sel.is_some() {
             self.edit(cx, Core::table_clear_cells);
-        } else if !self.core.sel.is_collapsed() {
-            self.edit(cx, Core::delete_selection);
+        } else if !self.core.sel.is_collapsed() || self.core.caret_on_atomic() {
+            self.edit(cx, Core::delete_forward);
         }
     }
 
     pub(super) fn on_paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
-        self.insert_menu = None;
         // A URL pasted over words links them.
         if !self.core.sel.is_collapsed() && is_url(&text) {
             let url = text.trim();
