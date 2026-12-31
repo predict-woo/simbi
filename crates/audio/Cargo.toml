@@ -1,0 +1,35 @@
+[package]
+name = "simbi-audio"
+description = "Sound in and out: devices, capture, mixing, Opus and WebM, media files, playback"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+block2.workspace = true
+cpal.workspace = true
+dispatch2.workspace = true
+objc2 = { workspace = true, features = ["exception"] }
+objc2-av-foundation = { workspace = true, features = ["objc2-core-media"] }
+objc2-avf-audio.workspace = true
+objc2-core-audio.workspace = true
+objc2-core-audio-types.workspace = true
+objc2-core-foundation.workspace = true
+objc2-core-media.workspace = true
+objc2-foundation.workspace = true
+objc2-uniform-type-identifiers.workspace = true
+opus.workspace = true
+rtrb.workspace = true
+rubato.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+webm-iterable.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

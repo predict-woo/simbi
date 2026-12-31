@@ -6371,6 +6371,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-core-image 0.3.2",
+ "objc2-core-media",
  "objc2-core-video",
  "objc2-foundation 0.3.2",
  "objc2-image-io",
@@ -8889,6 +8890,7 @@ dependencies = [
  "gpui-kit",
  "jiff 1.1.1",
  "serde",
+ "simbi-codex",
  "simbi-core",
  "simbi-editor",
  "tempfile",
@@ -9009,7 +9011,9 @@ dependencies = [
 name = "simbi-recording"
 version = "0.0.0"
 dependencies = [
+ "reqwest 0.13.6",
  "serde",
+ "sha2 0.11.3",
  "simbi-audio",
  "simbi-codex",
  "simbi-core",
@@ -9019,6 +9023,7 @@ dependencies = [
  "thiserror 2.0.28",
  "tokio",
  "tracing",
+ "wiremock",
 ]
 
 [[package]]
