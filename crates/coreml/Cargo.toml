@@ -1,0 +1,18 @@
+[package]
+name = "simbi-coreml"
+description = "A small safe layer over Core ML: load a model, fill tensors, predict"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+block2.workspace = true
+half.workspace = true
+objc2.workspace = true
+objc2-core-ml.workspace = true
+objc2-foundation.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

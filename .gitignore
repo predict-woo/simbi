@@ -33,3 +33,6 @@ references/
 AGENTS.md
 CLAUDE.md
 .worktrees/
+
+## Rust
+target/

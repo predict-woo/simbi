@@ -1,0 +1,58 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["crates/editor", "crates/terminal"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+simbi-audio = { path = "crates/audio" }
+simbi-codex = { path = "crates/codex" }
+simbi-core = { path = "crates/core" }
+simbi-coreml = { path = "crates/coreml" }
+simbi-diarizer = { path = "crates/diarizer" }
+
+# UI. gpui-kit re-exports the gpui it is built on.
+gpui-kit = { version = "=1.2.0", features = ["syntect"] }
+
+# Apple frameworks. One objc2 family, so types cross crate boundaries.
+block2 = "0.6"
+objc2 = "0.6"
+objc2-core-ml = { version = "0.3", features = ["block2"] }
+objc2-foundation = "0.3"
+
+# Async, network and data
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1"
+
+# Small things
+half = "2"
+tempfile = "3"
+thiserror = "2"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+undocumented_unsafe_blocks = "warn"
+
+# Optimise dependencies in dev builds: gpui and the audio math are unusably slow without it.
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
