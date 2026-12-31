@@ -14,6 +14,7 @@ simbi-codex = { path = "crates/codex" }
 simbi-core = { path = "crates/core" }
 simbi-coreml = { path = "crates/coreml" }
 simbi-diarizer = { path = "crates/diarizer" }
+simbi-editor = { path = "crates/editor" }
 simbi-recording = { path = "crates/recording" }
 simbi-terminal = { path = "crates/terminal" }
 
@@ -35,14 +36,17 @@ portable-pty = "0.9"
 
 # Apple frameworks. One objc2 family, so types cross crate boundaries.
 block2 = "0.6"
+dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-av-foundation = "0.3"
 objc2-avf-audio = "0.3"
 objc2-core-audio = "0.3"
+objc2-core-audio-types = "0.3"
 objc2-core-foundation = "0.3"
 objc2-core-media = "0.3"
 objc2-core-ml = { version = "0.3", features = ["block2"] }
 objc2-foundation = "0.3"
+objc2-uniform-type-identifiers = "0.3"
 
 # Async, network and data
 futures-util = { version = "0.3", default-features = false }
