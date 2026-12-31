@@ -19,7 +19,10 @@ impl Script {
     pub const fn new(speaker: fn(usize) -> Option<usize>, voice: fn(usize) -> bool) -> Self {
         Self { speaker, voice, speakers_fail_at_push: None, speakers_fail_at_finish: false, voice_fails_at_push: None }
     }
+}
 
+#[cfg(test)]
+impl Script {
     /// Fails at the push of this number, counted from 1.
     pub const fn speakers_fail_at_push(self, push: usize) -> Self {
         Self { speakers_fail_at_push: Some(push), ..self }
@@ -32,7 +35,9 @@ impl Script {
     pub const fn voice_fails_at_push(self, push: usize) -> Self {
         Self { voice_fails_at_push: Some(push), ..self }
     }
+}
 
+impl Script {
     pub fn detectors(self) -> Detectors {
         Detectors {
             voice: Box::new(ScriptedVoice { script: self, samples: 0, chunks: 0, pushes: 0 }),

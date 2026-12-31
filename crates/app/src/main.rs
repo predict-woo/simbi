@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use gpui_kit::App;
 use gpui_kit::assets::AllAssets;
-use simbi_core::{Flags, Home, logging, onboarding};
+use simbi_core::{Flags, Home, is_released_app, logging, onboarding};
 use tokio::runtime::{Handle, Runtime};
 use tokio::time::timeout;
 
@@ -47,8 +47,7 @@ fn finish_everything(cx: &mut App) {
 
 fn main() -> anyhow::Result<()> {
     let log = logging::default_file();
-    // A development build leaves the installed app's log alone.
-    logging::init(&if cfg!(debug_assertions) { log.with_file_name("Simbi Debug.log") } else { log });
+    logging::init(&if is_released_app() { log } else { log.with_file_name("Simbi Debug.log") });
     // Codex, the network and recordings run on it. The main thread stays in it, so that
     // everything it starts finds its way there.
     let runtime = Runtime::new()?;

@@ -13,6 +13,147 @@ licenses have their full text inline.
 
 ## Components
 
+Simbi is written in Rust, and most of what it is made of are packages from
+<https://crates.io>. `Rust-Packages.html`, next to this file inside Simbi.app,
+lists every one of them with its license text. This section names the parts that
+are not packages, and the packages whose code Simbi could not exist without.
+
+### GPUI
+
+The user interface framework from the makers of the Zed editor.
+<https://github.com/zed-industries/gpui>
+
+Copyright 2022 - 2025 Zed Industries, Inc., under the
+[Apache License 2.0](#apache-license-20).
+
+### GPUI Kit
+
+The buttons, fields, menus and windows, with icons from
+[Lucide](https://lucide.dev) (ISC License).
+<https://github.com/longbridge/gpui-kit>
+
+Copyright 2024 - 2026 Longbridge, under the
+[Apache License 2.0](#apache-license-20).
+
+### quiet.md
+
+The engine of the Markdown editor.
+<https://github.com/s1dashu/quiet-md>
+
+Copyright (c) 2026 s1dashu, under the [MIT License](#mit-license).
+
+### RaTeX
+
+Math in notes, with the fonts of [KaTeX](https://katex.org).
+<https://github.com/erweixin/RaTeX>
+
+Under the [MIT License](#mit-license). KaTeX and its fonts are copyright (c)
+2013-2020 Khan Academy and other contributors, under the
+[MIT License](#mit-license).
+
+### Ghostty
+
+The embedded terminal's emulator (`libghostty-vt`), and the way box-drawing
+characters are drawn.
+<https://github.com/ghostty-org/ghostty>
+
+Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors, under the
+[MIT License](#mit-license).
+
+### Herdr (adapted)
+
+Key names, the scroll wheel and box-drawing characters in the embedded terminal
+are adapted from its app, in Simbi's `simbi-terminal` crate.
+<https://github.com/herdrdev/herdr-app>
+
+Licensed under the [Apache License 2.0](#apache-license-20).
+
+### nemotron-diarization-coreml (ported)
+
+Streaming speaker-diarization runtime for Nemotron-3-Diarization on the
+Apple Neural Engine, ported to Rust in Simbi's `simbi-diarizer`
+crate.
+<https://github.com/predict-woo/nemotron-diarization-coreml>
+
+Licensed under the [Apache License 2.0](#apache-license-20). Its NOTICE:
+
+```
+Nemotron-3-Diarization on CoreML
+Copyright 2026 the nemotron-diarization-coreml authors
+
+This project converts NVIDIA Nemotron-3-Diarization (https://huggingface.co/nvidia/Nemotron-3-Diarization) to
+CoreML. The model weights, and the CoreML models derived from them, are provided by NVIDIA under the OpenMDW
+License Agreement, version 1.1 (https://openmdw.ai/license/1-1/); they are not covered by this repository's
+Apache-2.0 license.
+
+The model and streaming logic follow the Hugging Face Transformers implementation of Nemotron-3-Diarization
+(https://github.com/huggingface/transformers), Copyright The HuggingFace Inc. team, licensed under Apache-2.0.
+
+The Neural Engine formulation follows the layout of apple/ml-ane-transformers
+(https://github.com/apple/ml-ane-transformers).
+```
+
+### Opus
+
+Audio codec, from xiph.org.
+<https://opus-codec.org>
+
+```
+Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,
+                    Jean-Marc Valin, Timothy B. Terriberry,
+                    CSIRO, Gregory Maxwell, Mark Borgerding,
+                    Erik de Castro Lopo, Mozilla, Amazon
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+- Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+- Neither the name of Internet Society, IETF or IETF Trust, nor the
+names of specific contributors, may be used to endorse or promote
+products derived from this software without specific prior written
+permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
+OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Opus is subject to the royalty-free patent licenses which are
+specified at:
+
+Xiph.Org Foundation:
+https://datatracker.ietf.org/ipr/1524/
+
+Microsoft Corporation:
+https://datatracker.ietf.org/ipr/1914/
+
+Broadcom Corporation:
+https://datatracker.ietf.org/ipr/1526/
+```
+
+### anydoc (bundled helper)
+
+Document-to-Markdown converter, which `Simbi.app/Contents/Helpers/anydoc` is
+built from.
+<https://github.com/firecrawl/anydoc>
+
+Copyright (c) 2026 Sideguide Technologies Inc., under the
+[MIT License](#mit-license).
+
 ### Sparkle
 
 Software update framework.
@@ -157,203 +298,6 @@ STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
 IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 ```
-
-### FluidAudio
-
-On-device speech models for Apple platforms; Simbi uses its voice activity
-detection.
-<https://github.com/FluidInference/FluidAudio>
-
-Licensed under the [Apache License 2.0](#apache-license-20).
-
-### nemotron-diarization-coreml (ported)
-
-Streaming speaker-diarization runtime for Nemotron-3-Diarization on the
-Apple Neural Engine, ported into Simbi's `NemotronDiarization` and
-`CTorchTopK` targets.
-<https://github.com/predict-woo/nemotron-diarization-coreml>
-
-Licensed under the [Apache License 2.0](#apache-license-20). Its NOTICE:
-
-```
-Nemotron-3-Diarization on CoreML
-Copyright 2026 the nemotron-diarization-coreml authors
-
-This project converts NVIDIA Nemotron-3-Diarization (https://huggingface.co/nvidia/Nemotron-3-Diarization) to
-CoreML. The model weights, and the CoreML models derived from them, are provided by NVIDIA under the OpenMDW
-License Agreement, version 1.1 (https://openmdw.ai/license/1-1/); they are not covered by this repository's
-Apache-2.0 license.
-
-The model and streaming logic follow the Hugging Face Transformers implementation of Nemotron-3-Diarization
-(https://github.com/huggingface/transformers), Copyright The HuggingFace Inc. team, licensed under Apache-2.0.
-
-The Neural Engine formulation follows the layout of apple/ml-ane-transformers
-(https://github.com/apple/ml-ane-transformers).
-```
-
-### swift-markdown-engine
-
-TextKit 2 live-styled markdown editor.
-<https://github.com/nodes-app/swift-markdown-engine>
-
-Licensed under the [Apache License 2.0](#apache-license-20).
-
-### HighlighterSwift (dependency of swift-markdown-engine)
-
-Code syntax highlighting, wrapping Highlight.js.
-<https://github.com/smittytone/HighlighterSwift>
-
-- Copyright (c) 2026 Tony Smith (@smittytone), under the
-  [MIT License](#mit-license).
-- Portions copyright (c) 2016 Juan Pablo Illanes, under the
-  [MIT License](#mit-license).
-- Portions (Highlight.js) copyright (c) 2006-2026 Josh Goebel and other
-  contributors, under the [BSD 3-Clause License](#bsd-3-clause-license).
-
-### SwiftMath (dependency of swift-markdown-engine)
-
-LaTeX math rendering.
-<https://github.com/mgriebling/SwiftMath>
-
-Copyright (c) 2023 Computer Inspirations, under the [MIT License](#mit-license).
-
-SwiftMath bundles the following math fonts, which ship inside Simbi.app in
-SwiftMath's resource bundle together with their license files:
-
-- Latin Modern Math and TeX Gyre Termes Math, under the GUST Font License
-  (GUST-FONT-LICENSE.txt in the bundle).
-- Asana Math, Euler Math, Fira Math, Garamond Math, KpMath, Lete Sans Math,
-  Libertinus Math, Noto Sans Math, and XITS Math, under the SIL Open Font
-  License 1.1 (OFL.txt in the bundle;
-  <https://openfontlicense.org>).
-
-### MSDisplayLink (dependency of libghostty-spm)
-
-Cross-platform display-link abstraction.
-<https://github.com/Lakr233/MSDisplayLink>
-
-Copyright (c) 2024 Lakr Aream, under the [MIT License](#mit-license).
-
-### Ghostty / libghostty-spm
-
-Embedded terminal emulator (GhosttyKit XCFramework, packaged for SwiftPM).
-<https://github.com/ghostty-org/ghostty> and
-<https://github.com/Lakr233/libghostty-spm>
-
-- Ghostty: copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors, under
-  the [MIT License](#mit-license).
-- libghostty-spm packaging: copyright (c) 2026 @Lakr233, under the
-  [MIT License](#mit-license).
-
-### OutlineView (vendored)
-
-SwiftUI wrapper around NSOutlineView.
-<https://github.com/Sameesunkaria/OutlineView>
-
-Copyright (c) 2021 Samar Sunkaria, under the [MIT License](#mit-license).
-
-### SplitView (vendored)
-
-SwiftUI split panes.
-<https://github.com/stevengharris/SplitView>
-
-Copyright (c) 2023 Steven G. Harris, under the [MIT License](#mit-license).
-
-### Opus (vendored)
-
-Audio codec, from xiph.org.
-<https://opus-codec.org>
-
-```
-Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,
-                    Jean-Marc Valin, Timothy B. Terriberry,
-                    CSIRO, Gregory Maxwell, Mark Borgerding,
-                    Erik de Castro Lopo, Mozilla, Amazon
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions
-are met:
-
-- Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
-
-- Redistributions in binary form must reproduce the above copyright
-notice, this list of conditions and the following disclaimer in the
-documentation and/or other materials provided with the distribution.
-
-- Neither the name of Internet Society, IETF or IETF Trust, nor the
-names of specific contributors, may be used to endorse or promote
-products derived from this software without specific prior written
-permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
-OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
-EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-Opus is subject to the royalty-free patent licenses which are
-specified at:
-
-Xiph.Org Foundation:
-https://datatracker.ietf.org/ipr/1524/
-
-Microsoft Corporation:
-https://datatracker.ietf.org/ipr/1914/
-
-Broadcom Corporation:
-https://datatracker.ietf.org/ipr/1526/
-```
-
-### libwebm (vendored)
-
-WebM container muxer/parser.
-<https://github.com/webmproject/libwebm>
-
-Copyright (c) 2010, Google Inc. All rights reserved. Licensed under the
-[BSD 3-Clause License](#bsd-3-clause-license), with the following additional
-patent grant:
-
-```
-Additional IP Rights Grant (Patents)
-------------------------------------
-
-"These implementations" means the copyrightable works that implement the WebM
-codecs distributed by Google as part of the WebM Project.
-
-Google hereby grants to you a perpetual, worldwide, non-exclusive, no-charge,
-royalty-free, irrevocable (except as stated in this section) patent license to
-make, have made, use, offer to sell, sell, import, transfer, and otherwise
-run, modify and propagate the contents of these implementations of WebM, where
-such license applies only to those patent claims, both currently owned by
-Google and acquired in the future, licensable by Google that are necessarily
-infringed by these implementations of WebM. This grant does not include claims
-that would be infringed only as a consequence of further modification of these
-implementations. If you or your agent or exclusive licensee institute or order
-or agree to the institution of patent litigation or any other patent
-enforcement activity against any entity (including a cross-claim or
-counterclaim in a lawsuit) alleging that any of these implementations of WebM
-or any code incorporated within any of these implementations of WebM
-constitute direct or contributory patent infringement, or inducement of
-patent infringement, then any patent rights granted to you under this License
-for these implementations of WebM shall terminate as of the date such
-litigation is filed.
-```
-
-### anydoc (bundled helper)
-
-Document-to-markdown converter CLI, bundled at
-`Simbi.app/Contents/Helpers/anydoc`.
-<https://github.com/firecrawl/anydoc>
-
-Copyright (c) 2026 Sideguide Technologies Inc., under the
-[MIT License](#mit-license).
 
 ## Machine-learning models (downloaded at runtime)
 

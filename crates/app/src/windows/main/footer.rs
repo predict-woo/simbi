@@ -74,8 +74,6 @@ fn render_update(cx: &App) -> Option<AnyElement> {
         Button::new("update")
             .ghost()
             .small()
-            .w_full()
-            .justify_start()
             .icon(Icon::new(IconName::CircleArrowDown).text_color(theme.primary))
             .label(label)
             .on_click(move |_, _, cx| updates.update(cx, Updates::check))
@@ -101,7 +99,7 @@ impl Render for Footer {
             .flex_shrink_0()
             .p_2()
             .gap_1()
-            .children(render_update(cx))
+            .children(render_update(cx).map(|update| h_flex().child(update)))
             .child(h_flex().justify_between().child(self.render_codex(cx)).child(settings))
     }
 }

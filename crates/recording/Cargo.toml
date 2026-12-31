@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Speech models that hear what a test of another crate says.
+testing = []
+
 [dependencies]
 reqwest.workspace = true
 serde.workspace = true

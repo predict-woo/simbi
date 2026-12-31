@@ -1,0 +1,21 @@
+[package]
+name = "simbi-anydoc"
+description = "The command that Codex converts documents with: Contents/Helpers/anydoc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "anydoc"
+path = "src/main.rs"
+
+[dependencies]
+anydoc = "0.1.7"
+anyhow.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

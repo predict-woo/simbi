@@ -2,7 +2,7 @@
 
 mod file_listener;
 mod listener;
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub(crate) mod scripted;
 mod speakers;
 mod voice;

@@ -71,6 +71,7 @@ rubato = "5.2"
 webm-iterable = "0.7.1"
 
 # Small things
+anyhow = "1"
 half = "2"
 jiff = "1"
 libc = "0.2"

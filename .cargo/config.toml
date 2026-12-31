@@ -1,0 +1,4 @@
+# The oldest macOS that Simbi runs on, for the C code in dependencies too. The speaker model
+# needs it. packaging/Info.plist and scripts/appcast.py say the same.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "15.0"

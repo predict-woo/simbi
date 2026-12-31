@@ -131,3 +131,13 @@ fn a_file_that_is_not_text_is_left_alone(cx: &mut TestAppContext) {
     page.document.update(cx, Document::save);
     assert_eq!(fs::read(&path).unwrap(), [0xff, 0xfe, 0x00]);
 }
+
+#[gpui_kit::test]
+fn an_edit_is_saved_when_the_document_is_closed_right_after_it(cx: &mut TestAppContext) {
+    let (page, cx) = Page::open(Some("one"), cx);
+    page.edit("two", cx);
+    let Page { folder, disk: _disk, document } = page;
+    cx.update(|_, _| drop(document));
+    cx.run_until_parked();
+    assert_eq!(fs::read_to_string(folder.path().join("note.md")).unwrap(), "two");
+}

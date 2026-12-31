@@ -9,10 +9,9 @@ use simbi_audio::{
     Clip, ClipDevices, Devices, InputDevice, InputDevices, MacDevices, Pace, Playback, PlaybackError,
     request_microphone,
 };
-use simbi_codex::TranscriptionClient;
 use simbi_core::NoteFolder;
 use simbi_recording::models::SpeechModels;
-use simbi_recording::transcription::Transcription;
+use simbi_recording::transcription::{Transcriber, Transcription};
 
 use crate::follow::follow;
 
@@ -48,7 +47,7 @@ impl Sound {
         microphones: Entity<Microphones>,
         input: Input,
         is_muted: bool,
-        transcriber: TranscriptionClient,
+        transcriber: impl Transcriber,
     ) -> Self {
         let transcriber = Arc::new(transcriber);
         let open = move |note| Transcription::open(note, transcriber.clone());

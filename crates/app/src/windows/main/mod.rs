@@ -4,6 +4,8 @@
 mod account;
 mod empty;
 mod footer;
+#[cfg(test)]
+mod tests;
 
 use std::rc::Rc;
 

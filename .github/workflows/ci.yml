@@ -5,49 +5,31 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  lint:
-    name: swift-format lint
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v5
-      - name: Lint (toolchain-bundled swift format)
-        # Explicit paths: never sweep .build/ dependency checkouts.
-        run: >
-          swift format lint --strict --recursive
-          App Packages/SimbiKit/Sources Packages/SimbiKit/Tests
-          Packages/SimbiKit/Package.swift
-
   test:
-    name: Build & test packages
+    name: Format, lint and test
     runs-on: macos-26
-    # Normally 3 to 5 minutes; a hang would otherwise run for 6 hours.
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/cache@v4
-        with:
-          path: |
-            Packages/SimbiKit/.build
-            ~/Library/Caches/org.swift.swiftpm
-            ~/Library/org.swift.swiftpm
-          key: spm-${{ runner.os }}-${{ hashFiles('**/Package.resolved') }}
-      - name: Build
-        run: swift build --package-path Packages/SimbiKit
+      - uses: ./.github/actions/setup
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test
-        run: swift test --package-path Packages/SimbiKit
+        run: cargo test --locked --workspace
 
-  app-build:
-    name: Assemble app (unsigned)
+  app:
+    name: Assemble app
     runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Generate project
-        run: xcodegen generate
-      - name: Build app
-        run: >
-          xcodebuild -project Simbi.xcodeproj -scheme Simbi
-          -destination 'platform=macOS' build
-          CODE_SIGNING_ALLOWED=NO
+      - uses: ./.github/actions/setup
+      - name: Bundle
+        run: scripts/bundle.sh

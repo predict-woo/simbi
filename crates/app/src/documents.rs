@@ -34,7 +34,7 @@ pub struct Document {
     is_locked: bool,
     save: Option<Task<()>>,
     read: Option<Task<()>>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 /// What the user has to know about a document.
@@ -90,6 +90,8 @@ impl Document {
                     this.read(cx);
                 }
             }),
+            // The user can type until the very moment it is closed.
+            cx.on_release(Self::write),
         ];
         let this = cx.weak_entity();
         cx.default_global::<Documents>().0.push(this);
@@ -138,7 +140,7 @@ impl Document {
         }
     }
 
-    fn text(&self, cx: &mut Context<Self>) -> String {
+    fn text(&self, cx: &mut App) -> String {
         self.editor.update(cx, |editor, _| editor.markdown().to_owned())
     }
 
@@ -146,13 +148,18 @@ impl Document {
         self.sync.edited();
         self.save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
-            // The document saved itself if it was closed in the meantime.
+            // It was saved already if it is closed by now.
             _ = this.update(cx, Self::save);
         }));
     }
 
     /// Writes pending edits now.
     pub fn save(&mut self, cx: &mut Context<Self>) {
+        self.write(cx);
+        cx.notify();
+    }
+
+    fn write(&mut self, cx: &mut App) {
         self.save = None;
         if !self.sync.wants_saving() {
             return;
@@ -169,7 +176,6 @@ impl Document {
             tracing::error!("saving {} failed: {error}", self.path.display());
         }
         self.has_save_failed = result.is_err();
-        cx.notify();
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {

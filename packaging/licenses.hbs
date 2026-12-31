@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Rust packages in Simbi</title>
+<style>
+:root { color-scheme: light dark }
+body { font: 14px/1.5 system-ui, sans-serif; max-width: 50rem; margin: 2rem auto; padding: 0 1rem }
+pre { white-space: pre-wrap; font-size: .85em }
+</style>
+<h1>Rust packages in Simbi</h1>
+<p>The other parts of Simbi are listed in THIRD-PARTY-LICENSES.md, next to this file.</p>
+{{#each licenses}}
+<details>
+<summary>{{name}}: {{#each used_by}}{{crate.name}} {{crate.version}}{{#unless @last}}, {{/unless}}{{/each}}</summary>
+<pre>{{text}}</pre>
+</details>
+{{/each}}
+</html>

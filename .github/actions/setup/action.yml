@@ -1,0 +1,16 @@
+name: Set up the build
+description: What the README asks for before the first build, and a cache of the dependencies
+
+runs:
+  using: composite
+  steps:
+    - name: Install Zig
+      shell: bash
+      run: |
+        brew install zig@0.15
+        echo "$(brew --prefix zig@0.15)/bin" >> "$GITHUB_PATH"
+    # rustup is on the runner and installs the toolchain that rust-toolchain.toml names.
+    - name: Install Rust
+      shell: bash
+      run: rustup toolchain install
+    - uses: Swatinem/rust-cache@v2

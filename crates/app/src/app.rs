@@ -2,7 +2,7 @@
 
 use gpui_kit::{App, AppContext as _, Entity, Global};
 use simbi_codex::{Installation, Jobs as Agents, TranscriptionClient};
-use simbi_core::{Defaults, Flags, Home};
+use simbi_core::{Defaults, Flags, Home, is_released_app};
 use simbi_recording::models::{ModelStore, SpeechModels};
 
 use crate::codex::Codex;
@@ -98,17 +98,18 @@ impl Simbi {
     }
 }
 
-/// What this Mac remembers. A development build leaves the installed app's values alone.
+/// What this Mac remembers.
 pub fn defaults() -> Defaults {
-    let separate = if cfg!(debug_assertions) { Defaults::suite("app.getsimbi.mac.debug") } else { None };
+    let separate = if is_released_app() { None } else { Defaults::suite("app.getsimbi.mac.debug") };
+    // A copy that has this very name gets no suite, and needs none.
     separate.unwrap_or_else(Defaults::standard)
 }
 
-/// Where the speech models are. A development build leaves the installed app's alone.
+/// Where the speech models are.
 fn model_store() -> ModelStore {
-    if cfg!(debug_assertions) {
-        ModelStore::new(std::env::home_dir().unwrap_or_default().join("Library/Application Support/Simbi Debug/Models"))
-    } else {
+    if is_released_app() {
         ModelStore::standard()
+    } else {
+        ModelStore::new(std::env::home_dir().unwrap_or_default().join("Library/Application Support/Simbi Debug/Models"))
     }
 }

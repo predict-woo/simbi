@@ -28,7 +28,14 @@ const DOWNLOAD: f64 = 0.6;
 
 /// The speech models of this process. Clones share them.
 #[derive(Clone)]
-pub struct SpeechModels(Pool<CoreMl>);
+pub struct SpeechModels(Source);
+
+#[derive(Clone)]
+enum Source {
+    CoreMl(Pool<CoreMl>),
+    #[cfg(feature = "testing")]
+    Scripted(crate::speech::scripted::Script),
+}
 
 /// How far the speech models are.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -71,24 +78,44 @@ pub enum SpeechModelError {
 impl SpeechModels {
     /// Loads nothing yet. Has to be called on a tokio runtime.
     pub fn new(store: ModelStore) -> Self {
-        Self(Pool::new(CoreMl(store)))
+        Self(Source::CoreMl(Pool::new(CoreMl(store))))
+    }
+
+    /// Models that are always ready and hear the same in every recording: which speaker is
+    /// talking in a frame, and whether there is a voice in a voice chunk.
+    #[cfg(feature = "testing")]
+    pub fn scripted(speaker: fn(usize) -> Option<usize>, voice: fn(usize) -> bool) -> Self {
+        Self(Source::Scripted(crate::speech::scripted::Script::new(speaker, voice)))
     }
 
     pub fn status(&self) -> watch::Receiver<ModelStatus> {
-        self.0.status()
+        match &self.0 {
+            Source::CoreMl(pool) => pool.status(),
+            #[cfg(feature = "testing")]
+            Source::Scripted(_) => watch::channel(ModelStatus::Ready).1,
+        }
     }
 
     /// Downloads and loads the models in the background, if they aren't there yet. The
     /// app does this at launch, so that Record doesn't have to wait.
     pub fn warm_up(&self) {
-        self.0.warm_up();
+        match &self.0 {
+            Source::CoreMl(pool) => pool.warm_up(),
+            #[cfg(feature = "testing")]
+            Source::Scripted(_) => {}
+        }
     }
 
     /// The models for one recording or import. Waits for them if need be, and tries to
     /// get them again if that failed before.
     pub fn check_out(&self) -> impl Future<Output = Result<Detectors, SpeechModelError>> + Send + use<> {
-        let pool = self.0.clone();
+        let source = self.0.clone();
         async move {
+            let pool = match source {
+                Source::CoreMl(pool) => pool,
+                #[cfg(feature = "testing")]
+                Source::Scripted(script) => return Ok(script.detectors()),
+            };
             let (voice, speakers) = pool.check_out().await?;
             let voice = SileroVoice::new(voice).map_err(|error| SpeechModelError::Load(error.to_string()))?;
             Ok(Detectors { voice: Box::new(voice), speakers: Box::new(NemotronSpeakers::new(speakers)) })

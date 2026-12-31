@@ -1,7 +1,8 @@
 use std::fs;
+use std::time::Duration;
 
 use gpui_kit::{Entity, TestAppContext};
-use simbi_core::NoteFolder;
+use simbi_core::{NoteFolder, Transcript};
 
 use super::*;
 use crate::testing::TestApp;
@@ -107,4 +108,46 @@ fn an_attached_file_is_converted_once(cx: &mut TestAppContext) {
     assert_eq!(state(cx), [FileState::Done]);
     app.disk_changed(cx);
     assert_eq!(app.turns(), 1);
+}
+
+#[gpui_kit::test]
+fn a_recording_becomes_a_transcript_and_then_ai_notes(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    let note = app.add_note("Standup", cx);
+    let jobs = app.simbi.jobs.update(cx, |jobs, cx| jobs.of(&note, cx));
+    let recorder = jobs.read_with(cx, |jobs, _| jobs.recorder().clone());
+    let is_saving = |cx: &mut TestAppContext| app.simbi.jobs.read_with(cx, |jobs, cx| jobs.is_saving_sound(cx));
+
+    recorder.update(cx, Recorder::start);
+    app.wait(Duration::from_secs(8), cx);
+    recorder.read_with(cx, |recorder, _| {
+        assert!(matches!(recorder.state(), RecorderState::Recording(_)));
+        assert!(recorder.status().is_some());
+    });
+    assert!(is_saving(cx), "the app may not be updated now");
+    assert!(jobs.read_with(cx, |jobs, cx| jobs.reason_to_stay(cx)).is_some());
+
+    recorder.update(cx, Recorder::stop);
+    app.wait(Duration::from_secs(5), cx);
+    assert!(recorder.read_with(cx, |recorder, _| matches!(recorder.state(), RecorderState::Idle)));
+    assert!(!is_saving(cx));
+    let transcript = Transcript::load(&note.transcript_file()).unwrap();
+    assert_eq!(transcript.cues().map(|cue| &*cue.text).collect::<Vec<_>>(), ["Hello"]);
+    assert_eq!(app.summary_state(&jobs, cx), "writing the first");
+}
+
+#[gpui_kit::test]
+fn a_recording_that_is_called_off_leaves_nothing(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    let note = app.add_note("Standup", cx);
+    let jobs = app.simbi.jobs.update(cx, |jobs, cx| jobs.of(&note, cx));
+    let recorder = jobs.read_with(cx, |jobs, _| jobs.recorder().clone());
+    recorder.update(cx, |recorder, cx| {
+        recorder.start(cx);
+        recorder.stop(cx);
+    });
+    app.wait(Duration::from_secs(1), cx);
+    assert!(!recorder.read_with(cx, |recorder, _| recorder.is_active()));
+    assert!(!note.audio_file().exists());
+    assert_eq!(app.turns(), 0);
 }

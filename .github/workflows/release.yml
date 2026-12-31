@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SPARKLE_VERSION: "2.9.4"
+  APP: target/bundle/Simbi.app
   FEED_URL: https://predict-woo.github.io/simbi/appcast.xml
 
 jobs:
@@ -63,27 +63,14 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Releasing $VERSION (build $BUILD) to the $CHANNEL channel"
 
-      # A build signed with the placeholder key can never be updated by
-      # Sparkle — fail before it reaches anyone.
-      - name: Verify update-signing key is configured
-        run: |
-          if grep -q 'REPLACE_WITH_generate_keys_OUTPUT' project.yml; then
-            echo "::error::SPARKLE_PUBLIC_ED_KEY is still a placeholder. See docs/release-setup.md"
-            exit 1
-          fi
+      - uses: ./.github/actions/setup
 
-      - name: Install build tools
-        run: brew install xcodegen create-dmg
+      - name: Install create-dmg
+        run: brew install create-dmg
 
-      - name: Fetch Sparkle release tools
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/sparkle"
-          curl -fsSL \
-            "https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VERSION}/Sparkle-${SPARKLE_VERSION}.tar.xz" \
-            | tar -xJ -C "$RUNNER_TEMP/sparkle"
-          # Smoke-test the tool; sign_update has no --version flag.
-          "$RUNNER_TEMP/sparkle/bin/sign_update" --help > /dev/null
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
 
       - name: Import Developer ID certificate
         uses: apple-actions/import-codesign-certs@v3
@@ -91,88 +78,40 @@ jobs:
           p12-file-base64: ${{ secrets.DEV_ID_CERT_P12 }}
           p12-password: ${{ secrets.DEV_ID_CERT_PASSWORD }}
 
-      # The vendored anydoc helper (scripts/fetch-anydoc.sh, run as a
-      # pre-build phase) must be universal in releases; the runner's Rust
-      # toolchain only carries the host target by default.
-      - name: Add Rust x86_64 target
-        run: rustup target add x86_64-apple-darwin
+      - name: Build and sign
+        env:
+          CODESIGN_IDENTITY: Developer ID Application
+        run: scripts/bundle.sh --release '${{ steps.meta.outputs.version }}'
 
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      - name: Build (Developer ID, hardened runtime)
+      - name: Verify what users would get
         run: |
           set -euo pipefail
-          xcodebuild \
-            -project Simbi.xcodeproj \
-            -scheme Simbi \
-            -configuration Release \
-            -destination 'platform=macOS' \
-            -derivedDataPath build \
-            MARKETING_VERSION='${{ steps.meta.outputs.version }}' \
-            CURRENT_PROJECT_VERSION='${{ steps.meta.outputs.build }}' \
-            CODE_SIGN_STYLE=Manual \
-            CODE_SIGN_IDENTITY="Developer ID Application" \
-            DEVELOPMENT_TEAM='${{ secrets.APPLE_TEAM_ID }}' \
-            OTHER_CODE_SIGN_FLAGS="--timestamp" \
-            CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
-            build
-
-      # The `build` action copies Sparkle.framework as shipped by the Sparkle
-      # project — its nested executables carry Sparkle's signature, which the
-      # notary service rejects. Re-sign inside-out with our Developer ID, then
-      # re-seal the app bundle the re-signing just invalidated.
-      - name: Re-sign Sparkle framework components
-        run: |
-          set -euo pipefail
-          APP=build/Build/Products/Release/Simbi.app
-          SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
-          SIGN=(codesign --force --sign "Developer ID Application" \
-            --options runtime --timestamp)
-          # Per Sparkle's docs only Downloader.xpc keeps its entitlements.
-          "${SIGN[@]}" "$SPARKLE/Versions/B/XPCServices/Installer.xpc"
-          "${SIGN[@]}" --preserve-metadata=entitlements \
-            "$SPARKLE/Versions/B/XPCServices/Downloader.xpc"
-          "${SIGN[@]}" "$SPARKLE/Versions/B/Autoupdate"
-          "${SIGN[@]}" "$SPARKLE/Versions/B/Updater.app"
-          "${SIGN[@]}" "$SPARKLE"
-          "${SIGN[@]}" --preserve-metadata=entitlements "$APP"
-
-      - name: Verify signature
-        run: |
-          set -euo pipefail
-          APP=build/Build/Products/Release/Simbi.app
-          codesign --verify --deep --strict --verbose=2 "$APP"
-          codesign -dv --verbose=4 "$APP" 2>&1 | grep -q 'flags=.*runtime' \
-            || { echo "::error::hardened runtime missing"; exit 1; }
-          # notarytool rejects any build whose main executable still has the
-          # debugger entitlement.
-          if codesign -d --entitlements - --xml "$APP" 2>/dev/null \
-            | grep -q get-task-allow; then
-            echo "::error::get-task-allow entitlement present"; exit 1
+          # One of these wrong, and updates stop for everyone who installs this build.
+          test "$(plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist")" = app.getsimbi.mac
+          test "$(plutil -extract CFBundleVersion raw "$APP/Contents/Info.plist")" = '${{ steps.meta.outputs.build }}'
+          test "$(plutil -extract SUFeedURL raw "$APP/Contents/Info.plist")" = "$FEED_URL"
+          # The notary service and Gatekeeper want our identity and the hardened runtime on
+          # everything that runs.
+          SPARKLE="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
+          for CODE in "$APP" "$APP/Contents/Helpers/anydoc" "$SPARKLE/Autoupdate" "$SPARKLE/Updater.app" \
+            "$SPARKLE/XPCServices/Installer.xpc" "$SPARKLE/XPCServices/Downloader.xpc"; do
+            codesign --verify --strict "$CODE"
+            SIGNATURE=$(codesign -dv --verbose=4 "$CODE" 2>&1)
+            grep -q 'TeamIdentifier=${{ secrets.APPLE_TEAM_ID }}' <<<"$SIGNATURE" \
+              && grep -q 'flags=.*runtime' <<<"$SIGNATURE" \
+              || { echo "::error::$CODE isn't signed for release"; exit 1; }
+          done
+          # A framework of some Homebrew package would be missing on every other Mac.
+          if otool -L "$APP/Contents/MacOS/Simbi" "$APP/Contents/Helpers/anydoc" \
+            | grep $'^\t' | grep -vE $'^\t(/usr/lib/|/System/)'; then
+            echo "::error::links to something that isn't part of macOS"; exit 1
           fi
-          # Sparkle's XPC services and Autoupdate.app must carry our identity
-          # (not Sparkle's) or notarization and updates are rejected.
-          codesign --verify --strict \
-            "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate"
-          codesign -dv \
-            "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate" 2>&1 \
-            | grep -q 'TeamIdentifier=${{ secrets.APPLE_TEAM_ID }}' \
-            || { echo "::error::Sparkle Autoupdate not signed with our team ID"; exit 1; }
-          # The bundled anydoc helper must be signed and universal, or
-          # notarization fails / Intel Macs silently lose the tool.
-          codesign --verify --strict "$APP/Contents/Helpers/anydoc"
-          lipo -archs "$APP/Contents/Helpers/anydoc" | grep -q x86_64 \
-            || { echo "::error::anydoc helper is not universal"; exit 1; }
-          lipo -archs "$APP/Contents/Helpers/anydoc" | grep -q arm64 \
-            || { echo "::error::anydoc helper is not universal"; exit 1; }
 
       - name: Notarize the app
         env:
           AC_API_KEY_P8: ${{ secrets.AC_API_KEY_P8 }}
         run: |
           set -euo pipefail
-          APP=build/Build/Products/Release/Simbi.app
           printf '%s' "$AC_API_KEY_P8" > "$RUNNER_TEMP/ac_key.p8"
           ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/Simbi.zip"
           xcrun notarytool submit "$RUNNER_TEMP/Simbi.zip" \
@@ -190,7 +129,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist stage
-          cp -R build/Build/Products/Release/Simbi.app stage/
+          ditto "$APP" stage/Simbi.app
           create-dmg \
             --volname "Simbi" \
             --window-size 540 380 \
@@ -274,7 +213,7 @@ jobs:
           fi
 
           printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$RUNNER_TEMP/ed_key"
-          SIGNED=$("$RUNNER_TEMP/sparkle/bin/sign_update" "dist/$DMG" \
+          SIGNED=$("$(scripts/fetch-sparkle.sh)/bin/sign_update" "dist/$DMG" \
             --ed-key-file "$RUNNER_TEMP/ed_key")
           rm -f "$RUNNER_TEMP/ed_key"
           # sign_update prints: sparkle:edSignature="…" length="…"

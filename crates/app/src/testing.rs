@@ -6,17 +6,27 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{AppContext as _, TestAppContext};
-use simbi_audio::{Clip, ClipDevices, Pace};
+use simbi_audio::{Clip, ClipDevices, Pace, SAMPLE_RATE};
 use simbi_codex::testing::FakeServer;
-use simbi_codex::{Installation, TranscriptionClient};
+use simbi_codex::{Installation, TranscriptionError};
 use simbi_core::{Changes, CodexPreview, Defaults, Flags, Home, NoteFolder};
-use simbi_recording::models::{ModelStore, SpeechModels};
+use simbi_recording::models::SpeechModels;
+use simbi_recording::transcription::Transcriber;
 use tempfile::TempDir;
 use tokio::runtime::{self, EnterGuard, Runtime};
 
 use crate::app::{Foundation, Simbi};
 use crate::codex::Codex;
 use crate::sound::{Input, Microphones, Sound};
+
+/// Hears the same in everything.
+struct SaysHello;
+
+impl Transcriber for SaysHello {
+    async fn transcribe(&self, _: Vec<u8>) -> Result<String, TranscriptionError> {
+        Ok("Hello".into())
+    }
+}
 
 /// The app with an empty notes folder, connected to a Codex that does what the test says.
 ///
@@ -41,13 +51,14 @@ impl TestApp {
         let simbi = cx.update(|cx| {
             gpui_kit::init(cx);
             let installation = Installation::new(folder.path().join("ChatGPT.app"), folder.path().join(".codex"));
-            let models = SpeechModels::new(ModelStore::new(folder.path().join("Models")));
-            let transcriber = TranscriptionClient::new(installation.clone(), server.clone());
-            // Nothing that a test does may listen to the Mac or play on it.
-            let silence = || Some(Clip::new([0.; 1]));
-            let devices = ClipDevices { microphone: silence(), system_audio: silence(), pace: Pace::RealTime };
+            // Someone talks for the first four seconds of a recording. Nothing that a test does
+            // may listen to the Mac or play on it.
+            let models = SpeechModels::scripted(|frame| (frame < 50).then_some(0), |chunk| chunk < 15);
+            let hour = Clip::new(vec![0.; 60 * 60 * SAMPLE_RATE as usize]);
+            let devices =
+                ClipDevices { microphone: Some(hour.clone()), system_audio: Some(hour), pace: Pace::RealTime };
             let (microphones, input) = (cx.new(|_| Microphones::default()), Input::Devices(Arc::new(devices)));
-            let sound = Sound::new(models, microphones, input, true, transcriber);
+            let sound = Sound::new(models, microphones, input, true, SaysHello);
             let connected = Some(CodexPreview::Connected);
             let codex = cx.new(|cx| Codex::with_server(installation, server, connected, cx));
             let defaults = Defaults::suite(folder.path().join("defaults").to_str().unwrap()).unwrap();
@@ -72,6 +83,18 @@ impl TestApp {
             self.runtime.block_on(tokio::time::sleep(Duration::from_millis(1)));
         }
         cx.run_until_parked();
+    }
+
+    /// Lets time pass for recordings, imports and uploads.
+    pub fn wait(&self, time: Duration, cx: &mut TestAppContext) {
+        // They open devices and read files on threads of their own.
+        cx.executor().allow_parking();
+        let step = Duration::from_millis(100);
+        for _ in 0..time.as_millis() / step.as_millis() {
+            cx.run_until_parked();
+            self.runtime.block_on(tokio::time::sleep(step));
+        }
+        self.settle(cx);
     }
 
     /// Notices what the test changed in the notes folder.
