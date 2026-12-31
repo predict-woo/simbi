@@ -59,8 +59,8 @@ struct PlaybackBar: View {
         }
         .padding(.horizontal, Design.paneInset)
         .padding(.vertical, Design.stripPadding)
-        .onAppear { playback.refreshDuration() }
-        .onDisappear { playback.stopRefreshingDuration() }
+        .task(id: noteFolderURL) { playback.show() }
+        .onDisappear { playback.hide() }
     }
 
     private var transcriptURL: URL {

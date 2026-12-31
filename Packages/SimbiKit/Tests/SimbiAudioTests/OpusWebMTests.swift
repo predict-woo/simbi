@@ -97,6 +97,64 @@ struct OpusWebMTests {
         try encoder.finish()
     }
 
+    @Test("a recording goes on after a crash, wherever the crash cut the file")
+    func appendAfterCrash() throws {
+        let url = makeTempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        // What a crash right after a flush leaves: a started, empty cluster.
+        let crashed = try OpusWebMEncoder(fileURL: url, mode: .create)
+        try crashed.append(samples: tone(seconds: 5))
+        try crashed.flush()
+        let beforeCluster = try Data(contentsOf: url).count
+        try crashed.append(samples: tone(seconds: 0.1))
+        try crashed.flush()
+        let whole = try Data(contentsOf: url)
+        try crashed.finish()
+
+        for size in (beforeCluster - 60)...whole.count {
+            try whole.prefix(size).write(to: url)
+            let recovered = try OpusWebMDecoder(fileURL: url).endMilliseconds
+            #expect(recovered >= 4960, "file cut at \(size) bytes")
+
+            let (resumed, _) = try OpusWebMEncoder.forNextSession(
+                fileURL: url, baseSamples: Int(recovered) * 16)
+            try resumed.append(samples: tone(seconds: 1))
+            try resumed.finish()
+
+            let decoder = try OpusWebMDecoder(fileURL: url)
+            #expect(decoder.endMilliseconds == recovered + 1000, "file cut at \(size) bytes")
+            let (samples, start) = try decoder.decode(from: Double(recovered) / 1000)
+            #expect(start == Double(recovered) / 1000, "file cut at \(size) bytes")
+            #expect(samples.count == 16000, "file cut at \(size) bytes")
+        }
+    }
+
+    @Test("a note whose audio was deleted keeps its timeline")
+    func recreatedFileKeepsTheTimeline() throws {
+        let url = makeTempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let (encoder, created) = try OpusWebMEncoder.forNextSession(
+            fileURL: url, baseSamples: 60 * 16000)
+        #expect(created)
+        try encoder.append(samples: tone(seconds: 2))
+        #expect(try encoder.finish() == 62000)
+        #expect(try OpusWebMDecoder(fileURL: url).decode().startTime == 60)
+    }
+
+    @Test("a file that doesn't belong to the note's timeline is left alone")
+    func mismatchedFileIsRefused() throws {
+        let url = makeTempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let encoder = try OpusWebMEncoder(fileURL: url, mode: .create)
+        try encoder.append(samples: tone(seconds: 1))
+        try encoder.finish()
+        let before = try Data(contentsOf: url)
+        #expect(throws: OpusWebMError.timelineMismatch) {
+            try OpusWebMEncoder.forNextSession(fileURL: url, baseSamples: 60 * 16000)
+        }
+        #expect(try Data(contentsOf: url) == before)
+    }
+
     @Test("OpusHead layout")
     func opusHeadBytes() {
         let head = opusHead(preSkip48k: 312, inputSampleRate: 16000, channels: 1)

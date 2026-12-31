@@ -8,12 +8,12 @@ extension Notification.Name {
     public static let simbiRecordingDidEnd = Notification.Name("app.getsimbi.mac.recordingDidEnd")
 }
 
-/// "Is any note recording right now?", made observable.
+/// "Is any note recording right now?", made observable. An import whose
+/// audio isn't saved yet counts too: a relaunch would throw it away.
 ///
-/// `RecordingController` keeps one instance per note in a plain static
-/// dictionary, which SwiftUI cannot track. This mirrors the aggregate into an
-/// observable flag so views (and the updater) react to capture starting and
-/// stopping. `RecordingController.status` refreshes it.
+/// The per-note controllers live in a plain registry, which SwiftUI cannot
+/// track. This mirrors the aggregate into an observable flag so views (and
+/// the updater) react to it. The controllers refresh it.
 @MainActor
 @Observable
 public final class RecordingActivity {
@@ -24,7 +24,9 @@ public final class RecordingActivity {
     private init() {}
 
     func refresh() {
-        let live = RecordingController.isAnyRecording
+        let live =
+            RecordingController.registry.all.contains { $0.status.isCapturing }
+            || ImportController.registry.all.contains { $0.isPreparingAudio }
         guard live != isRecording else { return }
         isRecording = live
         if !live {

@@ -61,6 +61,10 @@ public final class ThreadViewerManager {
                 endpoint = try await CodexServices.appServer.endpoint()
             } catch {
                 Log.codex.error("thread viewer for \(threadId) has no endpoint: \(error)")
+                let alert = NSAlert()
+                alert.messageText = "Couldn't open the Codex thread."
+                alert.informativeText = "Check that ChatGPT is installed and signed in."
+                alert.runModal()
                 return
             }
             let window = ThreadViewerWindow(

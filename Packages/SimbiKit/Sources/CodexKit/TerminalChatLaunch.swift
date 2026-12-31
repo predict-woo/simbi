@@ -46,6 +46,13 @@ public struct TerminalChatLaunch: Sendable, Equatable {
             ]) { _, new in new })
     }
 
+    /// The note's path relative to the home root, as shown to the agent.
+    static func notePath(noteFolderURL: URL, homeRootURL: URL) -> String {
+        let home = homeRootURL.standardizedFileURL.path
+        let note = noteFolderURL.standardizedFileURL.path
+        return note.hasPrefix(home + "/") ? String(note.dropFirst(home.count + 1)) : note
+    }
+
     /// The developer message codex starts with: CHAT.md's template (user
     /// file at the home root, or the built-in default) with
     /// `{{ note_path }}` and `{{ files }}` filled in. The inventory names
@@ -53,7 +60,7 @@ public struct TerminalChatLaunch: Sendable, Equatable {
     /// which also keeps long transcripts from pre-eating the context
     /// window the way the old inline-attachment prompt did.
     static func developerInstructions(noteFolderURL: URL, homeRootURL: URL) -> String {
-        let notePath = CodexChat.notePath(
+        let notePath = notePath(
             noteFolderURL: noteFolderURL, homeRootURL: homeRootURL)
         let files = inventory(noteFolderURL: noteFolderURL)
         let contents =

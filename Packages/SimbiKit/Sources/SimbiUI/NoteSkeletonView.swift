@@ -1,9 +1,7 @@
 import SplitViewKit
 import SwiftUI
 
-/// The note's editor | transcript split, shared by `NoteView` and
-/// `NoteSkeletonView` so the skeleton lands in exactly the real note's
-/// geometry: same divider position, same pane floors, same hairline.
+/// The note's editor | transcript split.
 struct NoteSplit<Editor: View, Transcript: View>: View {
     @ViewBuilder let editor: () -> Editor
     @ViewBuilder let transcript: () -> Transcript
@@ -44,59 +42,33 @@ struct NoteSplit<Editor: View, Transcript: View>: View {
     }
 }
 
-/// The divider position, shared by every note view (and its skeleton) for
-/// the app session so the ratio survives note switches.
+/// The divider position, kept for the app session so the ratio survives
+/// deselecting a note.
 /// One stable instance is also what
 /// SplitViewKit needs: it resets its internal fraction whenever the
 /// holder's value changes between renders, so a holder rebuilt per view
-/// (the old @State) snapped the divider back to 0.6 on every note switch.
+/// (the old @State) snapped the divider back to 0.6.
 /// Session-only by design: never persisted.
 @MainActor
 enum NoteSplitFraction {
     static let shared = FractionHolder(0.6)
 }
 
-/// What a clicked note shows while it loads:
-/// rounded, static shapes standing exactly where the real note's elements
-/// land (player bar, session divider, cue rows; tab strip, heading,
-/// paragraphs, bullets), titled with the clicked note, so the previous
-/// note's content never lingers and the real note replaces it in place.
-/// The same shape for every note (skeleton direction A, 2026-11-30), and
-/// static on purpose: an animation would stall while the real note builds.
-struct NoteSkeletonView: View {
-    let title: String
-
+/// The transcript pane of a clicked note while it loads. Together with
+/// `EditorSkeleton`: rounded, static shapes standing exactly where the real
+/// note's elements land (player bar, session divider, cue rows; tab strip,
+/// heading, paragraphs, bullets), so the previous note's content never
+/// lingers and the real note replaces it in place. The same shape for every
+/// note (skeleton direction A, 2026-11-30), and static on purpose: an
+/// animation would stall while the real note builds.
+struct TranscriptPaneSkeleton: View {
     var body: some View {
-        NoteSplit(editor: { EditorSkeleton() }, transcript: { transcriptPane })
-            .navigationTitle(title)
-            .toolbar {
-                // The real note's toolbar items, inert while loading, so the
-                // toolbar keeps its shape when the note lands.
-                ToolbarItem {
-                    Button {
-                    } label: {
-                        Label("Chat", systemImage: "bubble.left.and.bubble.right")
-                    }
-                    .disabled(true)
-                }
-                ToolbarItem {
-                    Button("Show in Finder", systemImage: "folder") {}
-                        .disabled(true)
-                }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Loading \(title)")
-    }
-
-    private var transcriptPane: some View {
         VStack(spacing: 0) {
             PlayerBarSkeleton()
             Divider()
             TranscriptSkeleton()
         }
-        // The real transcript pane's surface, so the pane doesn't change
-        // shade when the note lands.
-        .background(.background.secondary)
+        .accessibilityHidden(true)
     }
 }
 
@@ -219,7 +191,7 @@ private struct PlayerBarSkeleton: View {
 /// underlined), then at the editor inset a title, a paragraph, a section
 /// heading, a short bullet list, and another paragraph, at the markdown
 /// engine's real heading sizes, list indent, and line heights.
-private struct EditorSkeleton: View {
+struct EditorSkeleton: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             tabStrip

@@ -1,89 +1,16 @@
 import AppKit
 import CodexKit
 import Foundation
-import Observation
 import SimbiKit
 import SwiftUI
 
-/// Watches and re-parses `transcript.vtt` on every file change.
-/// The parser is strict: on a malformed file the last good render is kept
-/// and a "temporarily invalid" badge shows.
-@MainActor
-@Observable
-final class TranscriptModel {
-    private(set) var document: VTTDocument?
-    private(set) var isInvalid = false
-
-    private let fileURL: URL
-    private var watcher: FileTreeWatcher?
-
-    /// The transcript as parsed off the main thread at note open
-    /// (`NoteOpenSnapshot`), plus the file stamp it was read at.
-    struct Preload: Equatable, Sendable {
-        /// Nil when the file is missing or doesn't parse.
-        let document: VTTDocument?
-        let stamp: FileStamp?
-
-        /// Stamp first, then contents: a write racing the read leaves the
-        /// stamp stale (forcing a re-read), never falsely fresh.
-        nonisolated static func read(noteFolderURL: URL) -> Preload {
-            let url = VTT.fileURL(noteFolder: noteFolderURL)
-            let stamp = FileStamp.current(at: url)
-            let document = (try? String(contentsOf: url, encoding: .utf8))
-                .flatMap { try? VTTParser.parse($0) }
-            return Preload(document: document, stamp: stamp)
-        }
-    }
-
-    init(noteFolderURL: URL) {
-        self.fileURL = VTT.fileURL(noteFolder: noteFolderURL)
-        refresh()
-        startWatching(noteFolderURL)
-    }
-
-    /// Starts from the transcript parsed off the main thread at note open;
-    /// if the file changed since (a live recording appending cues), re-reads
-    /// it instead, so nothing between the read and the watcher is lost.
-    init(noteFolderURL: URL, preloaded: Preload) {
-        self.fileURL = VTT.fileURL(noteFolder: noteFolderURL)
-        if FileStamp.current(at: fileURL) == preloaded.stamp {
-            document = preloaded.document
-        } else {
-            refresh()
-        }
-        startWatching(noteFolderURL)
-    }
-
-    private func startWatching(_ noteFolderURL: URL) {
-        // Watch the note folder (the file may not exist yet at note-open).
-        watcher = FileTreeWatcher.observing(url: noteFolderURL) { [weak self] in
-            self?.refresh()
-        }
-    }
-
-    func refresh() {
-        guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else {
-            document = nil
-            isInvalid = false
-            return
-        }
-        do {
-            document = try VTTParser.parse(text)
-            isInvalid = false
-        } catch {
-            // Keep the last good render (a mid-append read can be partial).
-            isInvalid = document != nil
-        }
-    }
-}
-
 /// One externally requested "look here" flash: a fresh
 /// id per request so citing the same cue twice still re-fires.
-public struct CueFlash: Equatable {
+struct CueFlash: Equatable {
     let row: Int
     let id: UUID
 
-    public init(row: Int) {
+    init(row: Int) {
         self.row = row
         self.id = UUID()
     }
@@ -93,9 +20,8 @@ public struct CueFlash: Equatable {
 /// session markers, click-to-seek playback and speaker rename.
 struct TranscriptView: View {
     let model: TranscriptModel
-    /// Current playback position: the cue containing it is highlighted
-    /// and kept scrolled into view (nil = not playing).
-    var playbackPosition: TimeInterval?
+    /// While it plays, the cue being heard is highlighted and kept in view.
+    var playback: PlaybackController?
     /// Click on a cue (timestamp or text) seeks playback there (nil =
     /// disabled, e.g. while recording).
     var onSeek: ((TimeInterval) -> Void)?
@@ -115,6 +41,7 @@ struct TranscriptView: View {
     /// behind it.
     var listReady: Bool = true
 
+    @State private var activeRow: Int?
     @State private var flashedRow: Int?
     @State private var renameTarget: RenameTarget?
     @State private var renameText = ""
@@ -143,20 +70,19 @@ struct TranscriptView: View {
 
     var body: some View {
         Group {
-            if let document = model.document, !document.entries.isEmpty, !listReady {
+            if let content = model.content, !content.rows.isEmpty, !listReady {
                 TranscriptSkeleton()
-            } else if let document = model.document, !document.entries.isEmpty {
-                let activeRow = activeRow(in: document.entries)
-                let speakerSlots = Design.speakerSlots(names: speakers(in: document.entries))
+            } else if let content = model.content, !content.rows.isEmpty {
                 ScrollViewReader { proxy in
                     // Native List avoids LazyVStack's estimated-height relayouts for long transcripts.
                     List {
-                        ForEach(document.entries.indices, id: \.self) { index in
-                            entryView(
-                                document.entries[index], row: index, isActive: index == activeRow,
-                                speakerSlots: speakerSlots
-                            )
-                            .id(index)
+                        ForEach(content.rows) { row in
+                            // One container per row, whatever the entry: List
+                            // builds only the visible rows as long as it knows
+                            // each is a single view.
+                            VStack(spacing: 0) {
+                                entryView(row)
+                            }
                             .listRowInsets(
                                 EdgeInsets(
                                     // List contributes 8 pt; these restore the pane's 16 pt inset.
@@ -181,11 +107,18 @@ struct TranscriptView: View {
                     // nil until the first scroll; that only matters once
                     // content overflows, which is exactly when following
                     // should wait for the user to reach the bottom.
-                    .onChange(of: document.entries.count) { oldCount, newCount in
-                        guard newCount > oldCount,
-                            oldCount <= 1 || (bottomRow ?? -1) >= oldCount - 2
+                    .onChange(of: content) { old, new in
+                        guard new.rows.count > old.rows.count,
+                            old.rows.count <= 1
+                                || (bottomRow ?? -1) >= old.rows[old.rows.count - 2].id
                         else { return }
-                        bottomRow = newCount - 1
+                        bottomRow = new.rows.last?.id
+                    }
+                    .background {
+                        if let playback {
+                            PlaybackFollower(
+                                playback: playback, content: content, activeRow: $activeRow)
+                        }
                     }
                     // Follow playback: keep the highlighted cue in view.
                     .onChange(of: activeRow) { _, row in
@@ -222,6 +155,11 @@ struct TranscriptView: View {
                         }
                     }
                 }
+            } else if model.isInvalid {
+                ContentUnavailableView(
+                    "Transcript Can't Be Read", systemImage: "exclamationmark.triangle",
+                    description: Text(
+                        "transcript.vtt in this note's folder is damaged. The recording itself is not affected."))
             } else {
                 ContentUnavailableView {
                     Label("No Recording", systemImage: "waveform")
@@ -229,7 +167,7 @@ struct TranscriptView: View {
                     VStack(spacing: Design.innerGap) {
                         Text("Press Record to capture the room")
                         Text("Simbi transcribes and labels each speaker as they talk.")
-                        if CodexSetupModel.shared.state != .connected {
+                        if CodexSetupModel.shared.state == .notInstalled {
                             Text("Transcription needs the ChatGPT app. See the sidebar footer.")
                                 .foregroundStyle(Color.statusWarning)
                         }
@@ -252,44 +190,16 @@ struct TranscriptView: View {
         }
     }
 
-    /// Every speaker in the transcript; alphabetical order over this set is
-    /// what deals the wheel colors.
-    private func speakers(in entries: [VTTEntry]) -> Set<String> {
-        var names = Set<String>()
-        for entry in entries {
-            if case .cue(_, _, _, let speaker, _, _) = entry {
-                names.insert(speaker)
-            }
-        }
-        return names
-    }
-
-    /// The cue containing the playback position, if any (positions inside
-    /// gaps or session markers highlight nothing).
-    private func activeRow(in entries: [VTTEntry]) -> Int? {
-        guard let position = playbackPosition else { return nil }
-        for (index, entry) in entries.enumerated() {
-            if case .cue(_, let start, let end, _, _, _) = entry,
-                position >= start, position < end
-            {
-                return index
-            }
-        }
-        return nil
-    }
-
     @ViewBuilder
-    private func entryView(
-        _ entry: VTTEntry, row: Int, isActive: Bool, speakerSlots: [String: Int]
-    ) -> some View {
-        switch entry {
+    private func entryView(_ row: TranscriptContent.Row) -> some View {
+        let slot = row.speakerSlot
+        switch row.entry {
         case .cue(_, let start, _, let speaker, let text, let continuation):
-            let slot = speakerSlots[speaker] ?? 0
             VStack(alignment: .leading, spacing: Design.innerGap) {
                 HStack(spacing: 8) {
                     Button {
                         renameText = speaker
-                        renameTarget = RenameTarget(name: speaker, row: row)
+                        renameTarget = RenameTarget(name: speaker, row: row.id)
                     } label: {
                         SpeakerChip(name: speaker, color: Design.speakerColor(slot: slot))
                     }
@@ -298,7 +208,7 @@ struct TranscriptView: View {
                     .help("Rename this speaker across the transcript")
                     .popover(
                         item: Binding(
-                            get: { renameTarget?.row == row ? renameTarget : nil },
+                            get: { renameTarget?.row == row.id ? renameTarget : nil },
                             set: { if $0 == nil { renameTarget = nil } })
                     ) { target in
                         renamePopover(target: target)
@@ -346,7 +256,7 @@ struct TranscriptView: View {
             // Playing-now highlight in the cue's speaker color, bleeding
             // slightly past the row bounds without affecting layout.
             .background {
-                if isActive || row == flashedRow {
+                if row.id == activeRow || row.id == flashedRow {
                     RoundedRectangle(cornerRadius: Design.Radius.row)
                         .fill(Design.speakerTint(slot: slot))
                         .padding(.horizontal, -8)
@@ -418,5 +328,20 @@ struct TranscriptView: View {
         guard !name.isEmpty, name != target.name else { return }
         onRenameSpeaker?(target.name, name)
         renameTarget = nil
+    }
+}
+
+/// Tracks which cue is being heard. A view of its own because the playback
+/// position changes ten times a second and the row only every few seconds:
+/// just this re-evaluates in between, not the list.
+private struct PlaybackFollower: View {
+    let playback: PlaybackController
+    let content: TranscriptContent
+    @Binding var activeRow: Int?
+
+    var body: some View {
+        let row = playback.isPlaying ? content.row(at: playback.position) : nil
+        Color.clear
+            .onChange(of: row, initial: true) { activeRow = row }
     }
 }

@@ -7,12 +7,13 @@ import Foundation
 /// System-audio capture: a CoreAudio process tap
 /// (`CATapDescription` + private aggregate device, macOS 14.4+) capturing
 /// system-wide output, converted to the pipeline format (16 kHz mono
-/// Float32) and delivered as an AsyncStream of sample batches.
+/// Float32) and delivered as an AsyncStream of sample batches. One instance
+/// covers one stretch of capture, see `CaptureSource`.
 ///
 /// Requires the system-audio-recording TCC permission; a denial surfaces as
 /// `tapCreationFailed` and the caller proceeds mic-only.
 @available(macOS 14.4, *)
-public final class SystemAudioCapture: @unchecked Sendable {
+public final class SystemAudioCapture: CaptureSource, @unchecked Sendable {
     public struct Options: Sendable {
         /// Empty = tap the whole system output (production). Non-empty =
         /// tap only these processes (used by the silent M6 spike).
@@ -43,13 +44,13 @@ public final class SystemAudioCapture: @unchecked Sendable {
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var ioProcID: AudioDeviceIOProcID?
     private var continuation: AsyncStream<[Float]>.Continuation?
+    /// Unregisters the device listeners.
+    private var stopListening: [() -> Void] = []
 
     public init(options: Options = Options()) {
         self.options = options
     }
 
-    /// Starts the tap and returns the 16 kHz mono batch stream. The stream
-    /// finishes when `stop()` is called.
     public func start() throws -> AsyncStream<[Float]> {
         let description: CATapDescription
         if options.pids.isEmpty {
@@ -69,14 +70,9 @@ public final class SystemAudioCapture: @unchecked Sendable {
         tapID = tap
 
         do {
+            let tapFormatProperty = Self.address(kAudioTapPropertyFormat)
             var streamDescription = AudioStreamBasicDescription()
-            var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-            var address = AudioObjectPropertyAddress(
-                mSelector: kAudioTapPropertyFormat,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain)
-            let formatStatus = AudioObjectGetPropertyData(
-                tapID, &address, 0, nil, &size, &streamDescription)
+            let formatStatus = Self.read(tapFormatProperty, of: tapID, into: &streamDescription)
             guard formatStatus == noErr else {
                 throw CaptureError.tapFormatUnavailable(formatStatus)
             }
@@ -127,11 +123,60 @@ public final class SystemAudioCapture: @unchecked Sendable {
             guard startStatus == noErr else {
                 throw CaptureError.ioSetupFailed(startStatus)
             }
+            // The tap follows the output device, and with it the sample rate
+            // the converter above was made for.
+            endStream(
+                continuation, whenValueChanges: Self.address(kAudioHardwarePropertyDefaultOutputDevice),
+                of: AudioObjectID(kAudioObjectSystemObject), initial: AudioDeviceID())
+            endStream(
+                continuation, whenValueChanges: tapFormatProperty, of: tapID,
+                initial: AudioStreamBasicDescription())
             return stream
         } catch {
             stop()
             throw error
         }
+    }
+
+    /// Finishes the stream once a CoreAudio property no longer has the value
+    /// it has now. Its listeners also fire when nothing changed.
+    private func endStream<Value: BitwiseCopyable & Sendable>(
+        _ continuation: AsyncStream<[Float]>.Continuation,
+        whenValueChanges address: AudioObjectPropertyAddress, of object: AudioObjectID,
+        initial: Value
+    ) {
+        let bytes: @Sendable () -> [UInt8]? = {
+            var value = initial
+            guard Self.read(address, of: object, into: &value) == noErr else { return nil }
+            return withUnsafeBytes(of: &value) { Array($0) }
+        }
+        let before = bytes()
+        let listener: AudioObjectPropertyListenerBlock = { _, _ in
+            if bytes() != before { continuation.finish() }
+        }
+        var listened = address
+        guard AudioObjectAddPropertyListenerBlock(object, &listened, queue, listener) == noErr
+        else { return }
+        stopListening.append { [queue] in
+            var listened = address
+            AudioObjectRemovePropertyListenerBlock(object, &listened, queue, listener)
+        }
+    }
+
+    private static func address(
+        _ selector: AudioObjectPropertySelector
+    ) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(
+            mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+    }
+
+    private static func read<Value: BitwiseCopyable>(
+        _ address: AudioObjectPropertyAddress, of object: AudioObjectID, into value: inout Value
+    ) -> OSStatus {
+        var address = address
+        var size = UInt32(MemoryLayout<Value>.size)
+        return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value)
     }
 
     /// Converts one IO cycle's tap buffers to 16 kHz mono and yields them
@@ -152,6 +197,8 @@ public final class SystemAudioCapture: @unchecked Sendable {
     /// Stops IO and tears down the aggregate device and tap. Safe to call
     /// on a partially started capture.
     public func stop() {
+        for remove in stopListening { remove() }
+        stopListening = []
         if aggregateID != kAudioObjectUnknown, let ioProcID {
             AudioDeviceStop(aggregateID, ioProcID)
             AudioDeviceDestroyIOProcID(aggregateID, ioProcID)

@@ -21,6 +21,13 @@ public final class FileTreeModel {
         }
     }
     public private(set) var bootstrapError: Error?
+    /// What a sidebar action couldn't do, for the alert; nil once dismissed.
+    var failure: Failure?
+
+    struct Failure: Equatable {
+        let title: String
+        let message: String
+    }
 
     /// Whether the current selection came from a key press in the sidebar
     /// (arrow keys, type-select), so the note view can wait for a pause
@@ -41,6 +48,10 @@ public final class FileTreeModel {
 
     private var watcher: FileTreeWatcher?
     private var selectedFileIdentifier: Data?
+    /// Bumped by every scan; a background scan that was overtaken is dropped.
+    private var scanCount = 0
+    private var scanning = false
+    private var scanAgain = false
 
     public init(home: SimbiHome = SimbiHome()) {
         self.home = home
@@ -50,10 +61,12 @@ public final class FileTreeModel {
         selection.flatMap { FileTreeNode.find($0, in: nodes) }
     }
 
-    /// Bootstraps `~/Simbi`, scans it, and starts watching for changes.
+    /// Bootstraps the notes folder, scans it, and starts watching for
+    /// changes. Called again to retry after a `bootstrapError`.
     public func start() {
         do {
             try home.bootstrap()
+            bootstrapError = nil
         } catch {
             bootstrapError = error
             Log.files.error("bootstrapping \(home.rootURL.path) failed: \(error)")
@@ -61,12 +74,42 @@ public final class FileTreeModel {
         refresh()
 
         watcher = FileTreeWatcher.observing(url: home.rootURL) { [weak self] in
-            self?.refresh()
+            self?.refreshInBackground()
+        }
+    }
+
+    /// The watcher's refresh. It fires for every file in every note, several
+    /// times a second during a recording, so the scan stays off the main
+    /// thread.
+    private func refreshInBackground() {
+        guard !scanning else {
+            scanAgain = true
+            return
+        }
+        scanning = true
+        scanCount += 1
+        let started = scanCount
+        Task { [weak self, root = home.rootURL] in
+            let scanned = await Task.detached(priority: .userInitiated) {
+                FileTreeScanner.scan(root: root)
+            }.value
+            guard let self else { return }
+            scanning = false
+            if started == scanCount { adopt(scanned) }
+            if scanAgain {
+                scanAgain = false
+                refreshInBackground()
+            }
         }
     }
 
     public func refresh() {
-        nodes = FileTreeScanner.scan(root: home.rootURL)
+        scanCount += 1
+        adopt(FileTreeScanner.scan(root: home.rootURL))
+    }
+
+    private func adopt(_ scanned: [FileTreeNode]) {
+        if nodes != scanned { nodes = scanned }
         if let selection, let node = FileTreeNode.find(selection, in: nodes) {
             selectedFileIdentifier = node.fileIdentifier
             return
@@ -74,6 +117,10 @@ public final class FileTreeModel {
         if let selectedFileIdentifier,
             let moved = FileTreeNode.find(fileIdentifier: selectedFileIdentifier, in: nodes)
         {
+            // Renamed or moved outside Simbi.
+            if let selection, NoteControllers.busyReason(in: selection) == nil {
+                NoteControllers.retire(in: selection)
+            }
             selection = moved.url
             return
         }
@@ -112,22 +159,15 @@ public final class FileTreeModel {
         let parent = folder ?? targetFolderForNewItems
         let suggested = NoteOperations.availableNoteName(in: parent)
         guard let entered = NoteNamePrompt.run(suggestedName: suggested) else { return }
-        // "/" would silently nest the note; an emptied field falls back to
-        // the default name rather than failing.
-        var name =
-            entered
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "/", with: "-")
-        if name.isEmpty {
-            name = suggested
-        }
-        name = NoteOperations.availableName(name, in: parent)
+        // An emptied field falls back to the default name rather than failing.
+        let name = NoteOperations.availableName(
+            NoteOperations.fileName(from: entered) ?? suggested, in: parent)
         do {
             let url = try NoteOperations.createNote(named: name, in: parent)
             refresh()
             selection = url
         } catch {
-            Log.files.error("creating note \(name) failed: \(error)")
+            report(error, "Couldn't create \u{201C}\(name)\u{201D}")
         }
     }
 
@@ -138,37 +178,67 @@ public final class FileTreeModel {
             _ = try NoteOperations.createFolder(named: name, in: parent)
             refresh()
         } catch {
-            Log.files.error("creating folder \(name) failed: \(error)")
+            report(error, "Couldn't create \u{201C}\(name)\u{201D}")
         }
     }
 
-    public func rename(_ url: URL, to newName: String) {
-        do {
-            let renamed = try NoteOperations.rename(url, to: newName)
-            SidebarOrder.renamed(
-                from: url.lastPathComponent,
-                to: renamed.lastPathComponent,
-                in: url.deletingLastPathComponent()
-            )
-            // Retarget before refresh(): the folder is already moved, so
-            // refresh() would see the stale selection pointing at a path
-            // that no longer exists and clear it — closing the open note
-            // on every rename of the selected note.
-            retargetSelection(from: url, to: renamed)
-            refresh()
-        } catch {
-            Log.files.error(
-                "renaming \(url.lastPathComponent) to \(newName) failed: \(error)")
+    public func rename(_ url: URL, to entered: String) {
+        let oldName = url.lastPathComponent
+        guard let newName = NoteOperations.fileName(from: entered), newName != oldName,
+            let renamed = relocate(
+                url, orReport: "Couldn't rename \u{201C}\(oldName)\u{201D}",
+                { try NoteOperations.rename(url, to: newName) })
+        else { return }
+        SidebarOrder.renamed(from: oldName, to: newName, in: url.deletingLastPathComponent())
+        // Retarget before refresh(): the folder is already moved, so
+        // refresh() would see the stale selection pointing at a path
+        // that no longer exists and clear it — closing the open note
+        // on every rename of the selected note.
+        retargetSelection(from: url, to: renamed)
+        refresh()
+    }
+
+    /// Moves `url` with `action`, unless something is working in it. Its
+    /// notes' controllers let go of the old path only once that worked: after
+    /// a refused rename the open note goes on as before. Returns nil, with
+    /// the reason in `failure`, when nothing was moved.
+    private func relocate<Result>(
+        _ url: URL, orReport title: String, _ action: () throws -> Result
+    ) -> Result? {
+        if let reason = NoteControllers.busyReason(in: url) {
+            failure = Failure(title: title, message: reason)
+            return nil
         }
+        NotificationCenter.default.post(name: .simbiWillMoveNotes, object: nil)
+        do {
+            let result = try action()
+            NoteControllers.retire(in: url)
+            return result
+        } catch {
+            report(error, title)
+            return nil
+        }
+    }
+
+    private func report(_ error: any Error, _ title: String) {
+        Log.files.error("\(title): \(error)")
+        let message =
+            if case NoteOperationError.alreadyExists = error {
+                "There is already an item with that name."
+            } else {
+                error.localizedDescription
+            }
+        failure = Failure(title: title, message: message)
     }
 
     public func trash(_ url: URL) {
-        do {
-            try NoteOperations.trash(url)
-        } catch {
-            Log.files.error("trashing \(url.lastPathComponent) failed: \(error)")
-        }
-        SidebarOrder.removed(url.lastPathComponent, in: url.deletingLastPathComponent())
+        let name = url.lastPathComponent
+        guard
+            relocate(
+                url, orReport: "Couldn't move \u{201C}\(name)\u{201D} to the Trash",
+                { try NoteOperations.trash(url) }) != nil
+        else { return }
+        SidebarOrder.removed(name, in: url.deletingLastPathComponent())
         refresh()
     }
 
@@ -202,11 +272,12 @@ public final class FileTreeModel {
             } else {
                 let name = NoteOperations.availableName(source.lastPathComponent, in: folder)
                 let destination = folder.appending(path: name)
-                do {
-                    try FileManager.default.moveItem(at: source, to: destination)
-                } catch {
-                    continue
-                }
+                guard
+                    relocate(
+                        source,
+                        orReport: "Couldn't move \u{201C}\(source.lastPathComponent)\u{201D}",
+                        { try FileManager.default.moveItem(at: source, to: destination) }) != nil
+                else { continue }
                 SidebarOrder.removed(source.lastPathComponent, in: sourceParent)
                 movedNames.append(name)
                 retargetSelection(from: source, to: destination)

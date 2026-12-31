@@ -12,7 +12,7 @@ public actor NoteTitler {
     private let runner: CodexWorkerTurnRunner
 
     public init(
-        noteFolderURL: URL, client: AppServerClient, model: String? = nil,
+        noteFolderURL: URL, client: any CodexServer, model: String? = nil,
         effort: String? = nil,
         turnTimeout: Duration = .seconds(180),
         instructionsProvider: @escaping @Sendable () -> String = {

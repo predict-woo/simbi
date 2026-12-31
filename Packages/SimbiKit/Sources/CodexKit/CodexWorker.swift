@@ -7,6 +7,8 @@ import SimbiKit
 public enum CodexWorkerError: Error {
     case timeout
     case malformedResponse
+    /// The turn stopped short: usage limit, network, or the server quit.
+    case turnFailed(String)
     /// The turn ended without the output the worker's contract requires
     /// (no file written, no usable reply).
     case noOutput
@@ -61,11 +63,17 @@ enum CodexTurn {
         return id
     }
 
+    /// The new turn's id out of a `turn/start` result.
+    static func turnId(fromStartResult resultData: Data) -> String? {
+        let result = (try? JSONSerialization.jsonObject(with: resultData)) as? [String: Any]
+        return (result?["turn"] as? [String: Any])?["id"] as? String
+    }
+
     /// `thread/start` + `thread/name/set` in one step — naming forces
     /// rollout persistence (M1 spike gotcha #2), so no Simbi thread ever
     /// starts unnamed.
     static func startThread(
-        client: AppServerClient, cwd: URL, sandbox: String, name: String
+        client: any CodexServer, cwd: URL, sandbox: String, name: String
     ) async throws -> String {
         let resultData = try await client.request(
             method: "thread/start",
@@ -110,25 +118,29 @@ actor CodexWorkerTurnRunner {
         var shouldArchiveOnEnd: @Sendable (String) async -> Bool = { _ in true }
     }
 
-    private let client: AppServerClient
+    /// A run in flight. Its thread's events can arrive before the run gets
+    /// around to waiting for them, so the outcome is kept until it does.
+    private struct Run {
+        /// The last agent message; at the end of the turn it is the
+        /// worker's reply.
+        var message: String?
+        var outcome: Result<Void, any Error>?
+        var waiter: CheckedContinuation<Void, any Error>?
+    }
+
+    private let client: any CodexServer
     private let spec: Spec
+    /// By thread. The server reports every thread's events (the fixer's,
+    /// viewer terminals'), so anything not in here is ignored.
+    private var runs: [String: Run] = [:]
+    private var listener: Task<Void, Never>?
 
-    private var bound = false
-    private var waiting: [String: CheckedContinuation<Void, any Error>] = [:]
-    /// Threads with a run in flight — the shared client fans every
-    /// notification out to us, so other threads' turns (the fixer's) are
-    /// ignored.
-    private var activeThreads: Set<String> = []
-    /// Threads whose turn completed before the waiter was registered.
-    private var completedTurns: Set<String> = []
-    /// Last agentMessage text seen per active thread; the final one when
-    /// the turn completes is the worker's status reply.
-    private var messages: [String: String] = [:]
-
-    init(client: AppServerClient, spec: Spec) {
+    init(client: any CodexServer, spec: Spec) {
         self.client = client
         self.spec = spec
     }
+
+    deinit { listener?.cancel() }
 
     /// `item/completed` → (threadId, text) when the item is the agent's
     /// message; nil for every other item type or shape.
@@ -163,34 +175,15 @@ actor CodexWorkerTurnRunner {
         threadName: String,
         onThreadStarted: @Sendable (String) async -> Void = { _ in }
     ) async throws -> String? {
-        if !bound {
-            bound = true
-            await client.addNotificationHandler { [weak self] method, paramsData in
-                switch method {
-                case "item/completed":
-                    guard let parsed = Self.agentMessage(fromItemCompleted: paramsData)
-                    else { return }
-                    Task { await self?.record(text: parsed.text, threadId: parsed.threadId) }
-                case "turn/completed":
-                    let params =
-                        (try? JSONSerialization.jsonObject(with: paramsData)) as? [String: Any]
-                    guard let threadId = params?["threadId"] as? String else { return }
-                    Task { await self?.turnCompleted(threadId: threadId) }
-                default:
-                    break
-                }
-            }
-        }
+        await listen()
 
         let threadId = try await CodexTurn.startThread(
             client: client, cwd: spec.cwd, sandbox: spec.sandbox, name: threadName)
-        activeThreads.insert(threadId)
+        runs[threadId] = Run()
         await onThreadStarted(threadId)
 
         defer {
-            activeThreads.remove(threadId)
-            completedTurns.remove(threadId)
-            messages.removeValue(forKey: threadId)
+            runs[threadId] = nil
             // Archived when the run ends — success or failure — unless a
             // viewer window holds the thread open.
             Task { [client, shouldArchive = spec.shouldArchiveOnEnd] in
@@ -209,41 +202,56 @@ actor CodexWorkerTurnRunner {
             params: CodexTurn.startParams(
                 threadId: threadId, text: instructions, writableRoot: spec.writableRoot,
                 model: spec.model, effort: spec.effort))
-        try await awaitTurnCompletion(threadId: threadId)
-        return messages[threadId]
+        try await awaitTurnEnd(threadId: threadId)
+        return runs[threadId]?.message
     }
 
-    private func record(text: String, threadId: String) {
-        guard activeThreads.contains(threadId) else { return }
-        messages[threadId] = text
+    private func listen() async {
+        guard listener == nil else { return }
+        let events = await client.events(of: ["item/completed", CodexTurnEnd.method])
+        listener = Task { [weak self] in
+            for await event in events {
+                guard let self else { return }
+                await self.handle(event)
+            }
+        }
     }
 
-    private func awaitTurnCompletion(threadId: String) async throws {
-        if completedTurns.remove(threadId) != nil { return }
-        // Cancelled once the turn completes, so a finished run leaves no
-        // timer sleeping out the full timeout.
+    private func handle(_ event: CodexServerEvent) {
+        switch event {
+        case .notification(CodexTurnEnd.method, let params):
+            guard let end = CodexTurnEnd(params: params) else { return }
+            settle(
+                end.threadId,
+                end.failure.map { .failure(CodexWorkerError.turnFailed($0)) } ?? .success(()))
+        case .notification(_, let params):
+            guard let message = Self.agentMessage(fromItemCompleted: params) else { return }
+            runs[message.threadId]?.message = message.text
+        case .connectionLost:
+            for threadId in runs.keys {
+                settle(threadId, .failure(CodexWorkerError.turnFailed("the Codex server quit")))
+            }
+        }
+    }
+
+    /// Records how a run's turn ended; only the first outcome counts.
+    private func settle(_ threadId: String, _ outcome: Result<Void, any Error>) {
+        guard var run = runs[threadId], run.outcome == nil else { return }
+        run.outcome = outcome
+        let waiter = run.waiter
+        run.waiter = nil
+        runs[threadId] = run
+        waiter?.resume(with: outcome)
+    }
+
+    private func awaitTurnEnd(threadId: String) async throws {
+        if let outcome = runs[threadId]?.outcome { return try outcome.get() }
         let timeout = Task { [turnTimeout = spec.turnTimeout] in
             try? await Task.sleep(for: turnTimeout)
             guard !Task.isCancelled else { return }
-            timedOut(threadId: threadId)
+            self.settle(threadId, .failure(CodexWorkerError.timeout))
         }
         defer { timeout.cancel() }
-        try await withCheckedThrowingContinuation {
-            (continuation: CheckedContinuation<Void, any Error>) in
-            waiting[threadId] = continuation
-        }
-    }
-
-    private func timedOut(threadId: String) {
-        waiting.removeValue(forKey: threadId)?.resume(throwing: CodexWorkerError.timeout)
-    }
-
-    private func turnCompleted(threadId: String) {
-        guard activeThreads.contains(threadId) else { return }
-        if let continuation = waiting.removeValue(forKey: threadId) {
-            continuation.resume()
-        } else {
-            completedTurns.insert(threadId)
-        }
+        try await withCheckedThrowingContinuation { runs[threadId]?.waiter = $0 }
     }
 }

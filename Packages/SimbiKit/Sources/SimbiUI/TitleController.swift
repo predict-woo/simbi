@@ -13,10 +13,10 @@ import SimbiKit
 @MainActor
 @Observable
 public final class TitleController {
-    private static let controllers = PerNoteRegistry<TitleController>()
+    static let registry = PerNoteRegistry<TitleController>()
 
-    public static func shared(noteFolderURL: URL) -> TitleController {
-        controllers.value(for: noteFolderURL, make: TitleController.init(noteFolderURL:))
+    static func shared(noteFolderURL: URL) -> TitleController {
+        registry.value(for: noteFolderURL, make: { TitleController(noteFolderURL: $0) })
     }
 
     private(set) var working = false
@@ -25,44 +25,52 @@ public final class TitleController {
     private let titler: NoteTitler
 
     /// Renames the note folder — assigned by the note view, routed
-    /// through FileTreeModel so sidebar order and selection follow.
+    /// through FileTreeModel so sidebar order and selection follow. Nil once
+    /// the note has been renamed or moved: the user's name wins.
     var renameNote: ((String) -> Void)?
+    /// The rename opens the note anew at its new path, which would take the
+    /// cursor away mid-sentence. Assigned with `renameNote`.
+    var noteIsBeingEdited: () -> Bool = { false }
 
-    /// Whether the note's other Codex jobs are finished — assigned by the
-    /// note view from the fixer's activity model and the summary status.
-    /// The rename waits for this: the fixer and summarizer hold absolute
-    /// paths into the note folder, so moving it under them strands their
-    /// output (or resurrects the old folder via their writable roots).
-    var noteIsQuiet: (() -> Bool)?
+    /// Whether the note's other jobs are finished. The rename waits for
+    /// that: it moves the folder, and the fixer, the uploads and the AI
+    /// notes all hold its path.
+    private let noteIsQuiet: @MainActor () -> Bool
 
     /// Generous bound on the quiet wait: the fixer reviews its remaining
     /// cues after recording stop and a long session takes minutes. On
     /// timeout the rename is skipped — the note keeps its default name
     /// and the next recording stop retries.
-    var quietWaitTimeout: Duration = .seconds(300)
-    var quietPollInterval: Duration = .milliseconds(500)
+    private let quietWaitTimeout: Duration
+    private let quietPollInterval: Duration
 
-    init(noteFolderURL: URL) {
+    /// The last three parameters are test seams.
+    init(
+        noteFolderURL: URL, noteIsQuiet: (@MainActor () -> Bool)? = nil,
+        quietWaitTimeout: Duration = .seconds(300),
+        quietPollInterval: Duration = .milliseconds(500)
+    ) {
         self.noteFolderURL = noteFolderURL
+        self.noteIsQuiet =
+            noteIsQuiet ?? { NoteControllers.isQuiet(noteFolderURL: noteFolderURL) }
+        self.quietWaitTimeout = quietWaitTimeout
+        self.quietPollInterval = quietPollInterval
         let choice = SimbiSettings.current()[.title]
         self.titler = NoteTitler(
             noteFolderURL: noteFolderURL, client: CodexServices.appServer,
             model: choice.model, effort: choice.effort)
     }
 
+    /// The note folder is about to move: a title still in the works must
+    /// not rename whatever takes its place.
+    func retire() {
+        renameNote = nil
+    }
+
     /// The shared live availability model — the same source the note
     /// view's degraded banner and the sidebar footer observe.
     var codexAvailable: Bool {
         CodexSetupModel.shared.state == .connected
-    }
-
-    /// Quiet means no in-flight job holds paths into the note folder:
-    /// the fixer has reviewed everything (or never ran) and no summary
-    /// generation is running.
-    nonisolated static func isQuiet(
-        fixerStatus: FixerActivityModel.Status, summaryWorking: Bool
-    ) -> Bool {
-        (fixerStatus == .off || fixerStatus == .done) && !summaryWorking
     }
 
     /// A note the user (or a previous run) has renamed is never touched;
@@ -100,39 +108,22 @@ public final class TitleController {
     }
 
     /// The title is generated eagerly (its thread only reads), but the
-    /// rename waits until the note is quiet. A restarted recording ends
-    /// the wait early; `applyGeneratedTitle` then rejects the rename and
-    /// the next stop starts over with the fuller transcript.
+    /// rename waits until the note is quiet and nobody types in it. A restarted recording ends the
+    /// wait: its own stop starts over with the fuller transcript.
     func awaitQuietThenApply(_ title: String) async {
-        let ended = await TranscriptDrainWait.wait(
-            timeout: quietWaitTimeout, pollInterval: quietPollInterval
-        ) { [weak self] in
-            guard let self else { return true }
-            return await self.quietOrAbandoned()
+        let deadline = ContinuousClock.now.advanced(by: quietWaitTimeout)
+        while !noteIsQuiet() || noteIsBeingEdited() {
+            guard !RecordingController.isCapturing(noteFolderURL: noteFolderURL) else { return }
+            guard ContinuousClock.now < deadline else {
+                Log.ui.info("note never went quiet, keeping default name")
+                return
+            }
+            try? await Task.sleep(for: quietPollInterval)
         }
-        guard ended else {
-            Log.ui.info("note never went quiet, keeping default name")
-            return
-        }
-        applyGeneratedTitle(title, currentFolderName: noteFolderURL.lastPathComponent)
-    }
-
-    private func quietOrAbandoned() -> Bool {
-        RecordingController.isCapturing(noteFolderURL: noteFolderURL)
-            || (noteIsQuiet?() ?? true)
-    }
-
-    /// Applies a generated title, re-checking that the note is still on
-    /// its default name — a rename by the user (or anything else) during
-    /// the run wins, and a restarted recording defers to its own stop.
-    /// Collisions dedupe to "Title 2" style rather than failing.
-    func applyGeneratedTitle(_ title: String, currentFolderName: String) {
-        guard NoteOperations.isDefaultNoteName(currentFolderName),
-            !RecordingController.isCapturing(noteFolderURL: noteFolderURL),
-            let renameNote
-        else { return }
-        let unique = NoteOperations.availableName(
-            title, in: noteFolderURL.deletingLastPathComponent())
-        renameNote(unique)
+        // Gone when it was renamed outside Simbi meanwhile.
+        guard FileManager.default.fileExists(atPath: noteFolderURL.path) else { return }
+        // Collisions dedupe to "Title 2" style rather than failing.
+        renameNote?(
+            NoteOperations.availableName(title, in: noteFolderURL.deletingLastPathComponent()))
     }
 }

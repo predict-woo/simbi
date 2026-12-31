@@ -130,6 +130,7 @@ struct NoteRecordingStateTests {
         // …the file-import path writes a conversion while it's held…
         try NoteRecordingState.update(noteFolder: dir) {
             $0.conversions["report.docx"] = .init(status: .done, threadId: "thr_2")
+            $0.fixerThreadId = "thr_fixer"
         }
 
         // …and the pipeline's save must not clobber it.

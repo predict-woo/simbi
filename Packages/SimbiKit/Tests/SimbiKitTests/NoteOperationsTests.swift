@@ -77,6 +77,32 @@ struct NoteOperationsTests {
         }
     }
 
+    @Test("a rename may change only upper and lower case, but not take another item's name")
+    func renameCase() throws {
+        try withTempRoot { root in
+            let note = try NoteOperations.createNote(named: "standup", in: root)
+            try NoteOperations.createNote(named: "Taken", in: root)
+
+            try NoteOperations.rename(note, to: "Standup")
+            #expect(
+                try FileManager.default.contentsOfDirectory(atPath: root.path)
+                    .contains("Standup"))
+            #expect(throws: NoteOperationError.self) {
+                try NoteOperations.rename(root.appending(path: "Standup"), to: "taken")
+            }
+        }
+    }
+
+    @Test(
+        "an entered name can neither nest nor hide the item",
+        arguments: [
+            ("  Standup \n", "Standup"), ("Q3/Q4", "Q3-Q4"), (".hidden", "hidden"),
+            (" .. notes", "notes"), ("Meeting 7.18", "Meeting 7.18"), (" . ", nil), ("", nil),
+        ] as [(String, String?)])
+    func enteredNames(entered: String, name: String?) {
+        #expect(NoteOperations.fileName(from: entered) == name)
+    }
+
     @Test("availableFileName dedupes before the extension")
     func fileNameDedup() throws {
         try withTempRoot { root in

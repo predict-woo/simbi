@@ -24,7 +24,8 @@ struct CodexAccountStatusTests {
          "rateLimitsByLimitId": {
           "codex": {
            "limitId": "codex", "limitName": null,
-           "primary": {"usedPercent": 2, "windowDurationMins": 10080, "resetsAt": 1787024413}
+           "primary": {"usedPercent": 2, "windowDurationMins": 10080, "resetsAt": 1787024413},
+           "secondary": null
           },
           "codex_bengalfox": {
            "limitId": "codex_bengalfox", "limitName": "GPT-5.3-Codex-Spark",
@@ -46,13 +47,27 @@ struct CodexAccountStatusTests {
     func parsesLimits() throws {
         let parsed = CodexAccountStatus.parseRateLimits(rateLimitsJSON)
         #expect(parsed.limits.count == 2)
-        #expect(parsed.limits[0].id == "codex")
+        #expect(parsed.limits[0].limitId == "codex")
         #expect(parsed.limits[0].displayName == "Codex")
         #expect(parsed.limits[0].usedPercent == 2)
         #expect(parsed.limits[0].windowDurationMins == 10080)
         #expect(parsed.limits[0].resetsAt == Date(timeIntervalSince1970: 1_787_024_413))
         #expect(parsed.limits[1].displayName == "GPT-5.3-Codex-Spark")
         #expect(parsed.limits[1].usedPercent == 37.5)
+    }
+
+    @Test("a limit with two windows shows both, the shorter one first")
+    func bothWindows() {
+        let data = Data(
+            #"""
+            {"rateLimits": {"limitId": "codex", "limitName": null,
+              "primary": {"usedPercent": 97, "windowDurationMins": 10080, "resetsAt": 2},
+              "secondary": {"usedPercent": 10, "windowDurationMins": 300, "resetsAt": 1}}}
+            """#.utf8)
+        let limits = CodexAccountStatus.parseRateLimits(data).limits
+        #expect(limits.map(\.windowLabel) == ["5-hour", "weekly"])
+        #expect(limits.map(\.usedPercent) == [10, 97])
+        #expect(Set(limits.map(\.id)).count == 2)
     }
 
     @Test("counts available reset credits")
@@ -85,7 +100,7 @@ struct CodexAccountStatusTests {
     func windowLabels() throws {
         func window(_ mins: Int?) -> CodexAccountStatus.RateLimitWindow {
             CodexAccountStatus.RateLimitWindow(
-                id: "x", displayName: "X", usedPercent: 0,
+                limitId: "x", displayName: "X", usedPercent: 0,
                 windowDurationMins: mins, resetsAt: nil)
         }
         #expect(window(10080).windowLabel == "weekly")

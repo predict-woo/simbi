@@ -3,12 +3,6 @@ import SimbiKit
 import SimbiUI
 import Sparkle
 
-/// The only place Sparkle is imported.
-///
-/// Everything opinionated lives elsewhere: `UpdateGate` (SimbiKit) decides
-/// when Simbi may interrupt, `UpdateModel` (SimbiUI) holds what the sidebar
-/// draws. This class translates between those and Sparkle's delegates, and
-/// enforces the one hard rule — a recording is never interrupted by an update.
 /// Sparkle calls its delegate methods on the main thread and hands back plain
 /// Objective-C blocks, which Swift 6 sees as non-`Sendable`. Boxing one lets
 /// it cross into `MainActor.assumeIsolated` — safe precisely because the call
@@ -17,6 +11,12 @@ private struct MainThreadBlock: @unchecked Sendable {
     let run: () -> Void
 }
 
+/// The only place Sparkle is imported.
+///
+/// Everything opinionated lives elsewhere: `UpdateGate` (SimbiKit) decides
+/// when Simbi may interrupt, `UpdateModel` (SimbiUI) holds what the sidebar
+/// draws. This class translates between those and Sparkle's delegates, and
+/// enforces the one hard rule — a recording is never interrupted by an update.
 @MainActor
 final class SparkleCoordinator: NSObject {
     static let shared = SparkleCoordinator()
@@ -57,7 +57,7 @@ final class SparkleCoordinator: NSObject {
             controller.updater.checkForUpdatesInBackground()
         }
 
-        let reflectMode: (SPUUpdater, Any) -> Void = { updater, _ in
+        let reflectMode: @Sendable (SPUUpdater, NSKeyValueObservedChange<Bool>) -> Void = { updater, _ in
             MainActor.assumeIsolated {
                 UpdateModel.shared.setMode(Self.mode(matching: updater))
             }
@@ -93,11 +93,12 @@ final class SparkleCoordinator: NSObject {
     /// Fire a relaunch we held back, once the user has had a moment with
     /// their finished recording.
     private func recordingDidEnd() {
-        guard let relaunch = postponedRelaunch else { return }
+        guard postponedRelaunch != nil else { return }
         Task {
             try? await Task.sleep(for: Self.relaunchSettleDelay)
-            guard !RecordingActivity.shared.isRecording else { return }
-            self.postponedRelaunch = nil
+            guard !RecordingActivity.shared.isRecording, let relaunch = postponedRelaunch
+            else { return }
+            postponedRelaunch = nil
             relaunch()
         }
     }

@@ -26,6 +26,8 @@ public struct MarkdownEditor: View {
     /// Wiki-link clicks deliver the link's target string (`[[12:34]]` →
     /// "12:34"); nil leaves clicks inert, as before.
     let onLinkClick: ((String) -> Void)?
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(
         text: Binding<String>, documentId: String = "default", flavor: Flavor = .note,
@@ -40,7 +42,7 @@ public struct MarkdownEditor: View {
     /// One highlighter/LaTeX bridge pair for the whole app: both cache
     /// rendered output internally, so every editor (both flavors) sharing
     /// them keeps re-renders cheap.
-    private static let sharedHighlighter = HighlighterSwiftBridge()
+    private static let sharedHighlighter = CodeHighlighter()
     private static let sharedLatex = SwiftMathBridge()
 
     private static func makeConfiguration(
@@ -49,13 +51,6 @@ public struct MarkdownEditor: View {
         var config = MarkdownEditorConfiguration()
         config.services.syntaxHighlighter = sharedHighlighter
         config.services.latex = sharedLatex
-        // Timestamp wiki links must resolve as existing: the styler only
-        // attaches the clickable `.link` attribute (routing clicks to
-        // `onLinkClick` → seek) when the resolver says so; unresolved names
-        // render as dead links. The resolver's one call site is styling —
-        // it never rewrites `[[12:34]]` into the `[[Name|<id>]]` storage
-        // form (verified against the pinned engine, 2026-08-10).
-        config.services.wikiLinks = TimestampWikiLinkResolver()
         config.extensions = [HighlightExtension(), StrikethroughExtension()] + extraExtensions
         config.textInsets = TextInsets(horizontal: Design.editorInset, vertical: 20)
         // The engine auto-pairs [ ( { but has no type-through of the closing
@@ -70,12 +65,34 @@ public struct MarkdownEditor: View {
     private static let instructionsConfiguration = makeConfiguration(
         extraExtensions: [TemplateVariableExtension()])
 
+    /// The engine restyles a document's code blocks for light or dark mode
+    /// on the highlighter's appearance notification, but it also posts that
+    /// one itself whenever an editor joins a window, so every note was
+    /// styled twice as it opened. This drops the notification; `colorScheme`
+    /// in `TimestampWikiLinkResolver` triggers the restyle instead.
+    private struct CodeHighlighter: SyntaxHighlighter {
+        private let bridge = HighlighterSwiftBridge()
+
+        var appearanceDidChangeNotification: Notification.Name? { nil }
+        func codeFont(size: CGFloat) -> NSFont { bridge.codeFont(size: size) }
+        func backgroundColor() -> NSColor { bridge.backgroundColor() }
+        func highlight(code: String, language: String?) -> NSAttributedString? {
+            bridge.highlight(code: code, language: language)
+        }
+    }
+
     /// Resolves timestamp-shaped wiki-link names ([[12:34]], [[1:02:33]])
     /// as existing so they read and click like real links; anything else
     /// stays unresolved (no note-linking feature yet, so other names render
     /// as dead links). The id is the display name itself: it is what the
-    /// click handler receives and feeds to `TimestampLink.parse`.
+    /// click handler receives and feeds to `TimestampLink.parse`. It never
+    /// turns `[[12:34]]` into the engine's `[[Name|<id>]]` storage form.
     private struct TimestampWikiLinkResolver: WikiLinkResolver {
+        let colorScheme: ColorScheme
+
+        /// A new value makes the engine restyle the document.
+        func fingerprint() -> AnyHashable { colorScheme }
+
         func resolve(displayName: String, range: NSRange) -> WikiLinkResolution? {
             guard TimestampLink.parse(displayName) != nil else { return nil }
             return WikiLinkResolution(id: displayName, exists: true)
@@ -83,10 +100,13 @@ public struct MarkdownEditor: View {
     }
 
     private var configuration: MarkdownEditorConfiguration {
-        switch flavor {
-        case .note: Self.noteConfiguration
-        case .instructions: Self.instructionsConfiguration
-        }
+        var configuration =
+            switch flavor {
+            case .note: Self.noteConfiguration
+            case .instructions: Self.instructionsConfiguration
+            }
+        configuration.services.wikiLinks = TimestampWikiLinkResolver(colorScheme: colorScheme)
+        return configuration
     }
 
     private static let placeholder = NSAttributedString(
@@ -103,6 +123,7 @@ public struct MarkdownEditor: View {
             configuration: configuration,
             fontSize: Design.editorFontSize,
             documentId: documentId,
+            isEditable: isEnabled,
             onLinkClick: onLinkClick,
             placeholder: Self.placeholder
         )

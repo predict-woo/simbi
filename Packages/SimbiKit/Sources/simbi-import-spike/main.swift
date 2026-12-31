@@ -20,6 +20,7 @@
 //   SIMBI_SPIKE_DUMP=<dir>   write each full transcript to <dir>/clip-N.txt.
 
 import AVFoundation
+import CodexKit
 import Foundation
 import SimbiAudio
 import SimbiKit
@@ -80,7 +81,7 @@ if CommandLine.arguments.contains("--length-check") {
     let unit =
         voiceA + [Float](repeating: 0, count: 8000) + voiceB
         + [Float](repeating: 0, count: 8000)
-    let transcriber = CodexTranscriber()
+    let transcriber = CodexTranscriber(appServer: AppServerClient())
     for mins in lengths {
         let target = mins * 60 * 16000
         var audio: [Float] = []
@@ -217,7 +218,7 @@ struct SilentTranscriber: Transcriber {
     func transcribe(webmFile: URL) async throws -> String { "[spike]" }
 }
 let transcriber: any Transcriber =
-    useRealTranscriber ? CodexTranscriber() : SilentTranscriber()
+    useRealTranscriber ? CodexTranscriber(appServer: AppServerClient()) : SilentTranscriber()
 print("transcriber: \(useRealTranscriber ? "REAL backend-api/transcribe" : "stub")")
 
 // Warm the models outside the timed run (cached after first download) so

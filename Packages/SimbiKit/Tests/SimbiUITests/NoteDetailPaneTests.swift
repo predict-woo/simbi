@@ -28,12 +28,6 @@ struct NoteDetailPaneTests {
         }
     }
 
-    private func until(_ condition: () -> Bool) async {
-        for _ in 0..<300 where !condition() {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-    }
-
     /// Renders `view` at 900×600 in dark appearance and returns the RGBA
     /// of the pixel at `point` (top-left origin).
     private func pixel(of view: some View, at point: CGPoint) -> [CGFloat] {
@@ -72,7 +66,8 @@ struct NoteDetailPaneTests {
 
         // Bottom of the right pane: below the placeholder rows, so only
         // the pane's surface is there.
-        let rightPane = pixel(of: NoteSkeletonView(title: "Note"), at: CGPoint(x: 860, y: 580))
+        let loading = NoteView(noteFolderURL: URL(filePath: "/tmp/Note"), session: nil)
+        let rightPane = pixel(of: loading, at: CGPoint(x: 860, y: 580))
 
         #expect(close(rightPane, surface))
     }
@@ -100,7 +95,7 @@ struct NoteDetailPaneTests {
         window.orderFront(nil)
 
         model.selection = alpha.url
-        await until {
+        try await eventually {
             if case .open(alpha.url, _, true) = opener.phase { return true }
             return false
         }

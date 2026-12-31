@@ -9,15 +9,15 @@ import Testing
         #expect(FixerActivityModel().status == .off)
     }
 
-    @Test func recordingStartWakesFromOff() {
+    @Test func threadWakesFromOff() {
         let model = FixerActivityModel()
-        model.noteRecordingStarted()
+        model.handle(.threadReady)
         #expect(model.status == .waiting)
     }
 
     @Test func passEventsToggleWorkingAndWaiting() {
         let model = FixerActivityModel()
-        model.noteRecordingStarted()
+        model.handle(.threadReady)
         model.handle(.passStarted)
         #expect(model.status == .working)
         model.handle(.passCompleted)
@@ -26,23 +26,23 @@ import Testing
 
     @Test func doneEndsTheSession() {
         let model = FixerActivityModel()
-        model.noteRecordingStarted()
+        model.handle(.threadReady)
         model.handle(.passStarted)
         model.handle(.done)
         #expect(model.status == .done)
     }
 
-    @Test func recordingRestartWakesFromDone() {
+    @Test func nextRecordingsThreadWakesFromDone() {
         let model = FixerActivityModel()
         model.handle(.done)
-        model.noteRecordingStarted()
+        model.handle(.threadReady)
         #expect(model.status == .waiting)
     }
 
-    @Test func recordingStartDoesNotDemoteAnActivePass() {
+    @Test func threadReadyDoesNotDemoteAnActivePass() {
         let model = FixerActivityModel()
         model.handle(.passStarted)
-        model.noteRecordingStarted()
+        model.handle(.threadReady)
         #expect(model.status == .working)
     }
 }

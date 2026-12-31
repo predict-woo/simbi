@@ -48,6 +48,18 @@ struct MediaFileDecoderTests {
         return samples
     }
 
+    @Test("more files than there are cores can be decoded at once")
+    func decodesManyAtOnce() async throws {
+        let url = try fixture(format: ["-f", "WAVE", "-d", "LEI16@44100", "-c", "2"], ext: "wav")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let files = ProcessInfo.processInfo.activeProcessorCount * 2
+        let decoded = try await withThrowingTaskGroup(of: Bool.self) { group in
+            for _ in 0..<files { group.addTask { try await !decodeAll(url).isEmpty } }
+            return try await group.reduce(0) { $0 + ($1 ? 1 : 0) }
+        }
+        #expect(decoded == files)
+    }
+
     @Test("decodes a wav to 16 kHz mono at the right length")
     func decodesWav() async throws {
         let url = try fixture(format: ["-f", "WAVE", "-d", "LEI16@44100", "-c", "2"], ext: "wav")

@@ -55,6 +55,12 @@ public struct AudioMixer: Sendable {
         return out
     }
 
+    /// Everything the system side has delivered, for while no mic drives the
+    /// clock.
+    public mutating func drainSystem() -> [Float] {
+        mix(mic: [Float](repeating: 0, count: backlog))
+    }
+
     /// tanh soft-clip: bounded to (-1, 1), ~linear for normal speech levels.
     public static func softClip(_ x: Float) -> Float {
         tanhf(x)
@@ -71,7 +77,8 @@ public final class MixedCapture: @unchecked Sendable {
     /// at least one must be enabled.
     public struct Config: Sendable, Equatable {
         public var micEnabled: Bool
-        /// Specific input device UID; nil follows the system default.
+        /// Specific input device UID; nil follows the system default, and so
+        /// does a device that isn't connected.
         public var micDeviceUID: String?
         public var systemAudioEnabled: Bool
 
@@ -85,31 +92,51 @@ public final class MixedCapture: @unchecked Sendable {
         }
     }
 
-    /// Why system audio is off even though `micAndSystem` was requested.
-    public private(set) var systemAudioFailure: String?
-    /// True when the system tap is actually contributing to the stream.
-    /// Test seam: production reads only `systemAudioFailure`.
-    public private(set) var systemAudioActive = false
+    public enum Source: Sendable {
+        case microphone
+        case systemAudio
+    }
 
-    private let mic = MicCapture()
-    private var system: (any SystemCapturing)?
+    /// Why system audio is off even though it was requested.
+    public private(set) var systemAudioFailure: String?
+
     /// Mixer state shared by the mic and system consumer tasks.
     private let mixer: OSAllocatedUnfairLock<AudioMixer>
-    private var systemTask: Task<Void, Never>?
+    private var mic: ContinuousCapture?
+    private var system: ContinuousCapture?
 
-    /// Test seam: the spike/tests inject a fake system source.
-    private let makeSystemCapture: @Sendable () throws -> any SystemCapturing
+    private let micTiming: ContinuousCapture.Timing
+    private let systemTiming: ContinuousCapture.Timing
+    private let makeMicCapture: @Sendable (_ deviceUID: String?) -> any CaptureSource
+    private let makeSystemCapture: @Sendable () throws -> any CaptureSource
 
-    public init(
-        mixer: AudioMixer = AudioMixer(),
-        makeSystemCapture: @escaping @Sendable () throws -> any SystemCapturing = {
-            guard #available(macOS 14.4, *) else {
-                throw MixedCaptureError.systemAudioUnsupported
-            }
-            return SystemAudioCapture()
-        }
+    public convenience init() {
+        self.init(
+            // A working mic delivers all the time, even in a silent room.
+            micTiming: .init(stallTimeout: .seconds(3)),
+            systemTiming: .init(),
+            makeMicCapture: { uid in
+                let connected = uid.map { AudioInputDevices.deviceID(forUID: $0) != nil } ?? false
+                return MicCapture(deviceUID: connected ? uid : nil)
+            },
+            makeSystemCapture: {
+                guard #available(macOS 14.4, *) else {
+                    throw MixedCaptureError.systemAudioUnsupported
+                }
+                return SystemAudioCapture()
+            })
+    }
+
+    /// For tests, which bring their own sources.
+    init(
+        micTiming: ContinuousCapture.Timing, systemTiming: ContinuousCapture.Timing,
+        makeMicCapture: @escaping @Sendable (_ deviceUID: String?) -> any CaptureSource,
+        makeSystemCapture: @escaping @Sendable () throws -> any CaptureSource
     ) {
-        self.mixer = OSAllocatedUnfairLock(initialState: mixer)
+        mixer = OSAllocatedUnfairLock(initialState: AudioMixer())
+        self.micTiming = micTiming
+        self.systemTiming = systemTiming
+        self.makeMicCapture = makeMicCapture
         self.makeSystemCapture = makeSystemCapture
     }
 
@@ -122,46 +149,59 @@ public final class MixedCapture: @unchecked Sendable {
 
     /// Starts capture and returns the mixed stream. Failure of the only
     /// enabled source throws; system-audio failure with the mic on degrades
-    /// to mic-only (check `systemAudioFailure`).
-    public func start(config: Config) throws -> AsyncStream<[Float]> {
+    /// to mic-only (check `systemAudioFailure`). A source that drops out
+    /// later is reopened, and `onInterruption` tells when one is out (true)
+    /// and back (false).
+    public func start(
+        config: Config, onInterruption: @escaping @Sendable (Source, Bool) -> Void = { _, _ in }
+    ) throws -> AsyncStream<[Float]> {
         guard config.micEnabled || config.systemAudioEnabled else {
             throw MixedCaptureError.noSourcesEnabled
         }
+        let system = ContinuousCapture(
+            timing: systemTiming, makeSource: makeSystemCapture,
+            onInterruption: { onInterruption(.systemAudio, $0) })
         guard config.micEnabled else {
             // System-only: nothing to degrade to, so failure is the
             // caller's problem.
-            let capture = try makeSystemCapture()
-            let stream = try capture.start()
-            system = capture
-            systemAudioActive = true
+            let stream = try system.start()
+            self.system = system
             return stream
         }
-        let micStream = try mic.start(deviceUID: config.micDeviceUID)
+
+        let mic = ContinuousCapture(
+            timing: micTiming,
+            makeSource: { [makeMicCapture] in makeMicCapture(config.micDeviceUID) },
+            onInterruption: { onInterruption(.microphone, $0) })
+        let micStream = try mic.start()
+        self.mic = mic
         guard config.systemAudioEnabled else { return micStream }
 
         let systemStream: AsyncStream<[Float]>
         do {
-            let capture = try makeSystemCapture()
-            systemStream = try capture.start()
-            system = capture
+            systemStream = try system.start()
+            self.system = system
         } catch {
             Log.recording.warning("system audio failed to start: \(error)")
             systemAudioFailure = failureMessage(for: error)
             return micStream
         }
-        systemAudioActive = true
 
         let (mixed, continuation) = AsyncStream.makeStream(of: [Float].self)
-        systemTask = Task { [weak self] in
+        Task { [mixer] in
             for await batch in systemStream {
-                guard let self else { break }
-                self.mixer.withLock { $0.pushSystem(batch) }
+                // The mic is the clock. While it is out, the others in the
+                // meeting are still worth recording.
+                let unclocked = mixer.withLock { mixer in
+                    mixer.pushSystem(batch)
+                    return mic.isInterrupted ? mixer.drainSystem() : []
+                }
+                if !unclocked.isEmpty { continuation.yield(unclocked) }
             }
         }
-        Task { [weak self] in
+        Task { [mixer] in
             for await batch in micStream {
-                guard let self else { break }
-                continuation.yield(self.mixer.withLock { $0.mix(mic: batch) })
+                continuation.yield(mixer.withLock { $0.mix(mic: batch) })
             }
             continuation.finish()
         }
@@ -171,12 +211,10 @@ public final class MixedCapture: @unchecked Sendable {
     /// Stops both sources; the mixed stream finishes after delivering
     /// everything already captured (the pipeline drains before stopping).
     public func stop() {
-        mic.stop()
+        mic?.stop()
+        mic = nil
         system?.stop()
         system = nil
-        systemTask?.cancel()
-        systemTask = nil
-        systemAudioActive = false
     }
 
     /// Banner copy by actual failure, not a one-size guess. The full
@@ -194,13 +232,3 @@ public final class MixedCapture: @unchecked Sendable {
         return "System audio unavailable. Recording the mic only."
     }
 }
-
-/// What MixedCapture needs from a system-audio source (lets the silent
-/// spike and tests inject fakes; SystemAudioCapture is the real one).
-public protocol SystemCapturing: Sendable {
-    func start() throws -> AsyncStream<[Float]>
-    func stop()
-}
-
-@available(macOS 14.4, *)
-extension SystemAudioCapture: SystemCapturing {}

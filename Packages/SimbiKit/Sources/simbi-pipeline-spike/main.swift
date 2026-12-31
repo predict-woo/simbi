@@ -12,6 +12,7 @@
 // total ingested.
 
 import AVFoundation
+import CodexKit
 import Foundation
 import SimbiAudio
 import SimbiKit
@@ -99,7 +100,7 @@ struct SilentTranscriber: Transcriber {
 }
 
 let transcriber: any Transcriber =
-    useRealTranscriber ? CodexTranscriber() : SilentTranscriber()
+    useRealTranscriber ? CodexTranscriber(appServer: AppServerClient()) : SilentTranscriber()
 print("transcriber: \(useRealTranscriber ? "REAL backend-api/transcribe" : "stub")")
 let pipeline = RecordingPipeline(
     noteFolderURL: noteFolder, transcriber: transcriber, diarizer: NemotronStream())

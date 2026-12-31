@@ -161,6 +161,19 @@ public struct SimbiSettings: Codable, Equatable, Sendable {
         (try? load(from: home.settingsFileURL)) ?? .default
     }
 
+    /// Changes the stored settings. Throws and leaves the file alone when it
+    /// is there but can't be read: a typo made while editing it by hand must
+    /// not cost the user everything else in it.
+    public static func update(
+        home: SimbiHome = SimbiHome(), _ change: (inout SimbiSettings) -> Void
+    ) throws {
+        let url = home.settingsFileURL
+        var settings =
+            FileManager.default.fileExists(atPath: url.path) ? try load(from: url) : .default
+        change(&settings)
+        try settings.save(to: url)
+    }
+
     /// Role-keyed access to the per-feature override pairs; the flat
     /// stored fields above stay the settings.json wire format.
     public subscript(role: AgentRole) -> ModelChoice {

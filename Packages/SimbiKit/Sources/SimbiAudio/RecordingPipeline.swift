@@ -7,12 +7,11 @@ import SimbiKit
 /// wrapped diarizer; the aligned record stream drives the cut engine,
 /// whose flushes become encoded segments, outbox entries and eventually VTT
 /// appends.
-public actor RecordingPipeline: TranscriptFixerHost {
+public actor RecordingPipeline {
     private let noteFolderURL: URL
-    private let transcriber: Transcriber
     private let diarizer: DiarizerStream
     private let vad: VadStream
-    private let outbox: TranscriptOutbox
+    private let transcription: TranscriptionQueue
 
     private var state: NoteRecordingState
     private var encoder: OpusWebMEncoder?
@@ -50,35 +49,19 @@ public actor RecordingPipeline: TranscriptFixerHost {
     private var sortFrames = 0
     private var nextRecordFrame = 0
 
-    /// Upload queue: ≤ 2 concurrent, 3 attempts each with
-    /// 1 s / 4 s backoff; missing/rejected auth pauses the whole queue
-    /// (disk-backed — nothing is lost) and retries every 30 s.
-    private var uploadQueue: [Int] = []
-    private var uploadsInFlight = 0
-    private var uploadsPaused = false
-    /// Cues reserved in the outbox by THIS process — start-time re-enqueue
-    /// is for cross-restart recovery and must skip segments that are merely
-    /// still uploading (their pending files are live, not orphaned).
-    private var trackedCues: Set<Int> = []
-    private static let uploadMaxConcurrent = 2
-    private static let uploadMaxAttempts = 3
-    private static let uploadBackoff: [Duration] = [.seconds(1), .seconds(4)]
-    private static let authRetryDelay: Duration = .seconds(30)
+    private static let maxConcurrentUploads = 2
 
     private var liveContinuation: AsyncStream<RecordingLiveUpdate>.Continuation?
     /// Inspector tap: with no subscriber every hook is
     /// a nil-check and the engine trace stays disabled.
     private var inspector = InspectorTap()
-    /// Optional transcript fixer; failures never affect
-    /// recording (degraded mode: fixing just doesn't happen).
+    private var transcriptionContinuation: AsyncStream<TranscriptionStatus>.Continuation?
+    /// Optional transcript fixer; nothing here waits for it, so recording
+    /// never depends on Codex answering.
     private var fixer: TranscriptFixer?
-    /// The transcript content copied into the fixer's worktree at pass
-    /// start — the "before" side of the merge diff. In-memory only: if the
-    /// app dies mid-pass, that pass's edits are simply dropped.
-    private var fixerSnapshot: String?
+    private var fixerStart: Task<Void, Never>?
 
     private var audioFileURL: URL { NoteLayout.audioURL(noteFolder: noteFolderURL) }
-    private var pendingDirURL: URL { NoteLayout.pendingDirURL(noteFolder: noteFolderURL) }
     private var sessionBaseSeconds: TimeInterval { Self.seconds(sessionBaseSamples) }
 
     private static func seconds(_ samples: Int) -> TimeInterval {
@@ -89,15 +72,15 @@ public actor RecordingPipeline: TranscriptFixerHost {
         noteFolderURL: URL,
         transcriber: Transcriber,
         diarizer: DiarizerStream,
-        vad: VadStream = SileroVadStream()
+        vad: VadStream = SileroVadStream(),
+        retryPolicy: TranscriptionRetryPolicy = .standard
     ) {
         self.noteFolderURL = noteFolderURL
-        self.transcriber = transcriber
         self.diarizer = diarizer
         self.vad = vad
-        self.outbox = TranscriptOutbox(
-            fileURL: VTT.fileURL(noteFolder: noteFolderURL),
-            noteName: noteFolderURL.lastPathComponent)
+        self.transcription = TranscriptionQueue(
+            noteFolderURL: noteFolderURL, transcriber: transcriber,
+            maxConcurrent: Self.maxConcurrentUploads, policy: retryPolicy)
         self.state = NoteRecordingState.current(noteFolder: noteFolderURL)
     }
 
@@ -110,6 +93,23 @@ public actor RecordingPipeline: TranscriptFixerHost {
         return AsyncStream { continuation in
             self.liveContinuation = continuation
         }
+    }
+
+    /// Where the transcription stands, starting with right now.
+    /// Re-subscribing finishes the previous stream, like `liveUpdates()`.
+    public func transcriptionUpdates() -> AsyncStream<TranscriptionStatus> {
+        transcriptionContinuation?.finish()
+        let (stream, continuation) = AsyncStream.makeStream(
+            of: TranscriptionStatus.self, bufferingPolicy: .bufferingNewest(1))
+        transcriptionContinuation = continuation
+        continuation.yield(transcription.status)
+        return stream
+    }
+
+    /// Returns once every cue captured so far is in transcript.vtt. Offline
+    /// or signed out that can take as long as it likes.
+    public func waitUntilTranscribed() async {
+        await transcription.waitUntilComplete(owner: self)
     }
 
     /// Inspector updates (one per PCM batch, plus upload completions).
@@ -131,17 +131,11 @@ public actor RecordingPipeline: TranscriptFixerHost {
             counts: .init(
                 recording: recording, samplesFed: realSamples,
                 sessionBaseSeconds: sessionBaseSeconds, vadChunks: vadVerdicts.count,
-                sortFrames: sortFrames, uploadQueueDepth: uploadQueue.count,
-                uploadsInFlight: uploadsInFlight), engine: &engine)
+                sortFrames: sortFrames, uploadQueueDepth: transcription.waitingCount,
+                uploadsInFlight: transcription.inFlight), engine: &engine)
     }
 
     public var isRecording: Bool { recording }
-    /// Read-only observation for stop-time consumers (the AI-notes
-    /// trigger): true once every reserved transcript entry has been
-    /// rendered to transcript.vtt — no cue still awaits its
-    /// transcription. Never drains while uploads are paused (degraded
-    /// auth), so callers must bound their wait.
-    public var isTranscriptDrained: Bool { outbox.isDrained }
 
     /// Attaches the note's fixer before `start()`.
     public func attachFixer(_ fixer: TranscriptFixer?) async {
@@ -165,6 +159,9 @@ public actor RecordingPipeline: TranscriptFixerHost {
 
     private func beginSession() async throws {
         try await vad.prepare()
+        // Left over when the last stop failed. Closing it writes to the file,
+        // so not after the next session has looked at where the file ends.
+        encoder = nil
         try recoverPreviousSessions()
 
         sessionNumber = state.sessionCount + 1
@@ -183,64 +180,52 @@ public actor RecordingPipeline: TranscriptFixerHost {
         diarizer.resetSession()
         vad.resetSession()
 
-        createdAudioFile = false
-        if sessionNumber == 1 || !FileManager.default.fileExists(atPath: audioFileURL.path) {
-            encoder = try OpusWebMEncoder(fileURL: audioFileURL, mode: .create)
-            createdAudioFile = true
-        } else {
-            // Verify the file matches state.json bookkeeping (±1 cluster).
-            let probe = try OpusWebMDecoder(fileURL: audioFileURL)
-            let expectedMs = Int64(sessionBaseSamples / (CutConstants.sampleRate / 1000))
-            let actualMs = Int64(probe.endMilliseconds)
-            guard abs(actualMs - expectedMs) <= Int64(OpusWebMFormat.clusterMilliseconds) + 20
-            else {
-                throw RecordingPipelineError.audioFileMismatch
-            }
-            encoder = try OpusWebMEncoder(
-                fileURL: audioFileURL, mode: .append(baseMilliseconds: UInt64(expectedMs)))
-        }
-
-        try FileManager.default.createDirectory(
-            at: pendingDirURL, withIntermediateDirectories: true)
+        (encoder, createdAudioFile) = try OpusWebMEncoder.forNextSession(
+            fileURL: audioFileURL, baseSamples: sessionBaseSamples)
 
         sessionWallStart = .now
         sessionCommitted = false
         recording = true
 
         if let fixer {
-            do {
-                try await fixer.recordingStarted()
-            } catch {
-                // Degraded mode by contract: recording continues without the fixer.
-                Log.recording.warning("fixer thread failed to start: \(error)")
-            }
-            let fingerprint = await fixer.instructionsFingerprint
-            if let threadId = await fixer.threadId,
-                threadId != state.fixerThreadId
-                    || state.fixerInstructionsVersion != TranscriptFixer.instructionsVersion
-                    || state.fixerInstructionsHash != fingerprint
-            {
-                state.fixerThreadId = threadId
-                state.fixerInstructionsVersion = TranscriptFixer.instructionsVersion
-                state.fixerInstructionsHash = fingerprint
-                do {
-                    try state.saveRecording(noteFolder: noteFolderURL)
-                } catch {
-                    Log.recording.error("saving fixer thread id to state.json failed: \(error)")
-                }
-            }
+            fixerStart = Task { await fixer.start() }
+        }
+    }
+
+    /// Lets the fixer review what is left and wrap up, in the background.
+    private func finishFixer() {
+        guard let fixer else { return }
+        Task { [fixerStart] in
+            await fixerStart?.value
+            await fixer.finish()
         }
     }
 
     /// Finishes what an earlier run of the app left behind, without starting
-    /// a recording: closes a crashed session and uploads its waiting cues.
-    /// Called when the note opens. Does nothing during a recording, or while
-    /// an unfinished import owns `.simbi/pending/`; repeat calls are no-ops.
-    public func resumePendingTranscription() throws {
+    /// a recording: closes a crashed session, uploads its waiting cues, and
+    /// gives cues that ended up `[inaudible]` another try. Called when the
+    /// note opens. Does nothing during a recording, or while an unfinished
+    /// import owns `.simbi/pending/`; repeat calls are harmless.
+    public func resumePendingTranscription() async throws {
         guard !recording, !stopping,
             NoteRecordingState.current(noteFolder: noteFolderURL).activeImport == nil
         else { return }
         try recoverPreviousSessions()
+        await transcription.retryFailed(owner: self)
+    }
+
+    /// Renames a speaker throughout the transcript.
+    public func renameSpeaker(from: String, to: String) throws {
+        try transcription.renameSpeaker(from: from, to: to)
+    }
+
+    /// The note folder is about to be renamed, moved or trashed: leaves its
+    /// files alone from here on. Unfinished segments are on disk, for the
+    /// pipeline at the new path to pick up.
+    public func retire() async {
+        transcription.retire()
+        await fixer?.cancel()
+        fixer = nil
     }
 
     private func recoverPreviousSessions() throws {
@@ -253,13 +238,12 @@ public actor RecordingPipeline: TranscriptFixerHost {
         // the queue drained): their cues — and the session-end note that
         // was queued behind them — were never rendered. Re-enqueue in
         // cueIndex order, then close the old session in the transcript.
-        let reenqueued = reenqueuePendingSegments()
-        if reenqueued > 0, state.sessionCount > 0 {
-            try outbox.append(
+        if transcription.restorePending(owner: self) > 0, state.sessionCount > 0 {
+            transcription.append(
                 .sessionEnd(
                     n: state.sessionCount,
                     wallClock: state.lastSessionEnd ?? .now,
-                    offset: Self.seconds(state.totalSamples)))
+                    offset: Self.seconds(state.totalSamples)), owner: self)
         }
     }
 
@@ -294,8 +278,9 @@ public actor RecordingPipeline: TranscriptFixerHost {
         state.activeSession = .init(
             n: sessionNumber, baseSamples: sessionBaseSamples, wallStart: sessionWallStart)
         try state.saveRecording(noteFolder: noteFolderURL)
-        try outbox.append(
-            .sessionStart(n: sessionNumber, wallClock: sessionWallStart, offset: sessionBaseSeconds))
+        transcription.append(
+            .sessionStart(n: sessionNumber, wallClock: sessionWallStart, offset: sessionBaseSeconds),
+            owner: self)
         sessionCommitted = true
     }
 
@@ -408,23 +393,16 @@ public actor RecordingPipeline: TranscriptFixerHost {
         let sliceEnd = min(command.endFrame * CutConstants.frameSamples, ring.writeHead)
         let pcm = ring.slice((command.startFrame * CutConstants.frameSamples)..<sliceEnd)
 
-        let webmURL = pendingDirURL.appending(path: "\(cueIndex).webm")
-        let segmentEncoder = try OpusWebMEncoder(fileURL: webmURL, mode: .create)
-        try segmentEncoder.append(samples: pcm)
-        try segmentEncoder.finish()
-
-        // Uploads before the first stable speaker have no label (§5.3);
-        // slot 0 is the display fallback.
-        let speakerSlot = command.speaker ?? 0
-        let sidecar = PendingSegment(
+        let segment = PendingSegment(
             cueIndex: cueIndex, startSec: startSec, endSec: endSec,
-            speaker: speakerSlot, continuation: false)
-        try PersistedJSON.encoder().encode(sidecar)
-            .write(to: pendingDirURL.appending(path: "\(cueIndex).json"), options: .atomic)
+            // Uploads before the first stable speaker have no label (§5.3);
+            // slot 0 is the display fallback.
+            speaker: command.speaker ?? 0, continuation: false)
+        try transcription.stage(segment, pcm: pcm)
 
         // Every fallible step is done: only now consume the cue index
         // (a throw above must not leave a gap in the numbering) and expose
-        // the cue to the outbox and upload queue.
+        // the cue to the transcript and the uploads.
         state.nextCueIndex += 1
         do {
             try state.saveRecording(noteFolder: noteFolderURL)
@@ -432,18 +410,13 @@ public actor RecordingPipeline: TranscriptFixerHost {
             Log.recording.error(
                 "saving nextCueIndex \(state.nextCueIndex) to state.json failed: \(error)")
         }
-        trackedCues.insert(cueIndex)
-        outbox.reserveCue(
-            index: cueIndex, start: startSec, end: endSec,
-            speaker: SpeakerLabel.name(slot: speakerSlot),
-            continuation: false)
         if inspector.isActive {
             inspector.uploadEvents.append(
                 .queued(
                     cue: cueIndex, startFrame: command.startFrame, endFrame: command.endFrame,
                     speaker: command.speaker, reason: command.reason))
         }
-        enqueueUpload(cueIndex)
+        transcription.enqueue(segment, owner: self)
     }
 
     // MARK: - Stop (§5.4)
@@ -461,9 +434,7 @@ public actor RecordingPipeline: TranscriptFixerHost {
 
         guard sessionCommitted else {
             abandonUncommittedSession()
-            if let fixer {
-                await fixer.recordingStopped()
-            }
+            finishFixer()
             return
         }
 
@@ -494,8 +465,8 @@ public actor RecordingPipeline: TranscriptFixerHost {
         // A silent tail is discarded, not flushed — mirror the floor anyway.
         ring.setEvictionFloor(engine.flushedUpTo * CutConstants.frameSamples)
 
-        try outbox.append(
-            .sessionEnd(n: sessionNumber, wallClock: .now, offset: realAudioEndSec))
+        transcription.append(
+            .sessionEnd(n: sessionNumber, wallClock: .now, offset: realAudioEndSec), owner: self)
 
         try encoder?.finish()
         encoder = nil
@@ -511,9 +482,7 @@ public actor RecordingPipeline: TranscriptFixerHost {
         liveContinuation?.finish()
         liveContinuation = nil
 
-        if let fixer {
-            await fixer.recordingStopped()
-        }
+        finishFixer()
     }
 
     /// Stop half of `feedDiarizer`: the pad, then `finish()`. On a diarizer
@@ -561,86 +530,6 @@ public actor RecordingPipeline: TranscriptFixerHost {
         liveContinuation = nil
     }
 
-    /// Reserves + enqueues every segment left in `.simbi/pending/`, in
-    /// cueIndex order (the disk queue survives restarts;
-    /// smaller indices re-enter the outbox ahead of any new entries).
-    /// Returns the number of re-enqueued segments.
-    private func reenqueuePendingSegments() -> Int {
-        let pendingIndices =
-            ((try? FileManager.default.contentsOfDirectory(
-                at: pendingDirURL, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.pathExtension == "json" }
-            .compactMap { Int($0.deletingPathExtension().lastPathComponent) }
-            .sorted()
-        var count = 0
-        for cueIndex in pendingIndices where !trackedCues.contains(cueIndex) {
-            let jsonURL = pendingDirURL.appending(path: "\(cueIndex).json")
-            guard let data = try? Data(contentsOf: jsonURL),
-                let sidecar = try? JSONDecoder().decode(PendingSegment.self, from: data)
-            else {
-                Log.recording.warning(
-                    "pending sidecar \(jsonURL.lastPathComponent) unreadable; segment skipped")
-                continue
-            }
-            trackedCues.insert(cueIndex)
-            outbox.reserveCue(
-                index: sidecar.cueIndex, start: sidecar.startSec, end: sidecar.endSec,
-                speaker: SpeakerLabel.name(slot: sidecar.speaker),
-                continuation: sidecar.continuation)
-            enqueueUpload(sidecar.cueIndex)
-            count += 1
-        }
-        return count
-    }
-
-    // MARK: - Fixer merge (snapshot-and-replay)
-
-    /// Copies the live transcript into the fixer's worktree and remembers
-    /// it as the diff base. The fixer edits the copy (its only writable
-    /// root), so the live file keeps this actor as its single writer.
-    public func fixerWillStartPass() {
-        let worktree = TranscriptFixer.worktreeURL(noteFolder: noteFolderURL)
-        let live =
-            (try? String(
-                contentsOf: VTT.fileURL(noteFolder: noteFolderURL), encoding: .utf8))
-            ?? VTT.header(noteName: noteFolderURL.lastPathComponent)
-        fixerSnapshot = live
-        do {
-            try FileManager.default.createDirectory(
-                at: worktree, withIntermediateDirectories: true)
-            try live.write(
-                to: worktree.appending(path: VTT.fileName), atomically: true, encoding: .utf8)
-        } catch {
-            Log.recording.error("copying transcript into fixer worktree failed: \(error)")
-        }
-    }
-
-    /// Diffs the fixer's edited copy against the snapshot and replays the
-    /// changed cue payloads onto the live file — serialized here between
-    /// appends, so the collision that lost cues under direct fixer writes
-    /// cannot occur. Returns the number of merged cue edits (for the
-    /// activity UI).
-    @discardableResult
-    public func fixerDidCompletePass() -> Int {
-        guard let before = fixerSnapshot else { return 0 }
-        fixerSnapshot = nil
-        let copyURL = TranscriptFixer.worktreeURL(noteFolder: noteFolderURL)
-            .appending(path: VTT.fileName)
-        guard let after = try? String(contentsOf: copyURL, encoding: .utf8) else {
-            Log.recording.warning("fixer worktree transcript unreadable; merge skipped")
-            return 0
-        }
-        let edits = TranscriptOutbox.fixerEdits(before: before, after: after)
-        guard !edits.isEmpty else { return 0 }
-        do {
-            try outbox.applyEdits(edits)
-            return edits.count
-        } catch {
-            Log.recording.error("applying \(edits.count) fixer edits failed: \(error)")
-            return 0
-        }
-    }
-
     // MARK: - Crash recovery
 
     private func recoverFromCrash() throws {
@@ -681,120 +570,41 @@ public actor RecordingPipeline: TranscriptFixerHost {
         try state.saveRecording(noteFolder: noteFolderURL)
 
         // 4. Re-enqueue pending uploads in cueIndex order.
-        _ = reenqueuePendingSegments()
+        _ = transcription.restorePending(owner: self)
 
         // 5. Close the unfinished session in the transcript.
-        try outbox.append(
+        transcription.append(
             .sessionEnd(
                 n: active.n, wallClock: estimatedEnd,
-                offset: Self.seconds(totalSamples)))
+                offset: Self.seconds(totalSamples)), owner: self)
     }
 }
 
-// MARK: - Upload workers
+// MARK: - Transcription
 
-extension RecordingPipeline {
-    private func enqueueUpload(_ cueIndex: Int) {
-        uploadQueue.append(cueIndex)
-        kickUploads()
-    }
-
-    private func kickUploads() {
-        while !uploadsPaused, uploadsInFlight < Self.uploadMaxConcurrent, !uploadQueue.isEmpty {
-            let cueIndex = uploadQueue.removeFirst()
-            uploadsInFlight += 1
-            Task { await self.runUpload(cueIndex: cueIndex) }
-        }
-    }
-
-    private func runUpload(cueIndex: Int) async {
-        let webmURL = pendingDirURL.appending(path: "\(cueIndex).webm")
-        let jsonURL = pendingDirURL.appending(path: "\(cueIndex).json")
-
-        for attempt in 1...Self.uploadMaxAttempts {
-            do {
-                let text = try await transcriber.transcribe(webmFile: webmURL)
-                for url in [webmURL, jsonURL] {
-                    do {
-                        try FileManager.default.removeItem(at: url)
-                    } catch {
-                        Log.recording.warning(
-                            "removing uploaded segment \(url.lastPathComponent) failed"
-                                + " (will re-upload after relaunch): \(error)")
-                    }
-                }
-                uploadFinished(cueIndex: cueIndex, text: text)
-                return
-            } catch let error as TranscriptionClient.TranscriptionError {
-                switch error {
-                case .authUnavailable, .authRejected:
-                    // Not this segment's fault: requeue it, pause the whole
-                    // queue, retry after a delay (the queue is
-                    // disk-backed and drains on recovery).
-                    pauseUploads(requeuing: cueIndex)
-                    return
-                case .requestFailed, .malformedResponse:
-                    break  // retryable
-                }
-            } catch {
-                // Unknown error: treat as retryable transport failure.
-            }
-            if attempt < Self.uploadMaxAttempts {
-                try? await Task.sleep(for: Self.uploadBackoff[attempt - 1])
-            }
-        }
-
-        // Terminal failure: the timeline stays complete with [inaudible];
-        // the encoded segment moves to failed/ for post-hoc retry tooling
-        // (pending/ must only hold cues not yet rendered to the VTT).
-        Log.recording.error(
-            "cue \(cueIndex) upload failed after \(Self.uploadMaxAttempts) attempts;"
-                + " rendering [inaudible] and moving segment to failed/")
-        let failedDir = NoteLayout.failedDirURL(noteFolder: noteFolderURL)
-        do {
-            try FileManager.default.createDirectory(
-                at: failedDir, withIntermediateDirectories: true)
-            for url in [webmURL, jsonURL] {
-                try FileManager.default.moveItem(
-                    at: url, to: failedDir.appending(path: url.lastPathComponent))
-            }
-        } catch {
-            Log.recording.error("moving cue \(cueIndex) segment to failed/ failed: \(error)")
-        }
-        uploadFinished(cueIndex: cueIndex, text: "[inaudible]")
-    }
-
-    private func uploadFinished(cueIndex: Int, text: String) {
-        do {
-            try outbox.fulfillCue(index: cueIndex, text: text)
-        } catch {
-            Log.recording.error(
-                "appending cue \(cueIndex) to transcript.vtt failed; text dropped: \(error)")
-        }
-        uploadsInFlight -= 1
-        kickUploads()
-        if inspector.isActive {
-            inspector.uploadEvents.append(.finished(cue: cueIndex, text: text))
+extension RecordingPipeline: TranscriptionQueueOwner {
+    func transcriptionQueue(did event: TranscriptionQueue.Event) {
+        switch event {
+        case .transcribed(let cue, let text):
+            guard inspector.isActive else { return }
+            inspector.uploadEvents.append(.finished(cue: cue, text: text))
             emitInspectorUpdate()
-        }
-        if let fixer {
-            Task { await fixer.cueAppended(index: cueIndex) }
-        }
-    }
-
-    private func pauseUploads(requeuing cueIndex: Int) {
-        uploadQueue.insert(cueIndex, at: 0)
-        uploadsInFlight -= 1
-        guard !uploadsPaused else { return }
-        uploadsPaused = true
-        Task {
-            try? await Task.sleep(for: Self.authRetryDelay)
-            self.resumeUploads()
+        case .written(let cue):
+            guard let fixer else { return }
+            Task { await fixer.cueAppended(index: cue) }
+        case .statusChanged(let status):
+            transcriptionContinuation?.yield(status)
         }
     }
+}
 
-    private func resumeUploads() {
-        uploadsPaused = false
-        kickUploads()
+extension RecordingPipeline: TranscriptFixerHost {
+    public func fixerWillStartPass() {
+        transcription.beginFixerPass()
+    }
+
+    @discardableResult
+    public func fixerDidCompletePass() -> Int {
+        transcription.endFixerPass()
     }
 }

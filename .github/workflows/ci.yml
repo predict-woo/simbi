@@ -21,6 +21,8 @@ jobs:
   test:
     name: Build & test packages
     runs-on: macos-26
+    # Normally 3 to 5 minutes; a hang would otherwise run for 6 hours.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: actions/cache@v4

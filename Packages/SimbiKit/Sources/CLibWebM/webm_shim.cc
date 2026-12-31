@@ -187,6 +187,7 @@ struct swebm_reader {
   mkvparser::Segment* segment = nullptr;
   std::vector<swebm_cluster_info> clusters;
   int64_t last_block_time_ns = -1;
+  int64_t end_offset = -1;
 
   ~swebm_reader() { delete segment; }
 };
@@ -229,6 +230,7 @@ swebm_reader* swebm_reader_open(const char* path) {
 
   // Incrementally load every cluster (required for unknown-size
   // live-mode clusters, which Segment::Load refuses to handle).
+  std::vector<const mkvparser::Cluster*> loaded;
   for (;;) {
     long long parse_pos = 0;
     long parse_len = 0;
@@ -251,20 +253,24 @@ swebm_reader* swebm_reader_open(const char* path) {
     info.time_ns = cluster->GetTime();
     info.offset = cluster->m_element_start;
     r->clusters.push_back(info);
+    loaded.push_back(cluster);
   }
 
-  // Find the last block time by walking the last cluster's entries.
-  if (!r->clusters.empty()) {
-    const mkvparser::Cluster* last = r->segment->GetLast();
-    if (last && !last->EOS()) {
-      const mkvparser::BlockEntry* entry = nullptr;
-      long status = last->GetFirst(entry);
-      while (status == 0 && entry && !entry->EOS()) {
-        const mkvparser::Block* block = entry->GetBlock();
-        if (block && block->GetTrackNumber() == kOpusTrackNumber)
-          r->last_block_time_ns = block->GetTime(last);
-        status = last->GetNext(entry, entry);
+  // Find the last packet. The last cluster may have none: the writer
+  // flushes right after starting one, so that is what a crash often leaves.
+  for (auto it = loaded.rbegin();
+       it != loaded.rend() && r->last_block_time_ns < 0; ++it) {
+    const mkvparser::BlockEntry* entry = nullptr;
+    long status = (*it)->GetFirst(entry);
+    while (status == 0 && entry && !entry->EOS()) {
+      const mkvparser::Block* block = entry->GetBlock();
+      if (block && block->GetTrackNumber() == kOpusTrackNumber) {
+        r->last_block_time_ns = block->GetTime(*it);
+        // Simbi writes one frame per SimpleBlock.
+        const mkvparser::Block::Frame& frame = block->GetFrame(0);
+        r->end_offset = frame.pos + frame.len;
       }
+      status = (*it)->GetNext(entry, entry);
     }
   }
 
@@ -287,6 +293,10 @@ int swebm_reader_cluster_info(const swebm_reader* r,
 
 int64_t swebm_reader_last_block_time_ns(const swebm_reader* r) {
   return r ? r->last_block_time_ns : -1;
+}
+
+int64_t swebm_reader_end_offset(const swebm_reader* r) {
+  return r ? r->end_offset : -1;
 }
 
 void swebm_reader_close(swebm_reader* r) { delete r; }

@@ -122,8 +122,8 @@ struct LogCategoryTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appending(path: "Simbi.log")
 
-        let previous = Log.replaceSinkForTesting(LogSink(fileURL: url))
-        defer { _ = Log.replaceSinkForTesting(previous) }
+        Log.write(to: LogSink(fileURL: url))
+        defer { Log.write(to: nil) }
 
         Log.recording.error("cut failed")
         Log.codex.warning("thread naming failed")

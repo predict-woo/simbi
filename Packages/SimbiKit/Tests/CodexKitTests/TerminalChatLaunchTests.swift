@@ -119,4 +119,19 @@ struct TerminalChatLaunchTests {
         #expect(text.contains("`context/deck.pdf.md`"))
         #expect(!text.contains(".DS_Store"))
     }
+
+    @Test("note path is relative to the home root")
+    func relativeNotePath() {
+        let home = URL(filePath: "/Users/u/Simbi")
+        #expect(
+            TerminalChatLaunch.notePath(
+                noteFolderURL: URL(filePath: "/Users/u/Simbi/Work/ProjectX/Standup"),
+                homeRootURL: home) == "Work/ProjectX/Standup")
+        // Outside the home root: absolute path passthrough (still correct
+        // for the agent, whose cwd is the home root).
+        #expect(
+            TerminalChatLaunch.notePath(
+                noteFolderURL: URL(filePath: "/tmp/Elsewhere"), homeRootURL: home)
+                == "/tmp/Elsewhere")
+    }
 }

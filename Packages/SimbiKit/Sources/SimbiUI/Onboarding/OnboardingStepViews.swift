@@ -75,10 +75,9 @@ struct FolderStep: View {
     private func choose() {
         guard
             let picked = NotesFolderPicker.choose(
-                startingAt: model.draft.rootURL.deletingLastPathComponent()),
-            FileManager.default.isWritableFile(atPath: picked.path)
+                startingAt: model.draft.rootURL.deletingLastPathComponent())
         else { return }
-        model.draft.rootURL = picked
+        model.chooseRoot(picked)
     }
 }
 

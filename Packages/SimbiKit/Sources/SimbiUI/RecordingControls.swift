@@ -108,7 +108,7 @@ struct RecordingBar: View {
                     recorder.micEnabled = true
                     recorder.micDeviceUID = nil
                 }
-                let mics = recorder.availableMicrophones
+                let mics = Microphones.shared.connected
                 ForEach(mics) { mic in
                     micOption(
                         mic.name,
@@ -147,7 +147,7 @@ struct RecordingBar: View {
         .fixedSize()
         .padding(Design.footerStripPadding)
         .hoverFill(Capsule())
-        .disabled(recorder.status != .idle)
+        .disabled(recorder.status.isCapturing)
         .help(sourcesSummary)
     }
 
@@ -163,7 +163,7 @@ struct RecordingBar: View {
         var parts: [String] = []
         if recorder.micEnabled {
             let name =
-                recorder.availableMicrophones
+                Microphones.shared.connected
                 .first { $0.id == recorder.micDeviceUID }?.name
             parts.append(name ?? "default microphone")
         }

@@ -60,11 +60,11 @@ struct TranscriptOutboxTests {
 
         // Cue 2 completes first — nothing beyond the session note may
         // appear until cue 1 is terminal.
-        try outbox.fulfillCue(index: 2, text: "second")
+        outbox.fulfillCue(index: 2, text: "second")
         var document = try VTTParser.parse(String(contentsOf: url, encoding: .utf8))
         #expect(document.entries.count == 1)
 
-        try outbox.fulfillCue(index: 1, text: "first")
+        outbox.fulfillCue(index: 1, text: "first")
         document = try VTTParser.parse(String(contentsOf: url, encoding: .utf8))
         #expect(document.entries.count == 4)
         if case .cue(let index, _, _, _, let text, _) = document.entries[1] {
@@ -86,7 +86,7 @@ struct TranscriptOutboxTests {
         _ = try VTTParser.parse(String(contentsOf: url, encoding: .utf8))
 
         outbox.reserveCue(index: 1, start: 0, end: 2, speaker: "Speaker 1", continuation: false)
-        try outbox.fulfillCue(index: 1, text: "hello")
+        outbox.fulfillCue(index: 1, text: "hello")
         _ = try VTTParser.parse(String(contentsOf: url, encoding: .utf8))
 
         try outbox.append(.sessionEnd(n: 1, wallClock: .now, offset: 2))

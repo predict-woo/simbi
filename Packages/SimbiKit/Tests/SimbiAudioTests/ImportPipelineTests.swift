@@ -334,7 +334,9 @@ struct ImportPipelinePhase2Tests {
             noteFolderURL: note,
             transcriber: CountingTranscriber(log: log, failCues: [1]),
             decoder: FakeDecoder(batches: [audio], thenThrow: false),
-            analyzer: FakeAnalyzer(records: twoSpeakerRecords))
+            analyzer: FakeAnalyzer(records: twoSpeakerRecords),
+            retryPolicy: .init(
+                backoff: [.milliseconds(1)], holdDelay: .seconds(1), maxServerErrorHolds: 1))
         try await pipeline.run(fileURL: mediaURL("meeting.m4a"))
         let text = try String(contentsOf: VTT.fileURL(noteFolder: note), encoding: .utf8)
         #expect(text.contains("[inaudible]"))
@@ -432,5 +434,70 @@ struct ImportPipelinePhase2Tests {
         #expect(state.imports["crash.m4a"]?.status == .transcribing)
         #expect(FileManager.default.fileExists(atPath: pendingDir.appending(path: "1.json").path))
         #expect(FileManager.default.fileExists(atPath: pendingDir.appending(path: "1.webm").path))
+    }
+}
+
+@Suite("Import interrupted by a quit")
+struct ImportInterruptedTests {
+    private struct HangingTranscriber: Transcriber {
+        func transcribe(webmFile: URL) async throws -> String {
+            throw TranscriptionClient.TranscriptionError.unreachable("offline")
+        }
+    }
+
+    @Test("a quit while segments are being staged leaves the note as it was")
+    func quitDuringStaging() throws {
+        let note = try makeNote()
+        defer { try? FileManager.default.removeItem(at: note) }
+        let encoder = try OpusWebMEncoder(
+            fileURL: NoteLayout.audioURL(noteFolder: note), mode: .create)
+        try encoder.append(samples: pcm(seconds: 2))
+        try encoder.finish()
+        let pending = NoteLayout.pendingDirURL(noteFolder: note)
+        try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
+        let staged = PendingSegment(
+            cueIndex: 1, startSec: 0, endSec: 1, speaker: 0, continuation: false)
+        try PersistedJSON.encoder().encode(staged)
+            .write(to: PendingSegment.sidecarURL(cue: 1, in: pending))
+        try Data([1]).write(to: PendingSegment.audioURL(cue: 1, in: pending))
+        try NoteRecordingState.update(noteFolder: note) {
+            $0.activeImport = .init(
+                fileName: "a.m4a", n: 1, baseSamples: 0, phase: 1, audioTouched: true)
+        }
+
+        try ImportPipeline.rollbackStalePhase1(noteFolder: note)
+
+        // Left behind, the segment would turn up in the next recording.
+        #expect(PendingSegment.all(in: pending).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: NoteLayout.audioURL(noteFolder: note).path))
+        let state = NoteRecordingState.current(noteFolder: note)
+        #expect(state.activeImport == nil)
+        #expect(state.nextCueIndex == 1)
+    }
+
+    @Test("a quit while offline loses nothing: the next open finishes the import")
+    func quitDuringUploads() async throws {
+        let note = try makeNote()
+        defer { try? FileManager.default.removeItem(at: note) }
+        let records = (0..<125).map { _ in ImportFrameRecord(vadActive: true, dominantSlot: 0) }
+        let offline = ImportPipeline(
+            noteFolderURL: note, transcriber: HangingTranscriber(),
+            decoder: FakeDecoder(batches: [pcm(seconds: 10)], thenThrow: false),
+            analyzer: FakeAnalyzer(records: records))
+        let updates = await offline.progressUpdates()
+        let run = Task { try await offline.run(fileURL: mediaURL("talk.m4a")) }
+        defer { run.cancel() }
+        for await progress in updates {
+            if case .transcribing(_, _, .offline) = progress.stage { break }
+        }
+
+        // The relaunched app's pipeline.
+        let relaunched = ImportPipeline(
+            noteFolderURL: note, transcriber: StubTranscriber(),
+            decoder: FakeDecoder(batches: [], thenThrow: false), analyzer: FakeAnalyzer(records: []))
+        try await relaunched.resumePhase2()
+        let text = try String(contentsOf: VTT.fileURL(noteFolder: note), encoding: .utf8)
+        #expect(text.contains("[import test]"))
+        #expect(NoteRecordingState.current(noteFolder: note).activeImport == nil)
     }
 }

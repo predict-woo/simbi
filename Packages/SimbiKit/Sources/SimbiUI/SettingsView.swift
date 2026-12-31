@@ -113,18 +113,38 @@ final class SettingsDocument {
     }
 }
 
+/// The `Settings` scene's content. SwiftUI builds this value at launch, so
+/// it holds no state itself: reading settings.json locks in the notes folder
+/// (`SimbiHome.activeRootURL`), which the first-run wizard is yet to choose.
+public struct SettingsView: View {
+    public init() {}
+
+    public var body: some View {
+        if OnboardingPresenter.shared.isFirstRun {
+            ContentUnavailableView(
+                "Finish Setting Up Simbi",
+                systemImage: "gearshape",
+                description: Text("Settings open once the welcome steps are done.")
+            )
+            .frame(width: SettingsTabs.width, height: 240)
+        } else {
+            SettingsTabs()
+        }
+    }
+}
+
 /// App settings as the standard macOS tabbed settings
 /// window: a TabView inside the `Settings` scene renders as native toolbar
 /// tabs. This parent owns the single settings value (save-on-change) and
 /// the app-server model list; the panes are private views over bindings.
-public struct SettingsView: View {
+private struct SettingsTabs: View {
+    static let width: CGFloat = 460
+
     @State private var document = SettingsDocument()
     @State private var models: [CodexModels.Model] = []
     @State private var modelsUnavailable = false
 
-    public init() {}
-
-    public var body: some View {
+    var body: some View {
         @Bindable var document = document
         VStack(spacing: 0) {
             if document.hasConflict {
@@ -145,11 +165,11 @@ public struct SettingsView: View {
                     .tabItem { Label("Recording", systemImage: "mic") }
             }
         }
-        .frame(width: 460)
+        .frame(width: Self.width)
         .onChange(of: document.settings) {
             document.save()
         }
-        .task {
+        .task(id: CodexSetupModel.shared.state) {
             models = await CodexModels.availableModels(client: CodexServices.appServer)
             modelsUnavailable = models.isEmpty
         }
@@ -227,7 +247,7 @@ private struct GeneralSettingsPane: View {
             presenting: proposedRootURL
         ) { url in
             Button("Relaunch") {
-                SimbiHome.setOverrideRootURL(url == SimbiHome.defaultRootURL ? nil : url)
+                SimbiHome.setRootURL(url)
                 relaunch()
             }
             Button("Cancel", role: .cancel) {}
@@ -260,7 +280,7 @@ private struct GeneralSettingsPane: View {
         guard
             let picked = NotesFolderPicker.choose(
                 startingAt: SimbiHome().rootURL.deletingLastPathComponent()),
-            picked != SimbiHome.activeRootURL
+            picked.path != SimbiHome.activeRootURL.standardizedFileURL.path
         else { return }
         proposedRootURL = picked
     }
@@ -294,7 +314,7 @@ private struct CodexSettingsPane: View {
                 }
                 if modelsUnavailable {
                     Text("Model list unavailable. Is the ChatGPT app installed?")
-                        .font(.caption)
+                        .font(.meta)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -397,11 +417,7 @@ private struct RecordingSettingsPane: View {
         case device(String)
     }
 
-    /// Re-read per render so a newly plugged-in mic appears without
-    /// reopening Settings.
-    private var microphones: [AudioInputDevice] {
-        AudioInputDevices.list()
-    }
+    private var microphones: [AudioInputDevice] { Microphones.shared.connected }
 
     private var micSelection: Binding<MicChoice> {
         Binding {

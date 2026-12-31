@@ -3,23 +3,8 @@ import Testing
 
 @testable import CodexKit
 
-@Suite("CodexChat")
-struct CodexChatTests {
-    @Test("note path is relative to the home root")
-    func relativeNotePath() {
-        let home = URL(filePath: "/Users/u/Simbi")
-        #expect(
-            CodexChat.notePath(
-                noteFolderURL: URL(filePath: "/Users/u/Simbi/Work/ProjectX/Standup"),
-                homeRootURL: home) == "Work/ProjectX/Standup")
-        // Outside the home root: absolute path passthrough (still correct
-        // for the agent, whose cwd is the home root).
-        #expect(
-            CodexChat.notePath(
-                noteFolderURL: URL(filePath: "/tmp/Elsewhere"), homeRootURL: home)
-                == "/tmp/Elsewhere")
-    }
-
+@Suite("CodexModels")
+struct CodexModelsTests {
     @Test("model list parses the shapes the server might send")
     func modelListShapes() {
         #expect(

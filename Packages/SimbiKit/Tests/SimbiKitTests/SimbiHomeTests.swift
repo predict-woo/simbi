@@ -51,71 +51,55 @@ struct SimbiHomeTests {
 
 @Suite("SimbiHome override")
 struct SimbiHomeOverrideTests {
-    /// A throwaway defaults suite so tests never touch the app's real domain.
-    private func makeDefaults() throws -> (UserDefaults, cleanup: () -> Void) {
-        let suiteName = "simbi-home-override-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        return (defaults, { defaults.removePersistentDomain(forName: suiteName) })
-    }
+    private let custom = URL(filePath: "/Users/someone/Notes/Simbi", directoryHint: .isDirectory)
 
     @Test("resolves to the default root when no override is set")
     func noOverrideResolvesToDefault() throws {
-        let (defaults, cleanup) = try makeDefaults()
-        defer { cleanup() }
-
-        #expect(SimbiHome.overrideRootURL(in: defaults) == nil)
-        #expect(SimbiHome.resolvedRootURL(defaults: defaults) == SimbiHome.defaultRootURL)
+        try withTemporaryDefaults { defaults in
+            #expect(SimbiHome.overrideRootURL(in: defaults) == nil)
+            #expect(SimbiHome.resolvedRootURL(defaults: defaults) == SimbiHome.defaultRootURL)
+        }
     }
 
-    @Test("a set override wins over the default root")
+    @Test("a chosen folder wins over the default root")
     func overrideWins() throws {
-        let (defaults, cleanup) = try makeDefaults()
-        defer { cleanup() }
-        let custom = URL(filePath: "/Users/someone/Notes/Simbi", directoryHint: .isDirectory)
+        try withTemporaryDefaults { defaults in
+            SimbiHome.setRootURL(custom, in: defaults)
 
-        SimbiHome.setOverrideRootURL(custom, in: defaults)
-
-        #expect(SimbiHome.overrideRootURL(in: defaults) == custom.standardizedFileURL)
-        #expect(SimbiHome.resolvedRootURL(defaults: defaults) == custom.standardizedFileURL)
+            #expect(SimbiHome.overrideRootURL(in: defaults) == custom.standardizedFileURL)
+            #expect(SimbiHome.resolvedRootURL(defaults: defaults) == custom.standardizedFileURL)
+        }
     }
 
-    @Test("clearing the override reverts to the default root")
-    func clearingReverts() throws {
-        let (defaults, cleanup) = try makeDefaults()
-        defer { cleanup() }
-        SimbiHome.setOverrideRootURL(
-            URL(filePath: "/Users/someone/Elsewhere", directoryHint: .isDirectory), in: defaults)
-
-        SimbiHome.setOverrideRootURL(nil, in: defaults)
-
-        #expect(SimbiHome.overrideRootURL(in: defaults) == nil)
-        #expect(SimbiHome.resolvedRootURL(defaults: defaults) == SimbiHome.defaultRootURL)
-    }
-
-    @Test("the override survives into a fresh defaults instance (persistence)")
-    func overridePersists() throws {
-        let suiteName = "simbi-home-override-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let custom = URL(filePath: "/Volumes/External/Simbi", directoryHint: .isDirectory)
-
-        SimbiHome.setOverrideRootURL(custom, in: defaults)
-
-        let reread = try #require(UserDefaults(suiteName: suiteName))
-        #expect(SimbiHome.overrideRootURL(in: reread) == custom.standardizedFileURL)
+    @Test("choosing the default folder again clears the override, however it is spelled")
+    func defaultClears() throws {
+        try withTemporaryDefaults { defaults in
+            for spelling in [
+                SimbiHome.defaultRootURL,
+                URL(filePath: SimbiHome.defaultRootURL.path, directoryHint: .notDirectory),
+            ] {
+                SimbiHome.setRootURL(custom, in: defaults)
+                SimbiHome.setRootURL(spelling, in: defaults)
+                #expect(SimbiHome.overrideRootURL(in: defaults) == nil)
+            }
+        }
     }
 
     @Test("activeRootURL latches for the process: later override edits don't move it")
-    func activeRootLatches() throws {
-        let latched = SimbiHome.activeRootURL
-
-        SimbiHome.setOverrideRootURL(
-            URL(filePath: "/Users/someone/Moved/Simbi", directoryHint: .isDirectory))
-        defer { SimbiHome.setOverrideRootURL(nil) }
-
-        #expect(SimbiHome.activeRootURL == latched)
-        // Every fresh SimbiHome() stays on the latched root too.
-        #expect(SimbiHome().rootURL == latched)
+    func activeRootLatches() async {
+        await #expect(processExitsWith: .success) {
+            func choose(_ path: String) {
+                // The argument domain is in-memory and read first.
+                UserDefaults.standard.setVolatileDomain(
+                    [SimbiHome.overrideRootDefaultsKey: path],
+                    forName: UserDefaults.argumentDomain)
+            }
+            choose("/Users/someone/First")
+            #expect(SimbiHome.activeRootURL.path == "/Users/someone/First")
+            choose("/Users/someone/Second")
+            #expect(SimbiHome.activeRootURL.path == "/Users/someone/First")
+            #expect(SimbiHome().rootURL.path == "/Users/someone/First")
+        }
     }
 }
 
@@ -165,5 +149,26 @@ struct SimbiSettingsTests {
             SimbiSettings.self,
             from: Data(#"{"micEnabled":false,"systemAudioEnabled":false}"#.utf8))
         #expect(decoded.micEnabled)
+    }
+
+    @Test("an update keeps the other settings, and never replaces a file it can't read")
+    func update() throws {
+        let home = SimbiHome(
+            rootURL: FileManager.default.temporaryDirectory
+                .appending(path: "simbi-settings-\(UUID().uuidString)", directoryHint: .isDirectory))
+        defer { try? FileManager.default.removeItem(at: home.rootURL) }
+        try home.bootstrap()
+        try SimbiSettings.update(home: home) { $0.fixerModel = "gpt-5.4" }
+        try SimbiSettings.update(home: home) { $0.micEnabled = false }
+        let saved = try SimbiSettings.load(from: home.settingsFileURL)
+        #expect(saved.fixerModel == "gpt-5.4")
+        #expect(!saved.micEnabled)
+
+        let typo = Data(#"{"fixerModel": "gpt-5.4",}}"#.utf8)
+        try typo.write(to: home.settingsFileURL)
+        #expect(throws: (any Error).self) {
+            try SimbiSettings.update(home: home) { $0.micEnabled = true }
+        }
+        #expect(try Data(contentsOf: home.settingsFileURL) == typo)
     }
 }

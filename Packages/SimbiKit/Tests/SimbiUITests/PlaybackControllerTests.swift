@@ -27,14 +27,40 @@ struct PlaybackControllerTests {
         #expect(!controller.hasAudio)
     }
 
-    /// A duration measurer the test releases by hand, one measurement at
-    /// a time in request order, to prove the controller never waits on a
-    /// measurement inline and drops results for a replaced file.
-    private final class DurationGate: @unchecked Sendable {
-        private let lock = NSLock()
-        private var pending: [CheckedContinuation<TimeInterval, Never>] = []
+    /// Plays nothing; the test says what happens.
+    private final class FakePlayer: AudioPlaying, @unchecked Sendable {
+        let duration: TimeInterval
+        var position: TimeInterval = 0
+        var isPlaying = false
+        var onEnded: (@Sendable () -> Void)?
+        private(set) var starts: [TimeInterval] = []
 
-        var measure: @Sendable (URL) async -> TimeInterval {
+        init(duration: TimeInterval) { self.duration = duration }
+
+        func play(from time: TimeInterval) {
+            starts.append(time)
+            position = time
+            isPlaying = true
+        }
+
+        func stop() { isPlaying = false }
+
+        /// What `AudioPlayback` does at the end of the file, or when the
+        /// output device goes away.
+        func end(at time: TimeInterval) {
+            position = time
+            isPlaying = false
+            onEnded?()
+        }
+    }
+
+    /// Opens players when the test says so, in the order they were asked
+    /// for, to prove the controller never waits for one inline.
+    private final class PlayerGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var pending: [CheckedContinuation<(any AudioPlaying)?, Never>] = []
+
+        var open: @Sendable (URL) async -> (any AudioPlaying)? {
             { [self] _ in
                 await withCheckedContinuation { continuation in
                     lock.withLock { pending.append(continuation) }
@@ -44,109 +70,164 @@ struct PlaybackControllerTests {
 
         var pendingCount: Int { lock.withLock { pending.count } }
 
-        /// Resolves the oldest outstanding measurement.
-        func release(_ value: TimeInterval) {
+        func release(_ player: FakePlayer) {
             let next = lock.withLock { pending.isEmpty ? nil : pending.removeFirst() }
-            next?.resume(returning: value)
+            next?.resume(returning: player)
         }
     }
 
     @MainActor
-    private func waitUntil(_ condition: () -> Bool) async throws {
-        for _ in 0..<200 where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
+    private final class Fixture {
+        let folder: URL
+        let gate = PlayerGate()
+        let controller: PlaybackController
+        var audio: URL { NoteLayout.audioURL(noteFolder: folder) }
+
+        init() throws {
+            folder = FileManager.default.temporaryDirectory
+                .appending(path: "simbi-playback-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: NoteLayout.audioURL(noteFolder: folder))
+            controller = PlaybackController(noteFolderURL: folder, openPlayer: gate.open)
         }
+
+        func load(_ player: FakePlayer) async throws {
+            controller.show()
+            try await eventually { self.gate.pendingCount == 1 }
+            gate.release(player)
+            try await eventually { self.controller.durationKnown }
+        }
+
+        func tearDown() { try? FileManager.default.removeItem(at: folder) }
     }
 
-    private func makeFolder() throws -> URL {
-        let folder = FileManager.default.temporaryDirectory
-            .appending(path: "simbi-playback-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder
-    }
-
-    @Test("refreshing the duration never waits on the measurement")
+    @Test("showing the player bar never waits for the file to be read")
     @MainActor
-    func refreshDurationReturnsWithoutWaitingForTheMeasurement() async throws {
-        let folder = try makeFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        try Data("x".utf8).write(to: NoteLayout.audioURL(noteFolder: folder))
-        let gate = DurationGate()
-        let controller = PlaybackController(noteFolderURL: folder, measureDuration: gate.measure)
+    func showReturnsAtOnce() async throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        fixture.controller.show()
+        #expect(!fixture.controller.durationKnown)
+        #expect(fixture.controller.duration == 0)
 
-        controller.refreshDuration()
-        #expect(!controller.durationKnown)
-        #expect(controller.duration == 0)
-
-        try await waitUntil { gate.pendingCount == 1 }
-        gate.release(42)
-        try await waitUntil { controller.durationKnown }
-        #expect(controller.duration == 42)
+        try await eventually { fixture.gate.pendingCount == 1 }
+        fixture.gate.release(FakePlayer(duration: 42))
+        try await eventually { fixture.controller.durationKnown }
+        #expect(fixture.controller.duration == 42)
     }
 
-    @Test("a replaced file is re-measured and the old measurement is dropped")
+    @Test("a replaced file is read again and the old one's result is dropped")
     @MainActor
-    func replacedFileIsRemeasuredAndStaleResultDropped() async throws {
-        let folder = try makeFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let audio = NoteLayout.audioURL(noteFolder: folder)
-        try Data("x".utf8).write(to: audio)
-        let gate = DurationGate()
-        let controller = PlaybackController(noteFolderURL: folder, measureDuration: gate.measure)
-        controller.refreshDuration()
-        try await waitUntil { gate.pendingCount == 1 }
+    func replacedFileIsReadAgain() async throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        fixture.controller.show()
+        try await eventually { fixture.gate.pendingCount == 1 }
 
         // Recording stop / import: the file changes after the bar appeared.
-        try Data("yy".utf8).write(to: audio)
-        controller.refreshFileState()
-        try await waitUntil { gate.pendingCount == 2 }
-        gate.release(42)
-        gate.release(7)
-        try await waitUntil { controller.durationKnown }
-
-        #expect(controller.duration == 7)
+        try Data("yy".utf8).write(to: fixture.audio)
+        fixture.controller.refreshFileState()
+        try await eventually { fixture.gate.pendingCount == 2 }
+        fixture.gate.release(FakePlayer(duration: 42))
+        fixture.gate.release(FakePlayer(duration: 7))
+        try await eventually { fixture.controller.durationKnown }
+        #expect(fixture.controller.duration == 7)
     }
 
-    @Test("a hidden player bar stops re-measuring on file changes")
+    @Test("a hidden player bar stops reading the file as it changes")
     @MainActor
-    func hiddenBarStopsRemeasuring() async throws {
-        let folder = try makeFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let audio = NoteLayout.audioURL(noteFolder: folder)
-        try Data("x".utf8).write(to: audio)
-        let gate = DurationGate()
-        let controller = PlaybackController(noteFolderURL: folder, measureDuration: gate.measure)
-        controller.refreshDuration()
-        try await waitUntil { gate.pendingCount == 1 }
-        gate.release(5)
-        try await waitUntil { controller.durationKnown }
+    func hiddenBarStopsReading() async throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        try await fixture.load(FakePlayer(duration: 5))
 
-        // Recording hides the bar; the growing file must not be re-indexed
-        // on every watcher tick.
-        controller.stopRefreshingDuration()
-        try Data("yy".utf8).write(to: audio)
-        controller.refreshFileState()
+        // Recording hides the bar; the growing file must not be indexed
+        // again on every watcher tick.
+        fixture.controller.hide()
+        try Data("yy".utf8).write(to: fixture.audio)
+        fixture.controller.refreshFileState()
         try await Task.sleep(for: .milliseconds(50))
-
-        #expect(gate.pendingCount == 0)
-        #expect(!controller.durationKnown)
+        #expect(fixture.gate.pendingCount == 0)
+        #expect(!fixture.controller.durationKnown)
     }
 
-    @Test("the real measurer reads the WebM's length")
+    @Test("a cue clicked before the file is read plays as soon as it is")
     @MainActor
-    func realDurationIsMeasuredFromTheWebM() async throws {
-        let folder = try makeFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let encoder = try OpusWebMEncoder(
-            fileURL: NoteLayout.audioURL(noteFolder: folder), mode: .create)
+    func playWaitsForTheFile() async throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        fixture.controller.play(from: 12)
+        try await eventually { fixture.gate.pendingCount == 1 }
+        let player = FakePlayer(duration: 60)
+        fixture.gate.release(player)
+        try await eventually { fixture.controller.isPlaying }
+        #expect(player.starts == [12])
+        fixture.controller.stop()
+    }
+
+    @Test("playing and seeking use the one player instead of opening the file again")
+    @MainActor
+    func seeksReuseThePlayer() async throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        let player = FakePlayer(duration: 60)
+        try await fixture.load(player)
+        fixture.controller.play(from: 1)
+        fixture.controller.seek(to: 20)
+        fixture.controller.play(from: 30)
+        #expect(player.starts == [1, 20, 30])
+        #expect(fixture.gate.pendingCount == 0)
+        fixture.controller.stop()
+    }
+
+    @Test("losing the output device pauses where it was; the end of the file rewinds")
+    @MainActor
+    func endedPlayback() async throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        let player = FakePlayer(duration: 60)
+        try await fixture.load(player)
+
+        fixture.controller.play(from: 10)
+        player.end(at: 25)
+        try await eventually { !fixture.controller.isPlaying }
+        #expect(fixture.controller.position == 25)
+
+        fixture.controller.togglePlayPause()
+        #expect(player.starts == [10, 25])
+        player.end(at: 60)
+        try await eventually { !fixture.controller.isPlaying }
+        #expect(fixture.controller.position == 0)
+    }
+
+    @Test("a restart isn't undone by the end of what played before it")
+    @MainActor
+    func restartSurvivesALateEnd() async throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        let player = FakePlayer(duration: 60)
+        try await fixture.load(player)
+        fixture.controller.play(from: 59)
+        player.end(at: 60)
+        fixture.controller.play(from: 5)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(fixture.controller.isPlaying)
+        fixture.controller.stop()
+    }
+
+    @Test("the length is the WebM's")
+    @MainActor
+    func realDuration() async throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        try FileManager.default.removeItem(at: fixture.audio)
+        let encoder = try OpusWebMEncoder(fileURL: fixture.audio, mode: .create)
         try encoder.append(
             samples: [Float](repeating: 0, count: Int(OpusWebMFormat.sampleRate) * 3))
         try encoder.finish()
-        let controller = PlaybackController(noteFolderURL: folder)
-
-        controller.refreshDuration()
-        try await waitUntil { controller.durationKnown }
-
+        let controller = PlaybackController(noteFolderURL: fixture.folder)
+        controller.show()
+        try await eventually { controller.durationKnown }
         #expect(abs(controller.duration - 3.0) < 0.05)
     }
 }

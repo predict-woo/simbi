@@ -22,16 +22,11 @@ public final class FixerActivityModel {
 
     public init() {}
 
-    /// A recording (re)started: the fixer thread exists again, even before
-    /// its first pass fires an event.
-    public func noteRecordingStarted() {
-        if status == .off || status == .done {
-            status = .waiting
-        }
-    }
-
     public func handle(_ event: FixerEvent) {
         switch event {
+        case .threadReady:
+            // A new thread is already reading its instructions.
+            if status != .working { status = .waiting }
         case .passStarted: status = .working
         case .passCompleted: status = .waiting
         case .done: status = .done
