@@ -110,8 +110,8 @@ fn a_name_that_is_taken_is_refused_and_explained(cx: &mut TestAppContext) {
     app.library(cx, |library, cx| library.rename(note.path(), "Ideas", cx));
     assert_eq!(failures.borrow()[0].reason, "There is already an item with that name.");
     assert!(note.path().exists());
-    let same_jobs = app.simbi.jobs.update(cx, |jobs, cx| jobs.of(&note, cx)) == jobs;
-    assert!(same_jobs, "the note's jobs carry on");
+    let new_jobs = app.simbi.jobs.update(cx, |jobs, cx| jobs.of(&note, cx));
+    assert!(new_jobs != jobs, "whatever let go of the note is replaced");
 }
 
 #[gpui_kit::test]
@@ -135,7 +135,8 @@ fn a_note_that_codex_writes_into_stays_where_it_is(cx: &mut TestAppContext) {
 
     app.library(cx, |library, cx| {
         library.rename(note.path(), "Daily", cx);
-        library.move_item(note.path(), &library.home().root().to_owned(), None, cx);
+        let root = library.home().root().to_owned();
+        library.move_item(note.path(), &root, None, cx);
         library.trash(&library.home().root().join("Work"), cx);
     });
     assert_eq!(failures.borrow().len(), 3);

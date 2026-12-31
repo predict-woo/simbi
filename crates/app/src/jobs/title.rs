@@ -4,7 +4,7 @@
 //! until nothing works in there any more; [`super::NoteJobs`] knows when.
 
 use gpui_kit::{Context, Task};
-use simbi_codex::Jobs;
+use simbi_codex::Jobs as Agents;
 use simbi_core::NoteFolder;
 
 #[derive(Default)]
@@ -15,11 +15,10 @@ pub struct Titler {
 
 impl Titler {
     /// Thinks of a title for `note`. Failing only means that the note keeps its name.
-    pub fn start(&mut self, jobs: &Jobs, note: NoteFolder, cx: &mut Context<Self>) {
-        let jobs = jobs.clone();
+    pub fn start(&mut self, agents: Agents, note: NoteFolder, cx: &mut Context<Self>) {
         self.title = None;
         self.thinking = Some(cx.spawn(async move |this, cx| {
-            let title = jobs.suggest_title(&note).await;
+            let title = agents.suggest_title(&note).await;
             if let Err(error) = &title {
                 tracing::warn!("no title for the note: {error}");
             }
@@ -30,10 +29,6 @@ impl Titler {
                 cx.notify();
             });
         }));
-    }
-
-    pub fn is_thinking(&self) -> bool {
-        self.thinking.is_some()
     }
 
     /// Whether there is a title that the note doesn't have yet.

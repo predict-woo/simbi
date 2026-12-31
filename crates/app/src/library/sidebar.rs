@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
@@ -336,7 +336,10 @@ impl Sidebar {
             RowKind::File => Some(IconName::Paperclip),
         };
         let name = match &self.renaming {
-            Some(renaming) if renaming.path == row.path => Input::new(&renaming.name).xsmall().into_any_element(),
+            Some(renaming) if renaming.path == row.path => div()
+                .on_action(cx.listener(|this, _: &Escape, window, cx| this.cancel_renaming(window, cx)))
+                .child(Input::new(&renaming.name).xsmall())
+                .into_any_element(),
             _ => div().truncate().child(row.name.clone()).into_any_element(),
         };
         let line = |is_above: bool| {

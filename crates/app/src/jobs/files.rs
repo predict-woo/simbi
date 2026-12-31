@@ -7,17 +7,17 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
-use gpui_kit::{AppContext as _, Context, Entity, Subscription, Task};
+use gpui_kit::{AppContext as _, Context, Subscription, Task};
 use simbi_codex::{ConversionTurn, ServerEvent, ThreadHold, follow_conversion};
 use simbi_core::note::{Conversion, ConversionStatus};
 use simbi_core::{Changes, FileName, NoteFolder, NoteState, operations};
 
-use crate::codex::Codex;
-use crate::disk::{self, Disk};
+use super::JobContext;
+use crate::disk;
 
 pub struct Files {
     note: NoteFolder,
-    codex: Entity<Codex>,
+    context: JobContext,
     found: Vec<Found>,
     /// The conversions that run right now. Dropping one ends it.
     converting: HashMap<FileName, Task<()>>,
@@ -59,7 +59,8 @@ pub enum FileState {
 }
 
 impl Files {
-    pub fn new(note: NoteFolder, codex: Entity<Codex>, disk: &Entity<Disk>, cx: &mut Context<Self>) -> Self {
+    pub fn new(note: NoteFolder, context: JobContext, cx: &mut Context<Self>) -> Self {
+        let JobContext { codex, disk, .. } = context.clone();
         let mut events = codex.read(cx).server().events();
         let following = cx.spawn(async move |this, cx| {
             while let Some(event) = events.recv().await {
@@ -70,7 +71,7 @@ impl Files {
         });
         let subscriptions = [
             cx.observe(&codex, |this, _, cx| this.convert_new(cx)),
-            cx.subscribe(disk, |this, _, changes: &Changes, cx| {
+            cx.subscribe(&disk, |this, _, changes: &Changes, cx| {
                 let places = [this.note.files_dir(), this.note.context_dir(), this.note.state_file()];
                 if places.iter().any(|place| changes.affect(place)) {
                     this.refresh(cx);
@@ -79,7 +80,7 @@ impl Files {
         ];
         let mut files = Self {
             note,
-            codex,
+            context,
             found: Vec::new(),
             converting: HashMap::new(),
             continued: HashMap::new(),
@@ -99,10 +100,6 @@ impl Files {
             state: self.state_of(found),
             thread: found.conversion.as_ref().and_then(|conversion| conversion.thread_id.clone()),
         })
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.found.is_empty()
     }
 
     fn state_of(&self, found: &Found) -> FileState {
@@ -164,7 +161,7 @@ impl Files {
 
     /// Starts converting every file that is waiting for it, if Codex can.
     fn convert_new(&mut self, cx: &mut Context<Self>) {
-        if !self.codex.read(cx).is_connected() {
+        if !self.context.codex.read(cx).is_connected() {
             return;
         }
         let waiting: Vec<_> = self
@@ -179,9 +176,9 @@ impl Files {
     }
 
     fn convert(&mut self, name: FileName, cx: &mut Context<Self>) {
-        let (jobs, note, file) = (self.codex.read(cx).jobs().clone(), self.note.clone(), name.clone());
+        let (agents, note, file) = (self.context.agents.clone(), self.note.clone(), name.clone());
         let conversion = cx.spawn(async move |this, cx| {
-            if let Err(error) = jobs.convert(&note, &file).await {
+            if let Err(error) = agents.convert(&note, &file).await {
                 tracing::error!("converting {file} failed: {error}");
             }
             // The result is on disk for whoever opens the note next.
@@ -210,7 +207,7 @@ impl Files {
         let converting: HashSet<FileName> = self.converting.keys().cloned().collect();
         match follow_conversion(event, &self.note, &converting) {
             Some(ConversionTurn::Started { file, thread }) => {
-                let hold = self.codex.read(cx).server().hold(thread);
+                let hold = self.context.codex.read(cx).server().hold(thread);
                 self.continued.insert(file, hold);
             }
             Some(ConversionTurn::Ended { file }) => _ = self.continued.remove(&file),

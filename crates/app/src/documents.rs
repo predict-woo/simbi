@@ -13,8 +13,10 @@ use simbi_editor::{Editor, EditorEvent, EditorOptions};
 
 use crate::disk::{self, Disk};
 
+mod banner;
 mod sync;
 
+pub use banner::trouble_banner;
 pub use sync::FileText;
 use sync::Sync;
 
@@ -224,17 +226,18 @@ impl Document {
         self.sync.keep_edits();
         self.save(cx);
     }
+}
 
-    /// Replaces the whole text, as if the user had typed it.
-    pub fn replace(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.editor.update(cx, |editor, cx| editor.set_markdown(text, cx));
-        self.sync.edited();
-        self.save(cx);
-    }
+/// Reads a file to show it. One that can't be read is left alone.
+pub fn read_text(path: &Path) -> FileText {
+    read_file(path).unwrap_or_else(|error| {
+        tracing::error!("reading {} failed: {error}", path.display());
+        FileText::Unreadable
+    })
 }
 
 /// Reads a file that may be missing or may not be text.
-pub fn read_file(path: &Path) -> io::Result<FileText> {
+fn read_file(path: &Path) -> io::Result<FileText> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(FileText::Text(text)),
         Err(error) => match error.kind() {

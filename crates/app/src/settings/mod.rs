@@ -1,9 +1,15 @@
-//! The app-wide settings, and the window that changes them.
+//! The app-wide settings, and the controls for them that several windows have.
+
+mod models;
+mod sources;
 
 use gpui_kit::{Context, Entity, Subscription};
 use simbi_core::{Changes, Home, Settings};
 
 use crate::disk::Disk;
+
+pub use models::ModelPicker;
+pub use sources::{SourcesButton, change, microphone_items, microphone_name};
 
 /// `settings.json`, as every part of the app sees it.
 ///

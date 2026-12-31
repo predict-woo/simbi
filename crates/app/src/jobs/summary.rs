@@ -7,7 +7,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 
 use gpui_kit::{Context, EventEmitter, Task};
-use simbi_codex::Jobs;
+use simbi_codex::Jobs as Agents;
 use simbi_core::NoteFolder;
 
 pub struct Summary {
@@ -49,14 +49,14 @@ impl Summary {
 
     /// Brings the AI notes up to date, or writes new ones without looking at the old ones.
     /// Whatever the user typed has to be saved before.
-    pub fn start(&mut self, jobs: &Jobs, from_scratch: bool, cx: &mut Context<Self>) {
+    pub fn start(&mut self, agents: Agents, from_scratch: bool, cx: &mut Context<Self>) {
         if from_scratch && let Err(error) = set_aside(&self.note) {
             tracing::error!("setting the AI notes aside failed: {error}");
         }
-        let (jobs, note) = (jobs.clone(), self.note.clone());
+        let note = self.note.clone();
         let is_first = !note.summary_file().exists();
         let run = cx.spawn(async move |this, cx| {
-            let result = jobs.summarize(&note).await;
+            let result = agents.summarize(&note).await;
             if let Err(error) = &result {
                 tracing::error!("writing the AI notes failed: {error}");
             }

@@ -3,46 +3,103 @@
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, ClipboardItem, Context, Entity, FontWeight, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, Window, div,
+    App, AppContext as _, ClipboardItem, Context, Entity, FontWeight, IntoElement, ParentElement as _,
+    PathPromptOptions, Render, Styled as _, Subscription, Window, div,
 };
 use simbi_core::NoteFolder;
-use simbi_core::transcript::speaker::{self, RenameError};
+use simbi_core::transcript::speaker::RenameError;
 
-use super::Transcript;
+use super::deck::Deck;
 use super::list::{ListEvent, TranscriptList};
+use super::player::Player;
+use super::{Transcript, trouble};
+use crate::app::Simbi;
 use crate::jobs::NoteJobs;
 use crate::ui::{Banner, icon_button};
 
 pub struct TranscriptPanel {
-    note: NoteFolder,
     transcript: Entity<Transcript>,
     list: Entity<TranscriptList>,
+    player: Entity<Player>,
+    deck: Entity<Deck>,
     jobs: Entity<NoteJobs>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: Vec<Subscription>,
+    /// Replaced together with the jobs.
+    _jobs_subscriptions: Vec<Subscription>,
 }
 
 impl TranscriptPanel {
     pub fn new(
-        note: NoteFolder,
+        note: &NoteFolder,
         transcript: Entity<Transcript>,
         jobs: Entity<NoteJobs>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let Simbi { disk, codex, .. } = Simbi::global(cx).clone();
         let list = cx.new(|cx| TranscriptList::new(transcript.clone(), cx));
-        let subscriptions =
-            [cx.observe(&transcript, |_, _, cx| cx.notify()), cx.subscribe_in(&list, window, Self::list_event)];
-        Self { note, transcript, list, jobs, _subscriptions: subscriptions }
+        let player = cx.new(|cx| Player::new(note.audio_file(), &disk, cx));
+        let deck = cx.new(|cx| Deck::new(transcript.clone(), jobs.clone(), player.clone(), window, cx));
+        let subscriptions = vec![
+            cx.observe(&transcript, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&list, window, Self::list_event),
+            cx.observe(&player, |this, _, cx| this.player_changed(cx)),
+            cx.observe(&codex, |_, _, cx| cx.notify()),
+        ];
+        let jobs_subscriptions = Self::follow_jobs(&jobs, cx);
+        let mut panel = Self {
+            transcript,
+            list,
+            player,
+            deck,
+            jobs,
+            _subscriptions: subscriptions,
+            _jobs_subscriptions: jobs_subscriptions,
+        };
+        panel.jobs_changed(cx);
+        panel
     }
 
-    /// The note is at another path now.
-    pub fn moved(&mut self, note: NoteFolder, jobs: Entity<NoteJobs>, cx: &mut Context<Self>) {
-        self.note = note;
+    /// The note is at another path now, where other jobs work on it.
+    pub fn moved(&mut self, note: &NoteFolder, jobs: Entity<NoteJobs>, cx: &mut Context<Self>) {
+        self.player.update(cx, |player, _| player.moved(note.audio_file()));
+        self.deck.update(cx, |deck, cx| deck.set_jobs(jobs.clone(), cx));
+        self._jobs_subscriptions = Self::follow_jobs(&jobs, cx);
         self.jobs = jobs;
+        self.jobs_changed(cx);
+    }
+
+    fn follow_jobs(jobs: &Entity<NoteJobs>, cx: &mut Context<Self>) -> Vec<Subscription> {
+        let (recorder, importer, transcriber) = {
+            let jobs = jobs.read(cx);
+            (jobs.recorder().clone(), jobs.importer().clone(), jobs.transcriber().clone())
+        };
+        vec![
+            cx.observe(jobs, |this, _, cx| this.jobs_changed(cx)),
+            cx.observe(&recorder, |_, _, cx| cx.notify()),
+            cx.observe(&importer, |_, _, cx| cx.notify()),
+            cx.observe(&transcriber, |_, _, cx| cx.notify()),
+        ]
+    }
+
+    fn jobs_changed(&mut self, cx: &mut Context<Self>) {
+        let jobs = self.jobs.read(cx);
+        let is_growing = jobs.recorder().read(cx).is_active() || jobs.importer().read(cx).is_writing_audio();
+        self.player.update(cx, |player, cx| player.set_busy(is_growing, cx));
+        cx.notify();
+    }
+
+    fn player_changed(&mut self, cx: &mut Context<Self>) {
+        let player = self.player.read(cx);
+        let (can_play, position) = (player.is_available(), player.is_playing().then(|| player.position()));
+        self.list.update(cx, |list, cx| {
+            list.set_can_play(can_play, cx);
+            list.set_position(position, cx);
+        });
         cx.notify();
     }
 
@@ -59,26 +116,50 @@ impl TranscriptPanel {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ListEvent::Play(_) => {}
+            ListEvent::Play(position) => self.player.update(cx, |player, cx| player.play_from(*position, cx)),
             ListEvent::RenameSpeaker { from, to } => {
-                let Err(error) = speaker::rename_in_note(&self.note, from, to) else { return };
-                tracing::error!("renaming a speaker failed: {error}");
-                let reason = match error {
-                    RenameError::InvalidName => "A name can't contain “>”.",
-                    RenameError::WouldInvalidate(_) => "The transcript can't be read right now.",
-                    RenameError::Io(_) => "The transcript can't be saved.",
-                };
-                window.open_alert_dialog(cx, move |alert, _, _| {
-                    alert.title("The speaker keeps the old name").description(reason)
-                });
+                let renaming = self.jobs.read(cx).transcriber().read(cx).rename_speaker(from.clone(), to.clone());
+                cx.spawn_in(window, async move |_, cx| {
+                    let Err(error) = renaming.await else { return };
+                    tracing::error!("renaming a speaker failed: {error}");
+                    // Nobody sees it any more when the window is closed.
+                    _ = cx.update(|window, cx| explain_kept_name(&error, window, cx));
+                })
+                .detach();
             }
         }
+    }
+
+    /// Asks for an audio or video file to make part of the note.
+    fn choose_import(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import".into()),
+        });
+        let importer = self.jobs.read(cx).importer().clone();
+        cx.spawn(async move |_, cx| {
+            if let Ok(Ok(Some(files))) = chosen.await {
+                importer.update(cx, |importer, cx| files.iter().for_each(|file| importer.start(file, cx)));
+            }
+        })
+        .detach();
     }
 
     fn copy(&mut self, cx: &mut Context<Self>) {
         let text = self.transcript.read(cx).content().as_text();
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
+}
+
+fn explain_kept_name(error: &RenameError, window: &mut Window, cx: &mut App) {
+    let reason = match error {
+        RenameError::InvalidName => "A name can't contain “>”.",
+        RenameError::WouldInvalidate(_) => "The transcript can't be read right now.",
+        RenameError::Io(_) => "The transcript can't be saved.",
+    };
+    window.open_alert_dialog(cx, move |alert, _, _| alert.title("The speaker keeps the old name").description(reason));
 }
 
 impl Render for TranscriptPanel {
@@ -104,6 +185,9 @@ impl Render for TranscriptPanel {
                         .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),
                 )
             });
+        let banners = damage.into_iter().chain(trouble::banners(&self.jobs, cx));
+        let can_import = !self.jobs.read(cx).is_listening(cx) && !self.player.read(cx).has_audio();
+        let import = Button::new("import").ghost().small().label("Import audio or video…");
         let empty = v_flex()
             .size_full()
             .items_center()
@@ -117,13 +201,21 @@ impl Render for TranscriptPanel {
                 div()
                     .text_color(cx.theme().muted_foreground)
                     .child("Record a conversation and Simbi writes down who said what."),
-            );
-        v_flex().size_full().child(header).children(damage.map(|banner| div().px_3().pb_2().child(banner))).child(
-            div().flex_1().min_h_0().map(
-                |body| {
-                    if has_lines { body.child(self.list.clone()) } else { body.child(empty) }
-                },
-            ),
-        )
+            )
+            .when(can_import, |empty| {
+                empty.child(import.mt_2().on_click(cx.listener(|this, _, window, cx| this.choose_import(window, cx))))
+            });
+        v_flex()
+            .size_full()
+            .child(header)
+            .children(banners.map(|banner| div().px_3().pb_2().child(banner)))
+            .child(
+                div().flex_1().min_h_0().map(
+                    |body| {
+                        if has_lines { body.child(self.list.clone()) } else { body.child(empty) }
+                    },
+                ),
+            )
+            .child(div().p_2().child(self.deck.clone()))
     }
 }

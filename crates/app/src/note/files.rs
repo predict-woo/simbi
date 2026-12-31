@@ -16,6 +16,7 @@ use simbi_core::{FileName, NoteFolder};
 use super::column;
 use crate::jobs::{AttachedFile, FileState, Files};
 use crate::ui::Banner;
+use crate::windows::{ShownText, ShownThread, show_text, show_thread};
 
 pub struct FileShelf {
     note: NoteFolder,
@@ -55,16 +56,34 @@ impl FileShelf {
         self.files.update(cx, |files, cx| files.add(dropped.paths().to_vec(), cx));
     }
 
-    fn menu(files: &Entity<Files>, file: &AttachedFile, menu: PopupMenu, cx: &App) -> PopupMenu {
+    fn menu(note: &NoteFolder, files: &Entity<Files>, file: &AttachedFile, menu: PopupMenu, cx: &App) -> PopupMenu {
         let path = files.read(cx).file(&file.name);
         let item = |label: &'static str, action: fn(&mut Files, &FileName, &mut Context<Files>)| {
             let (files, name) = (files.clone(), file.name.clone());
             PopupMenuItem::new(label).on_click(move |_, _, cx| files.update(cx, |files, cx| action(files, &name, cx)))
         };
         let revealed = path.clone();
+        let converted = (file.state == FileState::Done).then(|| ShownText {
+            path: note.context_file(file.name.as_str()),
+            title: format!("{} as Markdown", file.name).into(),
+            hint: Some("Codex reads this in place of the file. You can correct it.".into()),
+        });
+        let thread = file.thread.clone().map(|id| ShownThread {
+            id,
+            title: format!("Converting {}", file.name).into(),
+            note: note.clone(),
+            is_one_off: true,
+        });
         menu.item(PopupMenuItem::new("Open").on_click(move |_, _, cx| cx.open_with_system(&path)))
             .item(PopupMenuItem::new("Reveal in Finder").on_click(move |_, _, cx| cx.reveal_path(&revealed)))
             .separator()
+            .when_some(converted, |menu, text| {
+                menu.item(PopupMenuItem::new("Open as Markdown").on_click(move |_, _, cx| show_text(text.clone(), cx)))
+            })
+            .when_some(thread, |menu, thread| {
+                let label = "Show the Codex thread";
+                menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| show_thread(thread.clone(), cx)))
+            })
             .when(file.state == FileState::Failed, |menu| menu.item(item("Convert again", Files::retry)))
             .item(item("Move to Trash", Files::remove))
     }
@@ -112,8 +131,8 @@ impl FileShelf {
                 }
             })
             .context_menu({
-                let files = self.files.clone();
-                move |menu, _, cx| Self::menu(&files, &file, menu, cx)
+                let (note, files) = (self.note.clone(), self.files.clone());
+                move |menu, _, cx| Self::menu(&note, &files, &file, menu, cx)
             })
     }
 }
@@ -121,8 +140,11 @@ impl FileShelf {
 impl Render for FileShelf {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let files: Vec<_> = self.files.read(cx).list().collect();
-        let error =
-            self.files.read(cx).copy_error().map(|error| Banner::new(format!("The files couldn't be added. {error}")));
+        let error = self.files.read(cx).copy_error().map(|error| {
+            let files = self.files.clone();
+            Banner::new(format!("The files couldn't be added. {error}"))
+                .on_dismiss(move |cx| files.update(cx, Files::dismiss_copy_error))
+        });
         let is_copying = self.files.read(cx).is_copying();
         let chips: Vec<_> = files
             .into_iter()

@@ -1,10 +1,14 @@
 //! What the screens share. Nothing here knows about notes.
 
 mod banner;
+mod folder;
 mod speaker;
+mod system_settings;
 
 pub use banner::Banner;
+pub use folder::{abbreviated, pick_folder};
 pub use speaker::SpeakerName;
+pub use system_settings::SystemSettings;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};

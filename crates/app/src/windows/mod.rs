@@ -1,0 +1,209 @@
+//! The app's windows. Each shows one thing, and nothing is shown by two of them.
+
+mod chats;
+mod inspector;
+mod main;
+mod settings;
+mod setup;
+mod terminal;
+mod text;
+mod thread;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
+use gpui_kit::{
+    AnyWindowHandle, App, Bounds, Div, Entity, FontWeight, Global, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Render, SharedString, Size, Stateful, Styled as _, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, div,
+};
+
+use simbi_core::Home;
+
+use crate::app::{Foundation, Simbi};
+use crate::documents::Documents;
+use crate::library::{Library, LibraryEvent, Move};
+use crate::menus::{self, CloseWindow, Minimize, Zoom};
+
+pub use chats::show_chats;
+pub use inspector::show_inspector;
+pub use main::show_main;
+pub use settings::show_settings;
+pub use setup::show_setup;
+pub use text::{ShownText, show_text};
+pub use thread::{ShownThread, show_thread};
+
+/// What a window shows.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Subject {
+    Main,
+    Settings,
+    Setup,
+    /// The chats about the note at this path.
+    Chats(PathBuf),
+    /// How the recording of the note at this path comes about.
+    Inspector(PathBuf),
+    /// A Codex thread.
+    Thread(String),
+    /// A Markdown file on its own.
+    Text(PathBuf),
+}
+
+impl Subject {
+    fn moved(self, moved: &Move) -> Self {
+        match self {
+            Self::Chats(note) => Self::Chats(moved.apply(&note).unwrap_or(note)),
+            Self::Inspector(note) => Self::Inspector(moved.apply(&note).unwrap_or(note)),
+            Self::Text(file) => Self::Text(moved.apply(&file).unwrap_or(file)),
+            Self::Main | Self::Settings | Self::Setup | Self::Thread(_) => self,
+        }
+    }
+}
+
+/// The windows that were opened. One that was closed since is only noticed when it is wanted
+/// again.
+#[derive(Default)]
+struct Windows(HashMap<Subject, Slot>);
+
+enum Slot {
+    Opening,
+    Open(AnyWindowHandle),
+}
+
+impl Global for Windows {}
+
+/// What Simbi is, in one sentence.
+const TAGLINE: &str = "Notes that record, transcribe, and think alongside you.";
+
+/// Brings Simbi to the front: its main window, or the setup as long as that isn't done.
+pub fn show_first(cx: &mut App) {
+    if cx.has_global::<Simbi>() { show_main(cx) } else { show_setup(cx) }
+}
+
+/// Opens the notes folder and the main window.
+pub fn start(foundation: Foundation, home: Home, cx: &mut App) {
+    let simbi = Simbi::new(foundation, home, cx);
+    menus::init_for_notes(cx);
+    follow_moves(&simbi.library, cx);
+    simbi.open_home(cx);
+    show_main(cx);
+}
+
+/// Keeps track of what the windows show when it is renamed or moved.
+fn follow_moves(library: &Entity<Library>, cx: &mut App) {
+    cx.subscribe(library, |_, event, cx| {
+        if let LibraryEvent::Moved(moved) = event {
+            let windows = cx.default_global::<Windows>();
+            windows.0 = windows.0.drain().map(|(subject, slot)| (subject.moved(moved), slot)).collect();
+        }
+    })
+    .detach();
+}
+
+/// How a window starts out.
+struct Shape {
+    title: SharedString,
+    size: Size<Pixels>,
+    min_size: Size<Pixels>,
+}
+
+/// Brings the window for `subject` to the front, or else opens one with what `build` makes.
+fn show<V: Render>(
+    subject: Subject,
+    shape: Shape,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) {
+    // A window can't be reached from its own event handlers, and this may well be one.
+    cx.defer(move |cx| {
+        match cx.default_global::<Windows>().0.get(&subject) {
+            Some(Slot::Opening) => return,
+            Some(Slot::Open(window)) => {
+                let window = *window;
+                if window.update(cx, |_, window, _| window.activate_window()).is_ok() {
+                    return;
+                }
+            }
+            None => {}
+        }
+        open(subject, shape, cx, build);
+    });
+}
+
+fn open<V: Render>(
+    subject: Subject,
+    shape: Shape,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) {
+    cx.default_global::<Windows>().0.insert(subject.clone(), Slot::Opening);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, shape.size, cx))),
+        window_min_size: Some(shape.min_size),
+        titlebar: Some(TitlebarOptions { title: Some(shape.title), ..TitleBar::title_bar_options() }),
+        ..TitleBar::window_options()
+    };
+    let opened = gpui_kit::open_window(options, cx, |window, cx| {
+        window.on_window_should_close(cx, |_, cx| {
+            Documents::save_all(cx);
+            true
+        });
+        build(window, cx)
+    });
+    cx.spawn(async move |cx| {
+        let opened = opened.await;
+        cx.update(|cx| {
+            let windows = &mut cx.default_global::<Windows>().0;
+            match opened {
+                Ok((window, _)) => _ = windows.insert(subject, Slot::Open(window)),
+                Err(error) => {
+                    tracing::error!("a window can't be opened: {error}");
+                    windows.remove(&subject);
+                }
+            }
+        });
+    })
+    .detach();
+}
+
+/// The outermost element of every window, with the commands every window has.
+fn frame(id: &'static str, cx: &App) -> Stateful<Div> {
+    let theme = cx.theme();
+    div()
+        .id(id)
+        .size_full()
+        .flex()
+        .flex_col()
+        .bg(theme.sidebar)
+        .text_color(theme.foreground)
+        .on_action(|_: &CloseWindow, window, cx| {
+            Documents::save_all(cx);
+            window.remove_window();
+        })
+        .on_action(|_: &Minimize, window, _| window.minimize_window())
+        .on_action(|_: &Zoom, window, _| window.zoom_window())
+}
+
+/// The title of a window other than the main one.
+fn title_bar(title: impl Into<SharedString>, cx: &App) -> TitleBar {
+    let title = div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(title.into());
+    TitleBar::new().border_0().bg(cx.theme().sidebar).child(h_flex().min_w_0().pl_1().child(title))
+}
+
+/// A sheet of paper that fills the window below its title bar.
+fn sheet(content: impl IntoElement, cx: &App) -> Div {
+    let theme = cx.theme();
+    div().flex_1().min_h_0().px_2().pb_2().child(
+        div()
+            .size_full()
+            .rounded(theme.radius_lg)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .child(content),
+    )
+}
+
+#[cfg(test)]
+mod tests;

@@ -21,8 +21,8 @@ use simbi_core::transcript::citation;
 use simbi_editor::{COLUMN_WIDTH, Editor, EditorEvent, EditorOptions, PAGE_INSET};
 
 use crate::app::Simbi;
-use crate::documents::{Document, Trouble};
-use crate::jobs::{NoteJobs, SummaryState};
+use crate::documents::{Document, trouble_banner};
+use crate::jobs::{NoteJobs, Summary, SummaryState};
 use crate::library::Library;
 use crate::transcript::{Transcript, TranscriptPanel};
 use crate::ui::Banner;
@@ -75,7 +75,7 @@ impl NoteView {
         let ai_notes = document(note.summary_file(), ai_notes, "");
         let files = cx.new(|cx| FileShelf::new(note.clone(), jobs.read(cx).files().clone(), cx));
         let transcript = cx.new(|cx| Transcript::new(note.clone(), transcript, &disk, cx));
-        let panel = cx.new(|cx| TranscriptPanel::new(note.clone(), transcript.clone(), jobs.clone(), window, cx));
+        let panel = cx.new(|cx| TranscriptPanel::new(&note, transcript.clone(), jobs.clone(), window, cx));
 
         let subscriptions = vec![
             cx.subscribe_in(&title, window, Self::title_changed),
@@ -86,7 +86,7 @@ impl NoteView {
             cx.observe(&transcript, |_, _, cx| cx.notify()),
         ];
         let page =
-            if ai_notes.read(cx).exists() && !jobs.read(cx).is_capturing(cx) { Page::AiNotes } else { Page::MyNotes };
+            if ai_notes.read(cx).exists() && !jobs.read(cx).is_listening(cx) { Page::AiNotes } else { Page::MyNotes };
         let jobs_subscription = Self::follow_jobs(&jobs, cx);
         Self {
             note,
@@ -106,17 +106,17 @@ impl NoteView {
 
     /// Shows what the user will want to see when a job starts.
     fn follow_jobs(jobs: &Entity<NoteJobs>, cx: &mut Context<Self>) -> Subscription {
-        let (mut was_writing, mut was_capturing) = (is_writing(jobs, cx), jobs.read(cx).is_capturing(cx));
+        let (mut was_writing, mut was_listening) = (is_writing(jobs, cx), jobs.read(cx).is_listening(cx));
         cx.observe(jobs, move |this, jobs, cx| {
-            let (is_writing, is_capturing) = (is_writing(&jobs, cx), jobs.read(cx).is_capturing(cx));
-            if is_capturing && !was_capturing {
+            let (is_writing, is_listening) = (is_writing(&jobs, cx), jobs.read(cx).is_listening(cx));
+            if is_listening && !was_listening {
                 this.page = Page::MyNotes;
             } else if is_writing && !was_writing {
                 this.page = Page::AiNotes;
             }
             // Codex is about to replace the text.
             this.ai_notes.update(cx, |document, cx| document.set_locked(is_writing, cx));
-            (was_writing, was_capturing) = (is_writing, is_capturing);
+            (was_writing, was_listening) = (is_writing, is_listening);
             cx.notify();
         })
     }
@@ -142,7 +142,7 @@ impl NoteView {
         self._jobs_subscription = Self::follow_jobs(&self.jobs, cx);
         let files = self.jobs.read(cx).files().clone();
         self.files.update(cx, |shelf, cx| shelf.moved(note.clone(), files, cx));
-        self.panel.update(cx, |panel, cx| panel.moved(note.clone(), self.jobs.clone(), cx));
+        self.panel.update(cx, |panel, cx| panel.moved(&note, self.jobs.clone(), cx));
         self.note = note;
         cx.notify();
     }
@@ -238,7 +238,7 @@ impl NoteView {
                 this.page = if *index == Page::AiNotes as usize { Page::AiNotes } else { Page::MyNotes };
                 cx.notify();
             }));
-        let can_start_over = page == Page::AiNotes && !jobs.is_capturing(cx);
+        let can_start_over = page == Page::AiNotes && !jobs.is_listening(cx);
         let row = h_flex()
             .gap_2()
             .child(pages)
@@ -258,28 +258,14 @@ impl NoteView {
             .on_click(cx.listener(move |this, _, _, cx| this.write_summary(from_scratch, cx)))
     }
 
-    fn render_trouble(&self, cx: &mut Context<Self>) -> Option<Banner> {
-        let trouble = self.document(cx).read(cx).trouble()?;
-        let document = self.document(cx).clone();
-        let button = |id: &'static str, label: &'static str, action: fn(&mut Document, &mut Context<Document>)| {
-            let document = document.clone();
-            Button::new(id).label(label).outline().on_click(move |_, _, cx| document.update(cx, action))
-        };
-        Some(match trouble {
-            Trouble::Conflict => Banner::new("This file changed outside Simbi while you were editing it.")
-                .action(button("take-file", "Use that version", Document::take_file))
-                .action(button("keep-edits", "Keep mine", Document::keep_edits)),
-            Trouble::SaveFailed => Banner::new("Your latest changes aren't saved. Check that the disk has free space.")
-                .action(button("save", "Try again", Document::save)),
-            Trouble::Unreadable => Banner::new("This file can't be read as text, so Simbi leaves it alone."),
-        })
-    }
-
     fn render_summary_failure(&self, cx: &mut Context<Self>) -> Option<Banner> {
         let jobs = self.jobs.read(cx);
         let has_failed = matches!(jobs.summary().read(cx).state(), SummaryState::Failed);
         (self.page(cx) == Page::AiNotes && has_failed).then(|| {
-            Banner::new("AI notes couldn't be written.").when(jobs.can_write_summary(cx), |banner| {
+            let summary = jobs.summary().clone();
+            let banner = Banner::new("AI notes couldn't be written.")
+                .on_dismiss(move |cx| summary.update(cx, Summary::forget_failure));
+            banner.when(jobs.can_write_summary(cx), |banner| {
                 banner.action(
                     Button::new("retry-summary")
                         .label("Try again")
@@ -324,7 +310,7 @@ fn column() -> Div {
 
 impl Render for NoteView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let banners = [self.render_trouble(cx), self.render_summary_failure(cx)];
+        let banners = [trouble_banner(self.document(cx), cx), self.render_summary_failure(cx)];
         v_flex()
             .id("note")
             .size_full()

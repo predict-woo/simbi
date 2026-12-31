@@ -1,25 +1,61 @@
 //! What the whole app shares, whatever windows are open.
 
 use gpui_kit::{App, AppContext as _, Entity, Global};
-use simbi_codex::Installation;
+use simbi_codex::{Installation, Jobs as Agents, TranscriptionClient};
 use simbi_core::{Defaults, Flags, Home};
+use simbi_recording::models::{ModelStore, SpeechModels};
 
 use crate::codex::Codex;
 use crate::disk::Disk;
 use crate::jobs::{JobContext, Jobs};
 use crate::library::Library;
 use crate::settings::SettingsStore;
+use crate::sound::{Input, Microphones, Sound};
 
-/// One of each thing that outlives the windows.
+/// What works before there is a notes folder. The setup of a new Simbi has to do with this.
+#[derive(Clone)]
+pub struct Foundation {
+    pub flags: Flags,
+    pub defaults: Defaults,
+    pub codex: Entity<Codex>,
+    pub sound: Sound,
+}
+
+impl Global for Foundation {}
+
+impl Foundation {
+    pub fn lay(defaults: Defaults, flags: Flags, cx: &mut App) -> Self {
+        let installation = Installation::standard();
+        let codex_preview = flags.preview.as_ref().and_then(|preview| preview.codex);
+        let codex = cx.new(|cx| Codex::new(installation.clone(), codex_preview, cx));
+
+        let models = SpeechModels::new(model_store());
+        // Getting them can take minutes, which nobody should have to wait for after Record.
+        models.warm_up();
+        let transcriber = TranscriptionClient::new(installation, codex.read(cx).server().clone());
+        let input = flags.capture_file.clone().map_or(Input::Mac, Input::File);
+        let sound = Sound::new(models, cx.new(Microphones::watch), input, flags.mute, transcriber);
+
+        let foundation = Self { flags, defaults, codex, sound };
+        cx.set_global(foundation.clone());
+        foundation
+    }
+
+    pub fn global(cx: &App) -> &Self {
+        cx.global::<Self>()
+    }
+}
+
+/// One of each thing that works with the notes folder and outlives the windows.
 #[derive(Clone)]
 pub struct Simbi {
-    pub flags: Flags,
     pub defaults: Defaults,
     /// The notes folder. Another one takes effect with the next launch.
     pub home: Home,
     pub disk: Entity<Disk>,
     pub settings: Entity<SettingsStore>,
     pub codex: Entity<Codex>,
+    pub sound: Sound,
     pub jobs: Entity<Jobs>,
     pub library: Entity<Library>,
 }
@@ -27,22 +63,22 @@ pub struct Simbi {
 impl Global for Simbi {}
 
 impl Simbi {
-    /// Starts everything, and opens the notes folder.
-    pub fn start(defaults: Defaults, flags: Flags, cx: &mut App) {
-        let home = Home::chosen(&defaults);
-        let codex_preview = flags.preview.as_ref().and_then(|preview| preview.codex);
-        let codex = cx.new(|cx| Codex::new(Installation::standard(), home.clone(), codex_preview, cx));
-        Self::new(defaults, flags, home, codex, cx).open_home(cx);
-    }
-
-    /// Makes one of everything and puts it where [`Simbi::global`] finds it.
-    pub fn new(defaults: Defaults, flags: Flags, home: Home, codex: Entity<Codex>, cx: &mut App) -> Self {
+    /// Makes one of everything and puts it where [`Simbi::global`] finds it. The folder isn't
+    /// touched before [`Simbi::open_home`].
+    pub fn new(foundation: Foundation, home: Home, cx: &mut App) -> Self {
+        let Foundation { defaults, codex, sound, .. } = foundation;
         let disk = cx.new(|_| Disk::default());
         let settings = cx.new(|cx| SettingsStore::new(home.clone(), &disk, cx));
-        let context = JobContext { codex: codex.clone(), settings: settings.clone(), disk: disk.clone() };
+        let context = JobContext {
+            agents: Agents::new(codex.read(cx).server().clone(), home.clone()),
+            codex: codex.clone(),
+            settings: settings.clone(),
+            disk: disk.clone(),
+            sound: sound.clone(),
+        };
         let jobs = cx.new(|_| Jobs::new(context));
         let library = cx.new(|cx| Library::new(home.clone(), &disk, jobs.clone(), cx));
-        let simbi = Self { flags, defaults, home, disk, settings, codex, jobs, library };
+        let simbi = Self { defaults, home, disk, settings, codex, sound, jobs, library };
         cx.set_global(simbi.clone());
         simbi
     }
@@ -56,5 +92,20 @@ impl Simbi {
 
     pub fn global(cx: &App) -> &Self {
         cx.global::<Self>()
+    }
+}
+
+/// What this Mac remembers. A development build leaves the installed app's values alone.
+pub fn defaults() -> Defaults {
+    let separate = if cfg!(debug_assertions) { Defaults::suite("app.getsimbi.mac.debug") } else { None };
+    separate.unwrap_or_else(Defaults::standard)
+}
+
+/// Where the speech models are. A development build leaves the installed app's alone.
+fn model_store() -> ModelStore {
+    if cfg!(debug_assertions) {
+        ModelStore::new(std::env::home_dir().unwrap_or_default().join("Library/Application Support/Simbi Debug/Models"))
+    } else {
+        ModelStore::standard()
     }
 }

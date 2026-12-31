@@ -1,8 +1,11 @@
 //! The transcript of the open note.
 
 mod content;
+mod deck;
 mod list;
 mod panel;
+mod player;
+mod trouble;
 
 use gpui_kit::{Context, Entity, Subscription, Task};
 use simbi_core::{Changes, NoteFolder};

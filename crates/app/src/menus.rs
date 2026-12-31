@@ -5,22 +5,41 @@ use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, action
 use simbi_editor::{EditLink, KEY_CONTEXT as EDITOR, ToggleFormat, TurnInto};
 
 use crate::app::Simbi;
-use crate::window;
+use crate::windows;
 
 actions!(
     simbi,
-    [Quit, Hide, HideOthers, ShowAll, CloseWindow, Minimize, Zoom, NewNote, NewFolder, ToggleSidebar, ToggleTranscript,]
+    [
+        Quit,
+        ShowSettings,
+        ShowSetup,
+        Hide,
+        HideOthers,
+        ShowAll,
+        CloseWindow,
+        Minimize,
+        Zoom,
+        NewNote,
+        NewFolder,
+        NewChat,
+        ShowChats,
+        ToggleSidebar,
+        ToggleTranscript,
+    ]
 );
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-,", ShowSettings, None),
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("cmd-n", NewNote, None),
         KeyBinding::new("shift-cmd-n", NewFolder, None),
+        KeyBinding::new("cmd-t", NewChat, None),
+        KeyBinding::new("alt-cmd-c", ShowChats, None),
         KeyBinding::new("ctrl-cmd-s", ToggleSidebar, None),
         KeyBinding::new("alt-cmd-t", ToggleTranscript, None),
         // Shown next to the menu items. The editor binds the same keys itself.
@@ -33,19 +52,27 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.on_action(|_: &ShowSetup, cx| windows::show_setup(cx));
+    cx.set_menus(menus());
+}
+
+/// The commands that need a notes folder. The menu bar shows them dimmed until then.
+pub fn init_for_notes(cx: &mut App) {
     cx.on_action(|_: &NewNote, cx| {
         // Without a window there would be nothing to see of it.
-        window::show(cx);
+        windows::show_main(cx);
         let library = Simbi::global(cx).library.clone();
         library.update(cx, |library, cx| library.create_note(None, cx));
     });
-    cx.set_menus(menus());
+    cx.on_action(|_: &ShowSettings, cx| windows::show_settings(cx));
 }
 
 fn menus() -> Vec<Menu> {
     let separator = MenuItem::separator;
     vec![
         Menu::new("Simbi").items([
+            MenuItem::action("Settings…", ShowSettings),
+            separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             separator(),
             MenuItem::action("Hide Simbi", Hide),
@@ -57,6 +84,9 @@ fn menus() -> Vec<Menu> {
         Menu::new("File").items([
             MenuItem::action("New Note", NewNote),
             MenuItem::action("New Folder", NewFolder),
+            separator(),
+            MenuItem::action("Chat About This Note", ShowChats),
+            MenuItem::action("New Chat", NewChat),
             separator(),
             MenuItem::action("Close Window", CloseWindow),
         ]),
@@ -91,6 +121,6 @@ fn menus() -> Vec<Menu> {
             MenuItem::action("Show or Hide Transcript", ToggleTranscript),
         ]),
         Menu::new("Window").items([MenuItem::action("Minimize", Minimize), MenuItem::action("Zoom", Zoom)]),
-        Menu::new("Help").items([]),
+        Menu::new("Help").items([MenuItem::action("Welcome to Simbi", ShowSetup)]),
     ]
 }

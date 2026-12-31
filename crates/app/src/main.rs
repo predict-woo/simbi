@@ -4,24 +4,45 @@ mod app;
 mod codex;
 mod disk;
 mod documents;
+mod follow;
 mod jobs;
 mod library;
 mod menus;
 mod note;
 mod settings;
+mod sound;
 #[cfg(test)]
 mod testing;
 mod theme;
 mod transcript;
 mod ui;
-mod window;
+mod windows;
 
+use std::time::Duration;
+
+use gpui_kit::App;
 use gpui_kit::assets::AllAssets;
-use simbi_core::{Defaults, Flags, logging};
-use tokio::runtime::Runtime;
+use simbi_core::{Flags, Home, logging, onboarding};
+use tokio::runtime::{Handle, Runtime};
+use tokio::time::timeout;
 
-use app::Simbi;
+use app::{Foundation, Simbi};
 use documents::Documents;
+
+/// How long quitting may take.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// Brings edits and running recordings to disk. The app is gone right after this.
+fn finish_everything(cx: &mut App) {
+    Documents::save_all(cx);
+    // Quitting during the setup leaves nothing to finish.
+    let Some(simbi) = cx.try_global::<Simbi>() else { return };
+    let recordings = simbi.jobs.clone().update(cx, |jobs, cx| jobs.stop_recordings(cx));
+    // Whatever is missing then is recovered with the next launch.
+    if Handle::current().block_on(async { timeout(PATIENCE, recordings).await }).is_err() {
+        tracing::error!("a recording took too long to stop");
+    }
+}
 
 fn main() -> anyhow::Result<()> {
     let log = logging::default_file();
@@ -33,21 +54,29 @@ fn main() -> anyhow::Result<()> {
     let _entered = runtime.enter();
 
     let app = gpui_kit::application().with_assets(AllAssets);
-    app.on_reopen(window::show);
+    app.on_reopen(windows::show_first);
     app.run(|cx| {
         gpui_kit::init(cx);
         simbi_editor::init(cx);
         theme::init(cx);
         library::init(cx);
         menus::init(cx);
-        Simbi::start(Defaults::standard(), Flags::from_env(), cx);
+        let (defaults, flags) = (app::defaults(), Flags::from_env());
+        let wants_setup =
+            onboarding::is_needed(&defaults) || flags.preview.as_ref().is_some_and(|preview| preview.onboarding);
+        let foundation = Foundation::lay(defaults, flags, cx);
+        if wants_setup {
+            windows::show_setup(cx);
+        } else {
+            let home = Home::chosen(&foundation.defaults);
+            windows::start(foundation, home, cx);
+        }
 
         cx.on_app_quit(|cx| {
-            Documents::save_all(cx);
+            finish_everything(cx);
             async {}
         })
         .detach();
-        window::show(cx);
         cx.activate(true);
     });
     Ok(())

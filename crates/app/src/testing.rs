@@ -2,16 +2,21 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::{AppContext as _, TestAppContext};
-use simbi_codex::Installation;
+use simbi_audio::{Clip, ClipDevices, Pace};
 use simbi_codex::testing::FakeServer;
+use simbi_codex::{Installation, TranscriptionClient};
 use simbi_core::{Changes, CodexPreview, Defaults, Flags, Home, NoteFolder};
+use simbi_recording::models::{ModelStore, SpeechModels};
 use tempfile::TempDir;
-use tokio::runtime::{self, Runtime};
+use tokio::runtime::{self, EnterGuard, Runtime};
 
-use crate::app::Simbi;
+use crate::app::{Foundation, Simbi};
 use crate::codex::Codex;
+use crate::sound::{Input, Microphones, Sound};
 
 /// The app with an empty notes folder, connected to a Codex that does what the test says.
 ///
@@ -19,43 +24,51 @@ use crate::codex::Codex;
 pub struct TestApp {
     pub simbi: Simbi,
     pub server: FakeServer,
-    runtime: Runtime,
+    runtime: &'static Runtime,
+    _entered: EnterGuard<'static>,
     _folder: TempDir,
 }
 
 impl TestApp {
     pub fn start(cx: &mut TestAppContext) -> Self {
         let runtime = runtime::Builder::new_current_thread().enable_time().start_paused(true).build().unwrap();
+        // Tests act on the main thread, which is on the runtime for good, as in the app.
+        let runtime: &'static Runtime = Box::leak(Box::new(runtime));
+        let entered = runtime.enter();
         let folder = tempfile::tempdir().unwrap();
         let home = Home::new(folder.path().canonicalize().unwrap());
-        let entered = runtime.enter();
         let (server, fake) = FakeServer::start();
         let simbi = cx.update(|cx| {
             gpui_kit::init(cx);
             let installation = Installation::new(folder.path().join("ChatGPT.app"), folder.path().join(".codex"));
+            let models = SpeechModels::new(ModelStore::new(folder.path().join("Models")));
+            let transcriber = TranscriptionClient::new(installation.clone(), server.clone());
+            // Nothing that a test does may listen to the Mac or play on it.
+            let silence = || Some(Clip::new([0.; 1]));
+            let devices = ClipDevices { microphone: silence(), system_audio: silence(), pace: Pace::RealTime };
+            let (microphones, input) = (cx.new(|_| Microphones::default()), Input::Devices(Arc::new(devices)));
+            let sound = Sound::new(models, microphones, input, true, transcriber);
             let connected = Some(CodexPreview::Connected);
-            let codex = cx.new(|cx| Codex::with_server(installation, server, home.clone(), connected, cx));
-            let simbi = Simbi::new(Defaults::standard(), Flags::default(), home, codex, cx);
+            let codex = cx.new(|cx| Codex::with_server(installation, server, connected, cx));
+            let defaults = Defaults::suite(folder.path().join("defaults").to_str().unwrap()).unwrap();
+            let foundation = Foundation { flags: Flags::default(), defaults, codex, sound };
+            cx.set_global(foundation.clone());
+            let simbi = Simbi::new(foundation, home, cx);
             simbi.library.update(cx, |library, cx| library.load(cx));
             simbi
         });
-        drop(entered);
-        let app = Self { simbi, server: fake, runtime, _folder: folder };
+        let app = Self { simbi, server: fake, runtime, _entered: entered, _folder: folder };
         app.settle(cx);
         app
     }
 
-    /// Lets everything happen that can happen without time passing.
+    /// Lets everything happen that can happen right away.
     pub fn settle(&self, cx: &mut TestAppContext) {
-        let _entered = self.runtime.enter();
-        // Codex is on one side and the app on the other, and each may wait for the other.
+        // Tokio is on one side and the app on the other, and each may wait for the other.
         for _ in 0..8 {
             cx.run_until_parked();
-            self.runtime.block_on(async {
-                for _ in 0..16 {
-                    tokio::task::yield_now().await;
-                }
-            });
+            // The clock only moves once nothing is left to do, on other threads too.
+            self.runtime.block_on(tokio::time::sleep(Duration::from_millis(1)));
         }
         cx.run_until_parked();
     }

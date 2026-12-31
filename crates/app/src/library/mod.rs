@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::{Context, Entity, EventEmitter, SharedString, Subscription, Task};
 use simbi_core::operations::{self, OperationError};
-use simbi_core::tree::{FileId, Node, NodeKind};
+use simbi_core::tree::{FileId, Node};
 use simbi_core::{Changes, FileName, FileTree, Home, SidebarOrder};
 
 use crate::disk::{self, Disk};
@@ -47,10 +47,25 @@ pub enum LibraryEvent {
     Opened,
     /// A note was just created. It is open, and nobody has named it yet.
     Created,
-    /// The open item is at another path now.
-    Moved(PathBuf),
+    /// An item is at another path now, with everything in it.
+    Moved(Move),
     /// Something the user asked for could not be done.
     Failed(Failure),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Move {
+    from: PathBuf,
+    to: PathBuf,
+}
+
+impl Move {
+    /// Where the item that was at `path` is now, if it was moved.
+    pub fn apply(&self, path: &Path) -> Option<PathBuf> {
+        let rest = path.strip_prefix(&self.from).ok()?;
+        // Joining an empty rest would leave a slash at the end.
+        Some(if rest.as_os_str().is_empty() { self.to.clone() } else { self.to.join(rest) })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,8 +186,9 @@ impl Library {
             // Renamed or moved by someone else.
             let from = std::mem::replace(&mut open.path, moved.path.clone());
             let to = open.path.clone();
-            self.jobs.update(cx, |jobs, _| jobs.retire(&from));
-            cx.emit(LibraryEvent::Moved(to));
+            let retired = self.jobs.update(cx, |jobs, cx| jobs.retire(&from, cx));
+            cx.spawn(async move |_, _| retired.await).detach();
+            cx.emit(LibraryEvent::Moved(Move { from, to }));
         } else if !open.path.exists() {
             // Missing from the tree alone is not enough: a scan can miss an item while files
             // around it are being replaced, and a recording must not lose its view for that.
@@ -223,12 +239,19 @@ impl Library {
         let old_name = FileName::of(path);
         let Some(name) = operations::entered_name(entered).filter(|name| old_name != name.as_str()) else { return };
         let title = format!("Couldn't rename “{old_name}”");
-        let Some(renamed) = self.relocate(path, title, || operations::rename(path, &name), cx) else { return };
-        if let Some(folder) = path.parent() {
-            SidebarOrder::of(folder).rename(&old_name, name.as_str().into());
-        }
-        self.follow(path, &renamed, cx);
-        self.rescan(cx);
+        let (from, new_name) = (path.to_owned(), FileName::from(name.as_str()));
+        self.relocate(
+            path,
+            title,
+            move |path| operations::rename(path, &name),
+            cx,
+            move |this, renamed, cx| {
+                if let Some(folder) = from.parent() {
+                    SidebarOrder::of(folder).rename(&old_name, new_name);
+                }
+                this.follow(&from, &renamed, cx);
+            },
+        );
     }
 
     fn apply_title(&mut self, Titled { note, title }: &Titled, cx: &mut Context<Self>) {
@@ -242,13 +265,12 @@ impl Library {
     pub fn trash(&mut self, path: &Path, cx: &mut Context<Self>) {
         let name = FileName::of(path);
         let title = format!("Couldn't move “{name}” to the Trash");
-        if self.relocate(path, title, || operations::trash(path), cx).is_none() {
-            return;
-        }
-        if let Some(folder) = path.parent() {
-            SidebarOrder::of(folder).remove(&name);
-        }
-        self.rescan(cx);
+        let folder = path.parent().map(Path::to_owned);
+        self.relocate(path, title, operations::trash, cx, move |_, (), _| {
+            if let Some(folder) = folder {
+                SidebarOrder::of(&folder).remove(&name);
+            }
+        });
     }
 
     /// Moves an item into `folder`, before the item that is `index`th there now, or to the end.
@@ -264,65 +286,80 @@ impl Library {
         };
         let mut names: Vec<FileName> = siblings.iter().map(|node| node.name.clone()).collect();
         let mut index = index.unwrap_or(names.len()).min(names.len());
-        let mut name = FileName::of(source);
+        let name = FileName::of(source);
+        let mut order = SidebarOrder::of(folder);
 
         if source.parent() == Some(folder) {
             if let Some(old) = names.iter().position(|other| *other == name) {
                 names.remove(old);
                 index -= usize::from(old < index);
             }
-        } else {
-            let free_name = operations::available_name(folder, name.as_str());
-            let destination = folder.join(&free_name);
-            let moving = || std::fs::rename(source, &destination).map_err(OperationError::from);
-            if self.relocate(source, format!("Couldn't move “{name}”"), moving, cx).is_none() {
-                return;
-            }
-            if let Some(old_folder) = source.parent() {
+            names.insert(index, name);
+            order.set(names);
+            self.rescan(cx);
+            return;
+        }
+        let new_name = operations::available_name(folder, name.as_str());
+        let (from, to) = (source.to_owned(), folder.join(&new_name));
+        let action = {
+            let to = to.clone();
+            move |source: &Path| std::fs::rename(source, to).map_err(OperationError::from)
+        };
+        self.relocate(source, format!("Couldn't move “{name}”"), action, cx, move |this, (), cx| {
+            if let Some(old_folder) = from.parent() {
                 SidebarOrder::of(old_folder).remove(&name);
             }
-            self.follow(source, &destination, cx);
-            name = free_name.as_str().into();
-        }
-        names.insert(index.min(names.len()), name);
-        SidebarOrder::of(folder).set(names);
-        self.rescan(cx);
+            names.insert(index, new_name.as_str().into());
+            order.set(names);
+            this.follow(&from, &to, cx);
+        });
     }
 
-    /// Renames, moves or trashes `path` with `action`, unless something is working in it.
-    /// What Simbi runs for its notes lets go of the old path only once that has worked, so
-    /// after a failure the open note goes on as before.
-    fn relocate<R>(
+    /// Renames, moves or trashes `path` with `action`, unless something is working in it, and
+    /// then does the rest with `finish`.
+    fn relocate<R: 'static>(
         &mut self,
         path: &Path,
         title: String,
-        action: impl FnOnce() -> Result<R, OperationError>,
+        action: impl FnOnce(&Path) -> Result<R, OperationError> + 'static,
         cx: &mut Context<Self>,
-    ) -> Option<R> {
+        finish: impl FnOnce(&mut Self, R, &mut Context<Self>) + 'static,
+    ) {
         if let Some(reason) = self.jobs.read(cx).reason_to_stay(path, cx) {
             cx.emit(LibraryEvent::Failed(Failure { title: title.into(), reason: reason.into() }));
-            return None;
+            return;
         }
         Documents::save_all(cx);
-        match action() {
-            Ok(result) => {
-                self.jobs.update(cx, |jobs, _| jobs.retire(path));
-                Some(result)
-            }
-            Err(error) => {
-                self.report(title, &error, cx);
-                None
-            }
-        }
+        let retired = self.jobs.update(cx, |jobs, cx| jobs.retire(path, cx));
+        let path = path.to_owned();
+        cx.spawn(async move |this, cx| {
+            // Whatever still writes into the folder would fail, or write to the wrong place.
+            retired.await;
+            // Quitting now leaves everything as it was.
+            _ = this.update(cx, |this, cx| {
+                match action(&path) {
+                    Ok(result) => finish(this, result, cx),
+                    Err(error) => {
+                        this.report(title, &error, cx);
+                        // The open note asks for new jobs.
+                        this.follow(&path, &path, cx);
+                    }
+                }
+                this.rescan(cx);
+            });
+        })
+        .detach();
     }
 
-    /// Keeps the open item open when it, or a folder around it, went from `from` to `to`.
+    /// Keeps the open item open, and tells everyone that an item went from `from` to `to`.
     fn follow(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
-        let Some(open) = &mut self.open else { return };
-        let Ok(rest) = open.path.strip_prefix(from) else { return };
-        // Joining an empty rest would leave a slash at the end.
-        open.path = if rest.as_os_str().is_empty() { to.to_owned() } else { to.join(rest) };
-        cx.emit(LibraryEvent::Moved(open.path.clone()));
+        let moved = Move { from: from.to_owned(), to: to.to_owned() };
+        if let Some(open) = &mut self.open
+            && let Some(path) = moved.apply(&open.path)
+        {
+            open.path = path;
+        }
+        cx.emit(LibraryEvent::Moved(moved));
     }
 
     fn report(&mut self, title: String, error: &OperationError, cx: &mut Context<Self>) {
@@ -333,11 +370,6 @@ impl Library {
         };
         cx.emit(LibraryEvent::Failed(Failure { title: title.into(), reason }));
     }
-}
-
-/// Whether the sidebar can open the item. Folders only fold.
-fn is_openable(kind: &NodeKind) -> bool {
-    !matches!(kind, NodeKind::Folder(_))
 }
 
 #[cfg(test)]

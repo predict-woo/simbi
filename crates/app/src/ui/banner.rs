@@ -3,7 +3,9 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
-use gpui_kit::{App, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div};
+use gpui_kit::{App, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div, rems};
+
+use super::icon_button;
 
 /// The one way a pane shows that something doesn't work as it should.
 #[derive(IntoElement)]
@@ -11,11 +13,12 @@ pub struct Banner {
     icon: IconName,
     message: SharedString,
     actions: Vec<Button>,
+    dismiss: Option<Button>,
 }
 
 impl Banner {
     pub fn new(message: impl Into<SharedString>) -> Self {
-        Self { icon: IconName::TriangleAlert, message: message.into(), actions: Vec::new() }
+        Self { icon: IconName::TriangleAlert, message: message.into(), actions: Vec::new(), dismiss: None }
     }
 
     pub fn icon(mut self, icon: IconName) -> Self {
@@ -25,6 +28,12 @@ impl Banner {
 
     pub fn action(mut self, button: Button) -> Self {
         self.actions.push(button);
+        self
+    }
+
+    /// Lets the user put the message away, when nothing else would.
+    pub fn on_dismiss(mut self, dismiss: impl Fn(&mut App) + 'static) -> Self {
+        self.dismiss = Some(icon_button("dismiss", IconName::X, "Dismiss").on_click(move |_, _, cx| dismiss(cx)));
         self
     }
 }
@@ -43,8 +52,17 @@ impl RenderOnce for Banner {
             .bg(theme.warning.opacity(0.12))
             .text_sm()
             // Level with the first line of the message.
-            .child(div().pt(gpui_kit::rems(0.15)).child(Icon::new(self.icon).small().text_color(theme.warning)))
-            .child(div().flex_1().min_w_0().child(self.message))
-            .children(self.actions.into_iter().map(|button| button.xsmall()))
+            .child(div().pt(rems(0.15)).child(Icon::new(self.icon).small().text_color(theme.warning)))
+            .child(
+                // In a narrow column the buttons go below the message.
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(div().flex_1().min_w(rems(14.)).child(self.message))
+                    .children(self.actions.into_iter().map(|button| button.xsmall())),
+            )
+            .children(self.dismiss.map(|button| button.xsmall()))
     }
 }

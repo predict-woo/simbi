@@ -1,7 +1,10 @@
 //! The main window: the notes on the left, the open note on its sheet of paper, and its
 //! transcript on the right.
 
-use std::path::Path;
+mod account;
+mod empty;
+mod footer;
+
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -9,49 +12,32 @@ use gpui_kit::base::{ResizableState, ResizeHandleState, h_resizable, resizable_p
 use gpui_kit::component::{ActiveTheme as _, TitleBar, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Focusable as _, Global, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Task, Window, WindowBounds, WindowOptions, div,
-    px, size,
+    App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Styled as _, Subscription, Task, Window, div, px, size,
 };
 use simbi_core::NoteFolder;
 use simbi_core::tree::NodeKind;
 
+use footer::Footer;
+
 use crate::app::Simbi;
 use crate::documents::Documents;
-use crate::library::{Library, LibraryEvent, Sidebar};
-use crate::menus::{CloseWindow, Minimize, NewFolder, NewNote, ToggleSidebar, ToggleTranscript, Zoom};
+use crate::library::{Library, LibraryEvent, Move, Sidebar};
+use crate::menus::{NewFolder, NewNote, ShowChats, ToggleSidebar, ToggleTranscript};
 use crate::note::{NoteSnapshot, NoteView, NoteViewEvent};
 use crate::ui::icon_button;
-
-/// The main window, while it is open.
-struct Main(AnyWindowHandle);
-
-impl Global for Main {}
+use crate::windows::{Shape, Subject, frame, show, show_chats};
 
 /// Brings the main window to the front, and opens it if it was closed.
-pub fn show(cx: &mut App) {
-    if let Some(Main(window)) = cx.try_global::<Main>()
-        && window.update(cx, |_, window, _| window.activate_window()).is_ok()
-    {
-        return;
-    }
-    let bounds = Bounds::centered(None, size(px(1180.), px(760.)), cx);
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(720.), px(460.))),
-        ..TitleBar::window_options()
-    };
-    let opened = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| MainWindow::new(window, cx)));
-    cx.spawn(async move |cx| match opened.await {
-        Ok((window, _)) => cx.update(|cx| cx.set_global(Main(window))),
-        Err(error) => tracing::error!("the main window can't be opened: {error}"),
-    })
-    .detach();
+pub fn show_main(cx: &mut App) {
+    let shape = Shape { title: "Simbi".into(), size: size(px(1180.), px(760.)), min_size: size(px(720.), px(460.)) };
+    show(Subject::Main, shape, cx, |window, cx| cx.new(|cx| MainWindow::new(window, cx)));
 }
 
 struct MainWindow {
     library: Entity<Library>,
     sidebar: Entity<Sidebar>,
+    footer: Entity<Footer>,
     note: Option<Entity<NoteView>>,
     /// The note the user picked last is being read. The one before it stays until then.
     loading: Option<Task<()>>,
@@ -69,15 +55,12 @@ impl MainWindow {
         let library = Simbi::global(cx).library.clone();
         let sidebar = cx.new(|cx| Sidebar::new(library.clone(), cx));
         window.focus(&sidebar.focus_handle(cx), cx);
-        window.on_window_should_close(cx, |_, cx| {
-            Documents::save_all(cx);
-            true
-        });
         let subscriptions =
             vec![cx.subscribe_in(&library, window, Self::library_event), cx.observe(&library, |_, _, cx| cx.notify())];
         let mut this = Self {
             library,
             sidebar,
+            footer: cx.new(Footer::new),
             note: None,
             loading: None,
             is_new_note: false,
@@ -102,7 +85,7 @@ impl MainWindow {
         match event {
             LibraryEvent::Opened => self.load(window, cx),
             LibraryEvent::Created => self.is_new_note = true,
-            LibraryEvent::Moved(path) => self.moved(path, window, cx),
+            LibraryEvent::Moved(moved) => self.follow(moved, window, cx),
             LibraryEvent::Failed(failure) => {
                 let failure = failure.clone();
                 window.open_alert_dialog(cx, move |alert, _, _| {
@@ -145,12 +128,16 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn moved(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+    fn follow(&mut self, moved: &Move, window: &mut Window, cx: &mut Context<Self>) {
         if self.loading.is_some() {
-            // It was read from its old place.
+            // It may have been read from its old place.
             self.load(window, cx);
         } else if let Some(note) = &self.note {
-            note.update(cx, |note, cx| note.moved(NoteFolder::new(path), window, cx));
+            note.update(cx, |note, cx| {
+                if let Some(path) = moved.apply(note.note().path()) {
+                    note.moved(NoteFolder::new(path), window, cx);
+                }
+            });
         }
     }
 
@@ -162,6 +149,13 @@ impl MainWindow {
     fn toggle_transcript(&mut self, _: &ToggleTranscript, _: &mut Window, cx: &mut Context<Self>) {
         self.is_transcript_shown = !self.is_transcript_shown;
         cx.notify();
+    }
+
+    fn chat(&mut self, _: &ShowChats, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(note) = &self.note {
+            let note = note.read(cx).note().clone();
+            show_chats(&note, cx);
+        }
     }
 
     fn new_folder(&mut self, _: &NewFolder, window: &mut Window, cx: &mut Context<Self>) {
@@ -180,31 +174,32 @@ impl MainWindow {
             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx));
         let transcript = icon_button("toggle-transcript", IconName::PanelRight, "Show or hide the transcript")
             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleTranscript), cx));
+        let chat = icon_button("chat", IconName::MessageSquare, "Chat about this note")
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowChats), cx));
         TitleBar::new()
             .border_0()
             .bg(cx.theme().sidebar)
             .child(h_flex().gap_1().child(sidebar).child(new_note))
-            .child(h_flex().pr_2().gap_1().when(self.note.is_some(), |actions| actions.child(transcript)))
+            .child(h_flex().pr_2().gap_1().when(self.note.is_some(), |actions| actions.child(chat).child(transcript)))
     }
 
     fn render_paper(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         div().size_full().pb_2().px_1().child(
-            div()
-                .size_full()
-                .rounded(theme.radius_lg)
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.background)
-                .children(self.note.clone()),
+            div().size_full().rounded(theme.radius_lg).border_1().border_color(theme.border).bg(theme.background).map(
+                |paper| match &self.note {
+                    Some(note) => paper.child(note.clone()),
+                    // Something is about to be there.
+                    None if self.loading.is_some() => paper,
+                    None => paper.child(empty::render(cx)),
+                },
+            ),
         )
     }
 }
 
 impl Render for MainWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let (desk, ink) = (theme.sidebar, theme.foreground);
         let transcript = self.note.as_ref().map(|note| note.read(cx).panel().clone());
         let is_transcript_shown = self.is_transcript_shown && transcript.is_some();
         let columns = h_resizable("columns")
@@ -220,7 +215,12 @@ impl Render for MainWindow {
                     .size_range(px(180.)..px(400.))
                     .fixed()
                     .visible(self.is_sidebar_shown)
-                    .child(self.sidebar.clone()),
+                    .child(
+                        v_flex()
+                            .size_full()
+                            .child(div().flex_1().min_h_0().child(self.sidebar.clone()))
+                            .child(self.footer.clone()),
+                    ),
             )
             .child(resizable_panel().child(self.render_paper(cx)))
             .child(
@@ -231,21 +231,12 @@ impl Render for MainWindow {
                     .visible(is_transcript_shown)
                     .children(transcript),
             );
-        v_flex()
-            .id("main")
+        frame("main", cx)
             .key_context("Main")
-            .size_full()
-            .bg(desk)
-            .text_color(ink)
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::toggle_transcript))
             .on_action(cx.listener(Self::new_folder))
-            .on_action(|_: &CloseWindow, window, cx| {
-                Documents::save_all(cx);
-                window.remove_window();
-            })
-            .on_action(|_: &Minimize, window, _| window.minimize_window())
-            .on_action(|_: &Zoom, window, _| window.zoom_window())
+            .on_action(cx.listener(Self::chat))
             .child(self.render_title_bar(cx))
             .child(div().flex_1().min_h_0().child(columns))
     }
