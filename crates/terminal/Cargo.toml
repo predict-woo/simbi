@@ -1,0 +1,27 @@
+[package]
+name = "simbi-terminal"
+description = "Terminal view for gpui on Ghostty's terminal engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-channel = "2"
+gpui-kit.workspace = true
+libghostty-vt.workspace = true
+linkify = "0.12"
+portable-pty.workspace = true
+rustix = { version = "1", features = ["process"] }
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+[features]
+# Drives the example's window from a script. See gpui-kit's `driver`.
+driver = ["gpui-kit/driver"]
+
+[lints]
+workspace = true

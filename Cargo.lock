@@ -8989,6 +8989,7 @@ dependencies = [
  "simbi-core",
  "simbi-coreml",
  "simbi-diarizer",
+ "tempfile",
  "thiserror 2.0.28",
  "tokio",
  "tracing",
