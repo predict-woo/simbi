@@ -21,6 +21,7 @@ mod testing;
 pub mod transcript;
 pub mod tree;
 pub mod updates;
+mod version;
 mod wall_clock;
 
 pub use defaults::Defaults;
@@ -34,4 +35,5 @@ pub use relaunch::relaunch_after_quit;
 pub use settings::{AgentRole, ModelChoice, ModelChoices, Settings};
 pub use transcript::Transcript;
 pub use tree::{Changes, FileTree, SidebarOrder, TreeWatcher};
+pub use version::running_version;
 pub use wall_clock::WallClock;

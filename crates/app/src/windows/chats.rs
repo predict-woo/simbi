@@ -21,11 +21,7 @@ use crate::ui::{Banner, icon_button};
 
 /// Brings the chats about `note` to the front, or starts the first one.
 pub fn show_chats(note: &NoteFolder, cx: &mut App) {
-    let shape = Shape {
-        title: title_of(note.path()).into(),
-        size: size(px(680.), px(640.)),
-        min_size: size(px(480.), px(420.)),
-    };
+    let shape = Shape::new(title_of(note.path()), size(px(680.), px(640.)), size(px(480.), px(420.)));
     let subject = Subject::Chats(note.path().to_owned());
     let note = note.clone();
     show(subject, shape, cx, |window, cx| cx.new(|cx| Chats::new(note, window, cx)));

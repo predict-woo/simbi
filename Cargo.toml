@@ -16,6 +16,7 @@ simbi-coreml = { path = "crates/coreml" }
 simbi-diarizer = { path = "crates/diarizer" }
 simbi-editor = { path = "crates/editor" }
 simbi-recording = { path = "crates/recording" }
+simbi-sparkle = { path = "crates/sparkle" }
 simbi-terminal = { path = "crates/terminal" }
 
 # UI. gpui-kit re-exports the gpui it is built on.

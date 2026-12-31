@@ -2,7 +2,7 @@
 
 use gpui_kit::{App, Context, Task};
 use simbi_codex::{AppServer, Installation, Model, SetupState};
-use simbi_core::CodexPreview;
+use simbi_core::{CodexPreview, running_version};
 
 use crate::follow::follow;
 
@@ -29,7 +29,7 @@ enum Models {
 
 impl Codex {
     pub fn new(installation: Installation, preview: Option<CodexPreview>, cx: &mut Context<Self>) -> Self {
-        let server = AppServer::new(installation.clone(), env!("CARGO_PKG_VERSION"));
+        let server = AppServer::new(installation.clone(), running_version().unwrap_or_else(|| "development".into()));
         Self::with_server(installation, server, preview, cx)
     }
 

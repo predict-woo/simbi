@@ -29,8 +29,7 @@ use crate::ui::{Banner, SystemSettings, abbreviated, pick_folder};
 const REPOSITORY: &str = "https://github.com/predict-woo/simbi";
 
 pub fn show_setup(cx: &mut App) {
-    let shape =
-        Shape { title: "Welcome to Simbi".into(), size: size(px(620.), px(640.)), min_size: size(px(520.), px(600.)) };
+    let shape = Shape::new("Welcome to Simbi", size(px(620.), px(640.)), size(px(520.), px(600.)));
     show(Subject::Setup, shape, cx, |_, cx| cx.new(Setup::new));
 }
 

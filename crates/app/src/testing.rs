@@ -51,7 +51,8 @@ impl TestApp {
             let connected = Some(CodexPreview::Connected);
             let codex = cx.new(|cx| Codex::with_server(installation, server, connected, cx));
             let defaults = Defaults::suite(folder.path().join("defaults").to_str().unwrap()).unwrap();
-            let foundation = Foundation { flags: Flags::default(), defaults, codex, sound };
+            let foundation =
+                Foundation { flags: Flags { no_sparkle: true, ..Flags::default() }, defaults, codex, sound };
             cx.set_global(foundation.clone());
             let simbi = Simbi::new(foundation, home, cx);
             simbi.library.update(cx, |library, cx| library.load(cx));

@@ -1,0 +1,17 @@
+[package]
+name = "simbi-sparkle"
+description = "Sparkle, which updates installed copies of Simbi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+block2.workspace = true
+objc2.workspace = true
+objc2-foundation.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

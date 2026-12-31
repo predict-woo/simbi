@@ -16,6 +16,7 @@ mod testing;
 mod theme;
 mod transcript;
 mod ui;
+mod updates;
 mod windows;
 
 use std::time::Duration;

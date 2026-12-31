@@ -3,6 +3,7 @@
 mod chats;
 mod inspector;
 mod main;
+mod placement;
 mod settings;
 mod setup;
 mod terminal;
@@ -106,6 +107,14 @@ struct Shape {
     title: SharedString,
     size: Size<Pixels>,
     min_size: Size<Pixels>,
+    /// In the middle of the screen without one.
+    place: Option<Bounds<Pixels>>,
+}
+
+impl Shape {
+    fn new(title: impl Into<SharedString>, size: Size<Pixels>, min_size: Size<Pixels>) -> Self {
+        Self { title: title.into(), size, min_size, place: None }
+    }
 }
 
 /// Brings the window for `subject` to the front, or else opens one with what `build` makes.
@@ -139,7 +148,9 @@ fn open<V: Render>(
 ) {
     cx.default_global::<Windows>().0.insert(subject.clone(), Slot::Opening);
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, shape.size, cx))),
+        window_bounds: Some(WindowBounds::Windowed(
+            shape.place.unwrap_or_else(|| Bounds::centered(None, shape.size, cx)),
+        )),
         window_min_size: Some(shape.min_size),
         titlebar: Some(TitlebarOptions { title: Some(shape.title), ..TitleBar::title_bar_options() }),
         ..TitleBar::window_options()

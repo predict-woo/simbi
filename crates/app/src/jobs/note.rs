@@ -10,6 +10,7 @@ use super::recorder::{Recorder, RecorderEvent};
 use super::summary::{Summary, SummaryEnded};
 use super::title::Titler;
 use super::transcriber::{Transcribed, Transcriber};
+use crate::app::Foundation;
 use crate::documents::Documents;
 
 /// The jobs of one note. They go on when the note is closed, and end when it is moved.
@@ -40,7 +41,8 @@ impl NoteJobs {
         let transcription = transcriber.read(cx).transcription().clone();
         let recorder = cx.new(|_| Recorder::new(note.clone(), context.clone(), transcription.clone()));
         let importer = cx.new(|_| Importer::new(note.clone(), context.clone(), transcription));
-        let summary = cx.new(|_| Summary::new(note.clone()));
+        let is_made_up = Foundation::global(cx).flags.preview.as_ref().is_some_and(|preview| preview.summary_loading);
+        let summary = cx.new(|_| if is_made_up { Summary::made_up(note.clone()) } else { Summary::new(note.clone()) });
         let titler = cx.new(|_| Titler::default());
         let files = cx.new(|cx| Files::new(note.clone(), context.clone(), cx));
         let subscriptions = vec![
@@ -99,6 +101,11 @@ impl NoteJobs {
     /// Whether more is about to be said, so that it is too early for conclusions.
     pub fn is_listening(&self, cx: &App) -> bool {
         self.recorder.read(cx).is_active() || self.importer.read(cx).is_active()
+    }
+
+    /// Whether a recording is running, or an imported file isn't part of the note's audio yet.
+    pub fn is_saving_sound(&self, cx: &App) -> bool {
+        self.recorder.read(cx).is_active() || self.importer.read(cx).is_writing_audio()
     }
 
     /// Why the note can't be moved right now. The user would lose something.

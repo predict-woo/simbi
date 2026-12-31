@@ -28,6 +28,8 @@ pub struct Preview {
     /// `SIMBI_UI_PREVIEW_ONBOARDING=1`: the first-run setup, with made-up
     /// permissions and downloads.
     pub onboarding: bool,
+    /// `SIMBI_UI_PREVIEW_UPDATE=1.4.0`: this version was just found.
+    pub update: Option<String>,
     /// `SIMBI_UI_PREVIEW_CODEX`: the state of the ChatGPT app, whatever it really is.
     pub codex: Option<CodexPreview>,
 }
@@ -53,6 +55,7 @@ impl Flags {
             welcome: is("SIMBI_UI_PREVIEW_WELCOME", "1"),
             summary_loading: is("SIMBI_UI_PREVIEW_SUMMARY", "loading"),
             onboarding: is("SIMBI_UI_PREVIEW_ONBOARDING", "1"),
+            update: variable("SIMBI_UI_PREVIEW_UPDATE"),
             codex: match variable("SIMBI_UI_PREVIEW_CODEX").as_deref() {
                 Some("notInstalled") => Some(CodexPreview::NotInstalled),
                 Some("signedOut") => Some(CodexPreview::SignedOut),
@@ -85,11 +88,20 @@ mod tests {
 
     #[test]
     fn previews_need_the_main_switch() {
-        let details = [("SIMBI_UI_PREVIEW_WELCOME", "1"), ("SIMBI_UI_PREVIEW_CODEX", "signedOut")];
+        let details = [
+            ("SIMBI_UI_PREVIEW_WELCOME", "1"),
+            ("SIMBI_UI_PREVIEW_CODEX", "signedOut"),
+            ("SIMBI_UI_PREVIEW_UPDATE", "1.4.0"),
+        ];
         assert_eq!(read(&details).preview, None);
 
-        let preview = read(&[details[0], details[1], ("SIMBI_UI_PREVIEW", "1")]).preview;
-        let expected = Preview { welcome: true, codex: Some(CodexPreview::SignedOut), ..Preview::default() };
+        let preview = read(&[&details[..], &[("SIMBI_UI_PREVIEW", "1")]].concat()).preview;
+        let expected = Preview {
+            welcome: true,
+            codex: Some(CodexPreview::SignedOut),
+            update: Some("1.4.0".into()),
+            ..Preview::default()
+        };
         assert_eq!(preview, Some(expected));
     }
 

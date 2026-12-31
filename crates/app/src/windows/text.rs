@@ -25,7 +25,7 @@ pub struct ShownText {
 
 /// Brings the window for a file to the front, or opens one.
 pub fn show_text(text: ShownText, cx: &mut App) {
-    let shape = Shape { title: text.title.clone(), size: size(px(680.), px(640.)), min_size: size(px(440.), px(320.)) };
+    let shape = Shape::new(text.title.clone(), size(px(680.), px(640.)), size(px(440.), px(320.)));
     show(Subject::Text(text.path.clone()), shape, cx, |window, cx| cx.new(|cx| TextFile::new(text, window, cx)));
 }
 

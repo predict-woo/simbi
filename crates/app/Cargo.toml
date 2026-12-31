@@ -16,6 +16,7 @@ simbi-codex.workspace = true
 simbi-core.workspace = true
 simbi-editor.workspace = true
 simbi-recording.workspace = true
+simbi-sparkle.workspace = true
 simbi-terminal.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

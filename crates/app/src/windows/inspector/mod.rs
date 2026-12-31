@@ -23,11 +23,7 @@ use crate::ui::SpeakerName;
 
 /// Opens the inspector for a note, which shows its recording from then on.
 pub fn show_inspector(note: &NoteFolder, cx: &mut App) {
-    let shape = Shape {
-        title: "Pipeline inspector".into(),
-        size: size(px(1000.), px(720.)),
-        min_size: size(px(760.), px(520.)),
-    };
+    let shape = Shape::new("Pipeline inspector", size(px(1000.), px(720.)), size(px(760.), px(520.)));
     let subject = Subject::Inspector(note.path().to_owned());
     let note = note.clone();
     show(subject, shape, cx, |_, cx| cx.new(|cx| Inspector::new(note, cx)));

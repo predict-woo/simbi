@@ -1,4 +1,4 @@
-//! Where the notes are.
+//! Where the notes are, and new versions.
 
 use std::path::{Path, PathBuf};
 
@@ -6,20 +6,62 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
-use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _, WindowExt as _, h_flex};
 use gpui_kit::{App, ParentElement as _, Styled as _, Window};
+use simbi_core::updates::{UpdateChannel, UpdateMode};
 use simbi_core::{Home, relaunch_after_quit};
 
 use crate::app::Simbi;
 use crate::ui::{abbreviated, pick_folder};
+use crate::updates::{Updates, app_name};
 
 pub fn page(cx: &App) -> SettingPage {
     let folder = abbreviated(Simbi::global(cx).home.root());
-    SettingPage::new("General").icon(IconName::Settings).group(
-        SettingGroup::new().title("Notes folder").item(
-            SettingItem::new(folder, folder_field()).description("Every note is a folder with plain files in it."),
-        ),
-    )
+    let folder = SettingItem::new(folder, folder_field()).description("Every note is a folder with plain files in it.");
+    SettingPage::new("General")
+        .icon(IconName::Settings)
+        .group(SettingGroup::new().title("Notes folder").item(folder))
+        .group(updates(cx))
+}
+
+fn updates(cx: &App) -> SettingGroup {
+    let updates = Simbi::global(cx).updates.read(cx);
+    let is_off = !updates.is_supported();
+    let check = SettingField::render(move |_, _, cx| {
+        let updates = Simbi::global(cx).updates.clone();
+        Button::new("check-for-updates")
+            .outline()
+            .small()
+            .label("Check now")
+            .disabled(is_off)
+            .on_click(move |_, _, cx| updates.update(cx, Updates::check))
+    });
+    let version = SettingItem::new(app_name(), check).description(updates.summary());
+    let mode = SettingField::dropdown(
+        UpdateMode::ALL.map(|mode| (mode.title().into(), mode.title().into())).to_vec(),
+        |cx| Simbi::global(cx).updates.read(cx).mode().title().into(),
+        |title, cx| {
+            if let Some(mode) = UpdateMode::ALL.into_iter().find(|mode| title == mode.title()) {
+                Simbi::global(cx).updates.clone().update(cx, |updates, cx| updates.set_mode(mode, cx));
+            }
+        },
+    );
+    let channel = SettingField::dropdown(
+        UpdateChannel::ALL.map(|channel| (channel.title().into(), channel.title().into())).to_vec(),
+        |cx| Simbi::global(cx).updates.read(cx).channel().title().into(),
+        |title, cx| {
+            if let Some(channel) = UpdateChannel::ALL.into_iter().find(|channel| title == channel.title()) {
+                Simbi::global(cx).updates.clone().update(cx, |updates, cx| updates.set_channel(channel, cx));
+            }
+        },
+    );
+    SettingGroup::new().title("Updates").items([
+        version,
+        SettingItem::new("New versions", mode).disabled(is_off),
+        SettingItem::new("Channel", channel)
+            .description("Beta versions come earlier and may have rough edges.")
+            .disabled(is_off),
+    ])
 }
 
 fn folder_field() -> SettingField<gpui_kit::SharedString> {

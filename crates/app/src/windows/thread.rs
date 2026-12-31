@@ -27,8 +27,7 @@ pub struct ShownThread {
 
 /// Brings the window for a thread to the front, or opens one.
 pub fn show_thread(thread: ShownThread, cx: &mut App) {
-    let shape =
-        Shape { title: thread.title.clone(), size: size(px(680.), px(640.)), min_size: size(px(480.), px(420.)) };
+    let shape = Shape::new(thread.title.clone(), size(px(680.), px(640.)), size(px(480.), px(420.)));
     show(Subject::Thread(thread.id.clone()), shape, cx, |window, cx| cx.new(|cx| ThreadView::new(thread, window, cx)));
 }
 

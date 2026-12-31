@@ -1,30 +1,33 @@
-//! The strip below the list of notes: Codex and the settings.
+//! The strip below the list of notes: a new version, Codex and the settings.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
-    Anchor, AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+    Anchor, AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
     Subscription, Window, div,
 };
 use simbi_codex::SetupState;
+use simbi_core::updates::UpdateNotice;
 
 use super::account::AccountPanel;
 use crate::app::Simbi;
 use crate::menus::ShowSettings;
 use crate::ui::icon_button;
+use crate::updates::Updates;
 
 pub struct Footer {
     /// Exists while the panel is open.
     account: Option<Entity<AccountPanel>>,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl Footer {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let codex = Simbi::global(cx).codex.clone();
-        Self { account: None, _subscription: cx.observe(&codex, |_, _, cx| cx.notify()) }
+        let Simbi { codex, updates, .. } = Simbi::global(cx).clone();
+        let subscriptions = [cx.observe(&codex, |_, _, cx| cx.notify()), cx.observe(&updates, |_, _, cx| cx.notify())];
+        Self { account: None, _subscriptions: subscriptions }
     }
 
     fn render_codex(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -63,10 +66,42 @@ impl Footer {
     }
 }
 
+/// The only thing that ever asks the user to update.
+fn render_update(cx: &App) -> Option<AnyElement> {
+    let updates = Simbi::global(cx).updates.clone();
+    let theme = cx.theme();
+    let button = |label: String| {
+        Button::new("update")
+            .ghost()
+            .small()
+            .w_full()
+            .justify_start()
+            .icon(Icon::new(IconName::CircleArrowDown).text_color(theme.primary))
+            .label(label)
+            .on_click(move |_, _, cx| updates.update(cx, Updates::check))
+            .into_any_element()
+    };
+    match Simbi::global(cx).updates.read(cx).notice() {
+        UpdateNotice::Hidden => None,
+        UpdateNotice::Available { version } => Some(button(format!("Update to {version}"))),
+        UpdateNotice::ReadyToInstall { version } => Some(button(format!("Restart to update to {version}"))),
+        // Nothing to click by mistake during a meeting.
+        UpdateNotice::WaitingForRecording { version } => {
+            let text = format!("Simbi {version} installs after this recording");
+            Some(div().px_2().text_xs().text_color(theme.muted_foreground).child(text).into_any_element())
+        }
+    }
+}
+
 impl Render for Footer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = icon_button("settings", IconName::Settings, "Settings")
             .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowSettings), cx));
-        h_flex().flex_shrink_0().p_2().justify_between().child(self.render_codex(cx)).child(settings)
+        v_flex()
+            .flex_shrink_0()
+            .p_2()
+            .gap_1()
+            .children(render_update(cx))
+            .child(h_flex().justify_between().child(self.render_codex(cx)).child(settings))
     }
 }

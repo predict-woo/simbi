@@ -50,7 +50,7 @@ pub struct Jobs {
 
 struct Running {
     jobs: Entity<NoteJobs>,
-    _titles: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 /// A note got a title, and should be renamed to it.
@@ -80,8 +80,14 @@ impl Jobs {
                 cx.emit(Titled { note: note.clone(), title: title.clone() });
             }
         });
-        self.notes.insert(path, Running { jobs: jobs.clone(), _titles: titles });
+        let changes = cx.observe(&jobs, |_, _, cx| cx.notify());
+        self.notes.insert(path, Running { jobs: jobs.clone(), _subscriptions: [titles, changes] });
         jobs
+    }
+
+    /// Whether any sound would be lost if the app were gone right now.
+    pub fn is_saving_sound(&self, cx: &App) -> bool {
+        self.notes.values().any(|note| note.jobs.read(cx).is_saving_sound(cx))
     }
 
     /// Why `folder`, a note or a folder with notes in it, can't be moved right now.

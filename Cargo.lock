@@ -8895,6 +8895,7 @@ dependencies = [
  "simbi-core",
  "simbi-editor",
  "simbi-recording",
+ "simbi-sparkle",
  "simbi-terminal",
  "tempfile",
  "thiserror 2.0.28",
@@ -9027,6 +9028,17 @@ dependencies = [
  "tokio",
  "tracing",
  "wiremock",
+]
+
+[[package]]
+name = "simbi-sparkle"
+version = "0.0.0"
+dependencies = [
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "thiserror 2.0.28",
+ "tokio",
 ]
 
 [[package]]

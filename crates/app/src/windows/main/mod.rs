@@ -26,11 +26,13 @@ use crate::library::{Library, LibraryEvent, Move, Sidebar};
 use crate::menus::{NewFolder, NewNote, ShowChats, ToggleSidebar, ToggleTranscript};
 use crate::note::{NoteSnapshot, NoteView, NoteViewEvent};
 use crate::ui::icon_button;
-use crate::windows::{Shape, Subject, frame, show, show_chats};
+use crate::windows::{Shape, Subject, frame, placement, show, show_chats};
 
 /// Brings the main window to the front, and opens it if it was closed.
 pub fn show_main(cx: &mut App) {
-    let shape = Shape { title: "Simbi".into(), size: size(px(1180.), px(760.)), min_size: size(px(720.), px(460.)) };
+    let min_size = size(px(720.), px(460.));
+    let place = placement::load(&Simbi::global(cx).defaults, min_size, cx);
+    let shape = Shape { place, ..Shape::new("Simbi", size(px(1180.), px(760.)), min_size) };
     show(Subject::Main, shape, cx, |window, cx| cx.new(|cx| MainWindow::new(window, cx)));
 }
 
@@ -55,8 +57,11 @@ impl MainWindow {
         let library = Simbi::global(cx).library.clone();
         let sidebar = cx.new(|cx| Sidebar::new(library.clone(), cx));
         window.focus(&sidebar.focus_handle(cx), cx);
-        let subscriptions =
-            vec![cx.subscribe_in(&library, window, Self::library_event), cx.observe(&library, |_, _, cx| cx.notify())];
+        let subscriptions = vec![
+            cx.subscribe_in(&library, window, Self::library_event),
+            cx.observe(&library, |_, _, cx| cx.notify()),
+            cx.observe_window_bounds(window, |_, window, cx| placement::save(&Simbi::global(cx).defaults, window)),
+        ];
         let mut this = Self {
             library,
             sidebar,

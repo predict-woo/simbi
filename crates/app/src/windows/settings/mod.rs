@@ -16,20 +16,21 @@ use crate::codex::Codex;
 use crate::ui::Banner;
 
 pub fn show_settings(cx: &mut App) {
-    let shape = Shape { title: "Settings".into(), size: size(px(760.), px(600.)), min_size: size(px(620.), px(420.)) };
+    let shape = Shape::new("Settings", size(px(760.), px(600.)), size(px(620.), px(420.)));
     show(Subject::Settings, shape, cx, |_, cx| cx.new(SettingsWindow::new));
 }
 
 struct SettingsWindow {
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl SettingsWindow {
     fn new(cx: &mut Context<Self>) -> Self {
-        let Simbi { settings, codex, sound, .. } = Simbi::global(cx).clone();
+        let Simbi { settings, codex, sound, updates, .. } = Simbi::global(cx).clone();
         codex.update(cx, Codex::load_models);
         let subscriptions = [
             cx.observe(&settings, |_, _, cx| cx.notify()),
+            cx.observe(&updates, |_, _, cx| cx.notify()),
             cx.observe(&sound.microphones, |_, _, cx| cx.notify()),
             cx.observe(&codex, |_, codex, cx| {
                 // The user may have signed in just now.

@@ -5,12 +5,14 @@ use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, action
 use simbi_editor::{EditLink, KEY_CONTEXT as EDITOR, ToggleFormat, TurnInto};
 
 use crate::app::Simbi;
+use crate::updates::Updates;
 use crate::windows;
 
 actions!(
     simbi,
     [
         Quit,
+        CheckForUpdates,
         ShowSettings,
         ShowSetup,
         Hide,
@@ -65,12 +67,19 @@ pub fn init_for_notes(cx: &mut App) {
         library.update(cx, |library, cx| library.create_note(None, cx));
     });
     cx.on_action(|_: &ShowSettings, cx| windows::show_settings(cx));
+    let updates = Simbi::global(cx).updates.clone();
+    // Without an updater the menu item stays dimmed.
+    if updates.read(cx).is_supported() {
+        cx.on_action(move |_: &CheckForUpdates, cx| updates.update(cx, Updates::check));
+    }
 }
 
 fn menus() -> Vec<Menu> {
     let separator = MenuItem::separator;
     vec![
         Menu::new("Simbi").items([
+            MenuItem::action("Check for Updates…", CheckForUpdates),
+            separator(),
             MenuItem::action("Settings…", ShowSettings),
             separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),

@@ -39,6 +39,11 @@ impl Summary {
         Self { note, state: SummaryState::Idle }
     }
 
+    /// AI notes that are being written for the first time forever, for looking at that.
+    pub fn made_up(note: NoteFolder) -> Self {
+        Self { note, state: SummaryState::Writing { is_first: true, _run: Task::ready(()) } }
+    }
+
     pub fn state(&self) -> &SummaryState {
         &self.state
     }

@@ -11,6 +11,7 @@ use crate::jobs::{JobContext, Jobs};
 use crate::library::Library;
 use crate::settings::SettingsStore;
 use crate::sound::{Input, Microphones, Sound};
+use crate::updates::Updates;
 
 /// What works before there is a notes folder. The setup of a new Simbi has to do with this.
 #[derive(Clone)]
@@ -58,6 +59,7 @@ pub struct Simbi {
     pub sound: Sound,
     pub jobs: Entity<Jobs>,
     pub library: Entity<Library>,
+    pub updates: Entity<Updates>,
 }
 
 impl Global for Simbi {}
@@ -66,7 +68,7 @@ impl Simbi {
     /// Makes one of everything and puts it where [`Simbi::global`] finds it. The folder isn't
     /// touched before [`Simbi::open_home`].
     pub fn new(foundation: Foundation, home: Home, cx: &mut App) -> Self {
-        let Foundation { defaults, codex, sound, .. } = foundation;
+        let Foundation { flags, defaults, codex, sound } = foundation;
         let disk = cx.new(|_| Disk::default());
         let settings = cx.new(|cx| SettingsStore::new(home.clone(), &disk, cx));
         let context = JobContext {
@@ -78,7 +80,8 @@ impl Simbi {
         };
         let jobs = cx.new(|_| Jobs::new(context));
         let library = cx.new(|cx| Library::new(home.clone(), &disk, jobs.clone(), cx));
-        let simbi = Self { defaults, home, disk, settings, codex, sound, jobs, library };
+        let updates = cx.new(|cx| Updates::new(defaults.clone(), &flags, &jobs, cx));
+        let simbi = Self { defaults, home, disk, settings, codex, sound, jobs, library, updates };
         cx.set_global(simbi.clone());
         simbi
     }
