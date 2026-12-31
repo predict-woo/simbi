@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::time::Duration;
 
 use gpui_kit::SharedString;
-use simbi_core::transcript::{Entry, LoadError, Transcript, citation};
+use simbi_core::transcript::{Entry, LoadError, Transcript, citation, speaker};
 use simbi_core::{NoteFolder, WallClock};
 
 /// What was found at a note's `transcript.vtt`.
@@ -107,9 +107,15 @@ impl Content {
         !self.speakers.is_empty()
     }
 
-    /// The color slot of the speaker `name`, who may be about to speak for the first time.
+    /// The color slot of the speaker `name`. If nothing they said is here yet, it is the one
+    /// they are going to have.
     pub fn slot_of(&self, name: &str) -> usize {
-        self.speakers.iter().position(|speaker| speaker == name).unwrap_or(self.speakers.len())
+        let known = |name: &str| self.speakers.iter().position(|speaker| speaker == name);
+        known(name).unwrap_or_else(|| {
+            // Speakers are numbered in the order in which they are heard, so these come first.
+            let before = 0..speaker::slot(name).unwrap_or_default();
+            self.speakers.len() + before.filter(|slot| known(&speaker::label(*slot)).is_none()).count()
+        })
     }
 
     /// The line being spoken at `position`; none in a pause.
@@ -196,6 +202,7 @@ NOTE session 1 end=2026-07-16T10:01:00+09:00 offset=00:00:10.000
         assert_eq!(slots(&before), [0, 1]);
         assert_eq!(slots(&content(&TRANSCRIPT.replace("Speaker 2", "Zoe"))), [0, 1]);
         assert_eq!((before.slot_of("Speaker 1"), before.slot_of("Speaker 3")), (1, 2));
+        assert_eq!(["Speaker 1", "Speaker 2"].map(|name| Content::default().slot_of(name)), [0, 1]);
     }
 
     #[test]
