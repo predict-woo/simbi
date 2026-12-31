@@ -153,23 +153,19 @@ struct RecordingPipelineTests {
         }
     }
 
-    /// Polls until the outbox has drained into the transcript file.
+    /// Waits until the outbox has drained into the transcript file.
     private func waitForTranscript(
-        _ url: URL, entryCount: Int, timeout: TimeInterval = 5
+        _ url: URL, entryCount: Int, sourceLocation: SourceLocation = #_sourceLocation
     ) async throws -> VTTDocument {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if let text = try? String(contentsOf: url, encoding: .utf8),
-                let document = try? VTTParser.parse(text),
-                document.entries.count >= entryCount
-            {
-                return document
-            }
-            try await Task.sleep(for: .milliseconds(50))
+        var document = VTTDocument()
+        try await eventually(sourceLocation: sourceLocation) {
+            guard let text = try? String(contentsOf: url, encoding: .utf8),
+                let parsed = try? VTTParser.parse(text)
+            else { return false }
+            document = parsed
+            return document.entries.count >= entryCount
         }
-        let text = (try? String(contentsOf: url, encoding: .utf8)) ?? "<missing>"
-        Issue.record("transcript did not reach \(entryCount) entries:\n\(text)")
-        return try VTTParser.parse(text)
+        return document
     }
 
     @Test("full session: silence-cut cues, tiling, session notes, then resume")

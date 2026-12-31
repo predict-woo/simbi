@@ -55,13 +55,6 @@ struct NoteOpenCoordinatorTests {
     private let b = Self.node("B", id: 2)
     private let c = Self.node("C", id: 3)
 
-    private func until(_ condition: () async -> Bool) async {
-        for _ in 0..<1000 {
-            if await condition() { return }
-            try? await Task.sleep(for: .milliseconds(1))
-        }
-    }
-
     private func immediate(_ log: LoadLog) -> @Sendable (URL) async -> NoteOpenSnapshot {
         { url in
             await log.record(url)
@@ -90,13 +83,13 @@ struct NoteOpenCoordinatorTests {
     }
 
     @Test("a note opens in two stages, the cue list a turn after the rest")
-    func noteOpensInTwoStages() async {
+    func noteOpensInTwoStages() async throws {
         let turnGate = Gate()
         let coordinator = NoteOpenCoordinator(
             load: immediate(LoadLog()), settle: { _ in }, nextTurn: { await turnGate.wait() })
 
         let task = Task { await coordinator.select(a) }
-        await until { coordinator.phase != .loading(url: a.url) && coordinator.phase != .none }
+        try await eventually { coordinator.phase != .loading(url: a.url) && coordinator.phase != .none }
 
         #expect(coordinator.phase == .open(url: a.url, snapshot: .empty, transcriptListReady: false))
         turnGate.open()
@@ -105,14 +98,14 @@ struct NoteOpenCoordinatorTests {
     }
 
     @Test("the settle delay holds the build even when loading is instant")
-    func settleDelayHoldsBuildEvenWhenLoadIsFast() async {
+    func settleDelayHoldsBuildEvenWhenLoadIsFast() async throws {
         let settleGate = Gate()
         let log = LoadLog()
         let coordinator = NoteOpenCoordinator(
             load: immediate(log), settle: { _ in await settleGate.wait() }, nextTurn: {})
 
         let task = Task { await coordinator.select(a) }
-        await until { await log.urls == [a.url] }
+        try await eventually { await log.urls == [a.url] }
         try? await Task.sleep(for: .milliseconds(20))
 
         #expect(coordinator.phase == .loading(url: a.url))
@@ -149,7 +142,7 @@ struct NoteOpenCoordinatorTests {
     }
 
     @Test("a click between the two stages skips the first note's second stage")
-    func cancelBetweenStagesSkipsStage2() async {
+    func cancelBetweenStagesSkipsStage2() async throws {
         let turnGate = Gate()
         let loadGateB = Gate()
         let coordinator = NoteOpenCoordinator(
@@ -160,7 +153,7 @@ struct NoteOpenCoordinatorTests {
             settle: { _ in }, nextTurn: { await turnGate.wait() })
 
         let first = Task { await coordinator.select(a) }
-        await until {
+        try await eventually {
             coordinator.phase == .open(url: a.url, snapshot: .empty, transcriptListReady: false)
         }
         first.cancel()
@@ -223,7 +216,7 @@ struct NoteOpenCoordinatorTests {
     }
 
     @Test("reselecting a note whose open was cancelled finishes opening it")
-    func reselectingAfterCancelledOpenFinishes() async {
+    func reselectingAfterCancelledOpenFinishes() async throws {
         let firstLoad = Gate()
         let log = LoadLog()
         let coordinator = NoteOpenCoordinator(
@@ -236,7 +229,7 @@ struct NoteOpenCoordinatorTests {
             settle: { _ in }, nextTurn: {})
 
         let cancelled = Task { await coordinator.select(a) }
-        await until { await log.urls == [a.url] }
+        try await eventually { await log.urls == [a.url] }
         cancelled.cancel()
         firstLoad.open()
         await cancelled.value

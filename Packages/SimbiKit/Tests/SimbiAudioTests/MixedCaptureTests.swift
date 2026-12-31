@@ -52,19 +52,6 @@ private final class Interruptions: @unchecked Sendable {
     var all: [Bool] { lock.withLock { log } }
 }
 
-private func eventually(
-    sourceLocation: SourceLocation = #_sourceLocation, _ condition: () async -> Bool
-) async throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-    while await !condition() {
-        guard ContinuousClock.now < deadline else {
-            Issue.record("timed out waiting", sourceLocation: sourceLocation)
-            return
-        }
-        try await Task.sleep(for: .milliseconds(5))
-    }
-}
-
 @Suite("ContinuousCapture")
 struct ContinuousCaptureTests {
     private static let quick = ContinuousCapture.Timing(reopenDelay: .milliseconds(5))

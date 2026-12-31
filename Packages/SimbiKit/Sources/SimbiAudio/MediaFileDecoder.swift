@@ -42,7 +42,13 @@ public struct MediaFileDecoder: MediaDecoding, Sendable {
         return AsyncThrowingStream { try await source.next() }
     }
 
+    /// Runs on a queue of its own: `copyNextSampleBuffer` blocks its thread
+    /// while AVFoundation decodes on Swift's shared ones, so a few files
+    /// blocking those would wait for each other forever.
     private actor Source {
+        private let queue = DispatchSerialQueue(label: "simbi.decode", qos: .userInitiated)
+        nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
         private let url: URL
         private var reader: (AVAssetReader, AVAssetReaderOutput)?
 

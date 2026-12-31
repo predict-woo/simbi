@@ -28,12 +28,6 @@ struct NoteDetailPaneTests {
         }
     }
 
-    private func until(_ condition: () -> Bool) async {
-        for _ in 0..<300 where !condition() {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-    }
-
     /// Renders `view` at 900×600 in dark appearance and returns the RGBA
     /// of the pixel at `point` (top-left origin).
     private func pixel(of view: some View, at point: CGPoint) -> [CGFloat] {
@@ -101,7 +95,7 @@ struct NoteDetailPaneTests {
         window.orderFront(nil)
 
         model.selection = alpha.url
-        await until {
+        try await eventually {
             if case .open(alpha.url, _, true) = opener.phase { return true }
             return false
         }

@@ -218,15 +218,10 @@ struct PipelineInspectorTapTests {
         try await pipeline.ingest(samples: [Float](repeating: 0.1, count: 60 * 1280))
         try await pipeline.stop()
         // The session still produced its cue — the tap is a pure add-on.
-        // (Upload + outbox render are async; poll like the pipeline suite.)
+        // (Upload and outbox render are async.)
         let vttURL = noteFolder.appending(path: "transcript.vtt")
-        let deadline = Date().addingTimeInterval(5)
-        var text = ""
-        while Date() < deadline {
-            text = (try? String(contentsOf: vttURL, encoding: .utf8)) ?? ""
-            if text.contains("Speaker 2") { break }
-            try await Task.sleep(for: .milliseconds(50))
+        try await eventually {
+            (try? String(contentsOf: vttURL, encoding: .utf8))?.contains("Speaker 2") == true
         }
-        #expect(text.contains("Speaker 2"))
     }
 }
