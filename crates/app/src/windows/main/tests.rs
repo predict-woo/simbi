@@ -1,6 +1,6 @@
 use std::fs;
 
-use gpui_kit::{AnyWindowHandle, Modifiers, TestAppContext, VisualTestContext, point};
+use gpui_kit::{AnyWindowHandle, ClipboardItem, Modifiers, TestAppContext, VisualTestContext, point};
 
 use super::*;
 use crate::testing::TestApp;
@@ -88,4 +88,15 @@ fn a_new_note_asks_for_its_title_and_then_for_its_text(cx: &mut TestAppContext) 
     cx.simulate_input(desk.window, "one");
     cx.update(Documents::save_all);
     assert_eq!(desk.text("Standup").trim_end(), "one");
+}
+
+#[gpui_kit::test]
+fn line_breaks_pasted_into_a_title_become_spaces(cx: &mut TestAppContext) {
+    let desk = Desk::with_notes(&[], cx);
+    desk.app.simbi.library.update(cx, |library, cx| library.create_note(None, cx));
+    desk.app.settle(cx);
+    cx.write_to_clipboard(ClipboardItem::new_string("Weekly\nreview\n".into()));
+    cx.simulate_keystrokes(desk.window, "cmd-v enter");
+    desk.app.settle(cx);
+    assert_eq!(desk.text("Weekly review"), "");
 }

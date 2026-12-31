@@ -118,6 +118,9 @@ fn window_of(limit: &UsageLimit, zone: &TimeZone) -> Option<String> {
 
 /// Codex says “plus”, people say “Plus”.
 fn titled(plan: &str) -> String {
+    if plan == "prolite" {
+        return "Pro Lite".into();
+    }
     let mut letters = plan.chars();
     letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }

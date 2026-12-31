@@ -10,13 +10,20 @@ pub use folder::{abbreviated, pick_folder};
 pub use speaker::SpeakerName;
 pub use system_settings::SystemSettings;
 
+use std::sync::Arc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon, Sizable as _};
-use gpui_kit::{ElementId, SharedString};
+use gpui_kit::{ElementId, FontFeatures, SharedString};
 
 /// A button of a toolbar: only an icon, with its name as the tooltip.
 pub fn icon_button(id: impl Into<ElementId>, icon: IconName, name: impl Into<SharedString>) -> Button {
     let name = name.into();
     Button::new(id).ghost().small().icon(Icon::new(icon)).accessibility_label(name.clone()).tooltip(name)
+}
+
+/// Digits of equal width, for numbers that change: nothing next to them moves.
+pub fn tabular_digits() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }

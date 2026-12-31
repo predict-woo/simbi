@@ -123,11 +123,17 @@ impl Content {
         self.speech().find(|(_, line)| (line.start..line.end).contains(&position)).map(|(index, _)| index)
     }
 
-    /// The line a citation of `position` means: the one being spoken, else the last one before.
+    /// The line a citation of `position` means.
+    ///
+    /// AI notes cite the start of a line, rounded down to the second, so that is what counts
+    /// first. Otherwise it is the line being spoken, or the last one before.
     pub fn line_cited_at(&self, position: Duration) -> Option<usize> {
-        self.line_at(position)
-            .or_else(|| self.speech().take_while(|(_, line)| line.start <= position).last().map(|(index, _)| index))
-            .or_else(|| self.speech().next().map(|(index, _)| index))
+        let starts_there = |line: &Line| line.start >= position && line.start < position + Duration::from_secs(1);
+        self.speech()
+            .find(|(_, line)| starts_there(line))
+            .or_else(|| self.speech().take_while(|(_, line)| line.start <= position).last())
+            .or_else(|| self.speech().next())
+            .map(|(index, _)| index)
     }
 
     /// The whole conversation, for pasting it somewhere else.
@@ -213,7 +219,15 @@ NOTE session 1 end=2026-07-16T10:01:00+09:00 offset=00:00:10.000
             [0, 1000, 3200, 3500, 5000].map(|at| content.line_at(millis(at))),
             [None, Some(1), None, Some(2), None]
         );
-        assert_eq!([0, 3200, 9000].map(|at| content.line_cited_at(millis(at))), [Some(1), Some(1), Some(2)]);
+    }
+
+    #[test]
+    fn a_citation_means_the_line_that_starts_in_its_second() {
+        let content = content(TRANSCRIPT);
+        let cited = |seconds| content.line_cited_at(Duration::from_secs(seconds));
+        // The first line is still being spoken when second 3 begins, but it is the second one
+        // that starts there.
+        assert_eq!([0, 1, 2, 3, 4, 9].map(cited), [Some(1), Some(1), Some(1), Some(2), Some(2), Some(2)]);
     }
 
     #[test]

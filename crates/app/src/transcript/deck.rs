@@ -26,7 +26,7 @@ use super::player::Player;
 use crate::app::Simbi;
 use crate::jobs::{Importer, NoteJobs, Recorder, RecorderState};
 use crate::settings::SourcesButton;
-use crate::ui::{SpeakerName, icon_button};
+use crate::ui::{SpeakerName, icon_button, tabular_digits};
 use crate::windows::{ShownThread, show_inspector, show_thread};
 
 /// How many levels the meter shows. There are ten a second.
@@ -148,7 +148,8 @@ impl Deck {
             )
             .child(time(position))
             .child(
-                div().flex_1().child(
+                // The thumb hangs over at both ends.
+                div().flex_1().px_1p5().child(
                     Slider::new(&self.scrubber)
                         .disabled(player.duration().is_none())
                         .accessibility_label("Position in the recording"),
@@ -292,10 +293,9 @@ fn fixer_button(note: NoteFolder) -> Button {
     })
 }
 
-/// A position in the recording. Its digits are equally wide, so that it can count without
-/// pushing anything around.
+/// A position in the recording.
 fn time(position: Duration) -> Div {
-    div().flex_shrink_0().font_family("SF Mono").text_xs().child(citation::render(position))
+    div().flex_shrink_0().font_features(tabular_digits()).text_xs().child(citation::render(position))
 }
 
 fn working(text: impl Into<SharedString>) -> Div {

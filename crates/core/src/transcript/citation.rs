@@ -17,9 +17,10 @@ pub fn parse(target: &str) -> Option<Duration> {
     (seconds < 60).then(|| Duration::from_secs(hours * 3600 + minutes * 60 + seconds))
 }
 
-/// `position` to the nearest second, in the form [`parse`] reads.
+/// The second that `position` lies in, in the form [`parse`] reads. AI notes round down as
+/// well, so a line and what cites it show the same time.
 pub fn render(position: Duration) -> String {
-    let total = (position + Duration::from_millis(500)).as_secs();
+    let total = position.as_secs();
     let (hours, minutes, seconds) = (total / 3600, total / 60 % 60, total % 60);
     if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
 }
@@ -53,6 +54,6 @@ mod tests {
             let position = Duration::from_secs(seconds);
             assert_eq!(parse(&render(position)), Some(position));
         }
-        assert_eq!(render(Duration::from_millis(59_500)), "1:00");
+        assert_eq!(render(Duration::from_millis(59_900)), "0:59");
     }
 }

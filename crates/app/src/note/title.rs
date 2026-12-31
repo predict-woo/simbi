@@ -1,16 +1,21 @@
 //! The note's title, which is the name of its folder.
 
-use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
+use gpui_kit::component::input::{Escape, InputEvent, Textarea, TextareaState};
+use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, rems,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, relative,
 };
 
-/// The title as a line of text the user can change. It takes effect once they leave it.
+/// How far a long title grows before it scrolls.
+const MAX_LINES: usize = 4;
+
+/// The title as text the user can change, on as many lines as it needs. It takes effect once
+/// they leave it.
 pub struct TitleField {
     /// The title the note has.
     title: SharedString,
-    input: Entity<InputState>,
+    input: Entity<TextareaState>,
     _subscription: Subscription,
 }
 
@@ -25,7 +30,13 @@ impl EventEmitter<TitleEvent> for TitleField {}
 
 impl TitleField {
     pub fn new(title: SharedString, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Title").default_value(title.clone()));
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, MAX_LINES)
+                .submit_on_enter(true)
+                .placeholder("Title")
+                .default_value(title.clone())
+        });
         let subscription = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
             InputEvent::PressEnter { .. } => {
                 this.commit(window, cx);
@@ -55,7 +66,7 @@ impl TitleField {
     }
 
     fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let entered = self.input.read(cx).value();
+        let entered = single_line(&self.input.read(cx).value());
         // It shows the note's real title until that has changed, which can fail.
         self.reset(window, cx);
         if entered != self.title {
@@ -70,21 +81,29 @@ impl TitleField {
 
 impl Render for TitleField {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The field keeps a distance between its edge and its text, which has to line up with
+        // everything below.
+        let inset = Size::XSmall;
         div()
-            .w_full()
+            .mx(-inset.input_px())
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
                 this.reset(window, cx);
                 cx.emit(TitleEvent::Left);
             }))
             .child(
-                Input::new(&self.input)
+                Textarea::new(&self.input)
                     .appearance(false)
                     .aria_label("Title")
-                    .px_0()
-                    .h(rems(2.5))
+                    .with_size(inset)
+                    .p_0()
                     .text_3xl()
-                    .line_height(rems(2.25))
+                    .line_height(relative(1.2))
                     .font_weight(FontWeight::BOLD),
             )
     }
+}
+
+/// A title is the name of a folder, so line breaks that were typed or pasted become spaces.
+fn single_line(text: &str) -> SharedString {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").into()
 }
