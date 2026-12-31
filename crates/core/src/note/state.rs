@@ -176,7 +176,7 @@ impl NoteState {
     /// Like [`NoteState::load`], but an unreadable file counts as no state too.
     pub fn current(note: &NoteFolder) -> Self {
         Self::load(note).unwrap_or_else(|error| {
-            tracing::warn!(target: "files", "starting over with an unreadable note state: {error}");
+            tracing::warn!("starting over with an unreadable note state: {error}");
             Self::default()
         })
     }

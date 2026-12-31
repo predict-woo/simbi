@@ -1,11 +1,11 @@
 //! The app's log: a file to send along with a bug report, and the unified log for
 //! Console and `log stream`.
 //!
-//! Anything in Simbi logs with the `tracing` macros and one of the targets `app`,
-//! `recording`, `codex`, `files` and `ui`. Everything else is left out, so that
-//! dependencies don't write to a file users pass on. Tests log nowhere unless they
-//! install something: only the app calls [`init`].
+//! Anything in Simbi logs with the `tracing` macros, and the crate it is in names the
+//! category. Dependencies are left out, so that they don't write to a file users pass on.
+//! Tests log nowhere unless they install something: only the app calls [`init`].
 
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -21,7 +21,6 @@ use tracing_subscriber::{Layer, Registry};
 
 use crate::home::user_folder;
 
-const TARGETS: [&str; 5] = ["app", "recording", "codex", "files", "ui"];
 const SUBSYSTEM: &str = "app.getsimbi.mac";
 const MAX_BYTES: u64 = 2_000_000;
 
@@ -33,12 +32,16 @@ pub fn default_file() -> PathBuf {
 /// Sends every message from here on to `file` and to the unified log. Call it once,
 /// at launch.
 pub fn init(file: &Path) {
-    let layers = Registry::default().with(FileLog::new(file, MAX_BYTES)).with(UnifiedLog::new());
+    let layers = Registry::default().with(FileLog::new(file, MAX_BYTES)).with(UnifiedLog::default());
     tracing::subscriber::set_global_default(layers).expect("logging starts once");
 }
 
-fn is_ours(metadata: &Metadata<'_>) -> bool {
-    TARGETS.contains(&metadata.target()) && *metadata.level() <= Level::DEBUG
+/// The part of Simbi a message is from: `recording` for the crate `simbi-recording`, `app` for
+/// `simbi` itself. `None` for a message that is not to be logged.
+fn category<'a>(metadata: &Metadata<'a>) -> Option<&'a str> {
+    let krate = metadata.target().split("::").next()?;
+    let category = if krate == "simbi" { "app" } else { krate.strip_prefix("simbi_")? };
+    (*metadata.level() <= Level::DEBUG).then_some(category)
 }
 
 /// The message, followed by any fields as `key=value`.
@@ -62,11 +65,8 @@ impl FileLog {
 impl<S: Subscriber> Layer<S> for FileLog {
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
         let metadata = event.metadata();
-        if !is_ours(metadata) {
-            return;
-        }
-        let (level, target) = (metadata.level(), metadata.target());
-        let line = format!("{:.3} {level} [{target}] {}\n", Timestamp::now(), message(event));
+        let Some(category) = category(metadata) else { return };
+        let line = format!("{:.3} {} [{category}] {}\n", Timestamp::now(), metadata.level(), message(event));
         // A failing disk is nothing the log could report to itself.
         _ = self.0.lock().unwrap_or_else(PoisonError::into_inner).append(&line);
     }
@@ -104,27 +104,22 @@ impl RotatingFile {
     }
 }
 
-/// One log per target, which Console shows as the category.
-struct UnifiedLog([(&'static str, OsLog); TARGETS.len()]);
-
-impl UnifiedLog {
-    fn new() -> Self {
-        Self(TARGETS.map(|target| (target, OsLog::new(SUBSYSTEM, target))))
-    }
-}
+/// One log per category, made for its first message.
+#[derive(Default)]
+struct UnifiedLog(Mutex<BTreeMap<String, OsLog>>);
 
 impl<S: Subscriber> Layer<S> for UnifiedLog {
     fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
         let metadata = event.metadata();
-        let log = self.0.iter().find(|(target, _)| *target == metadata.target());
-        if let Some((_, log)) = log.filter(|_| is_ours(metadata)) {
-            let level = match *metadata.level() {
-                Level::ERROR | Level::WARN => oslog::Level::Error,
-                Level::INFO => oslog::Level::Info,
-                Level::DEBUG | Level::TRACE => oslog::Level::Debug,
-            };
-            log.with_level(level, &message(event));
-        }
+        let Some(category) = category(metadata) else { return };
+        let level = match *metadata.level() {
+            Level::ERROR | Level::WARN => oslog::Level::Error,
+            Level::INFO => oslog::Level::Info,
+            Level::DEBUG | Level::TRACE => oslog::Level::Debug,
+        };
+        let mut logs = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let log = logs.entry(category.to_owned()).or_insert_with(|| OsLog::new(SUBSYSTEM, category));
+        log.with_level(level, &message(event));
     }
 }
 
@@ -150,9 +145,10 @@ mod tests {
     }
 
     #[test]
-    fn a_line_has_time_level_target_and_message() {
+    fn a_line_has_time_level_category_and_message() {
         let before = Timestamp::now();
-        let folder = logged("Simbi.log", MAX_BYTES, || tracing::error!(target: "recording", "saving failed"));
+        let folder =
+            logged("Simbi.log", MAX_BYTES, || tracing::error!(target: "simbi_recording::cut", "saving failed"));
         let log = read(&folder, "Simbi.log");
         let (time, rest) = log.split_once(' ').unwrap();
         assert_eq!(rest, "ERROR [recording] saving failed\n");
@@ -164,23 +160,23 @@ mod tests {
     #[test]
     fn fields_follow_the_message() {
         let folder = logged("Simbi.log", MAX_BYTES, || {
-            tracing::warn!(target: "files", cue = 7, error = %"disk full", "saving failed");
+            tracing::warn!(target: "simbi_core", cue = 7, error = %"disk full", "saving failed");
         });
-        assert!(read(&folder, "Simbi.log").ends_with("WARN [files] saving failed cue=7 error=disk full\n"));
+        assert!(read(&folder, "Simbi.log").ends_with("WARN [core] saving failed cue=7 error=disk full\n"));
     }
 
     #[test]
     fn a_new_launch_goes_on_in_the_same_file() {
-        let folder = logged("Simbi.log", MAX_BYTES, || tracing::info!(target: "app", "first launch"));
-        log_to(&folder.path().join("Simbi.log"), MAX_BYTES, || tracing::info!(target: "app", "second launch"));
+        let folder = logged("Simbi.log", MAX_BYTES, || tracing::info!(target: "simbi", "first launch"));
+        log_to(&folder.path().join("Simbi.log"), MAX_BYTES, || tracing::info!(target: "simbi", "second launch"));
         let log = read(&folder, "Simbi.log");
         assert!(log.contains("first launch") && log.contains("second launch"));
     }
 
     #[test]
     fn missing_folders_are_created() {
-        let folder = logged("nested/deeper/Simbi.log", MAX_BYTES, || tracing::warn!(target: "files", "hello"));
-        assert!(read(&folder, "nested/deeper/Simbi.log").contains("WARN [files] hello"));
+        let folder = logged("nested/deeper/Simbi.log", MAX_BYTES, || tracing::warn!(target: "simbi_core", "hello"));
+        assert!(read(&folder, "nested/deeper/Simbi.log").contains("WARN [core] hello"));
     }
 
     #[test]
@@ -188,7 +184,7 @@ mod tests {
         // Lines of about 65 bytes and room for 400: it fills up exactly once.
         let folder = logged("Simbi.log", 400, || {
             for n in 1..=10 {
-                tracing::info!(target: "app", "line {n} padded to some length");
+                tracing::info!(target: "simbi", "line {n} padded to some length");
             }
         });
         let (old, current) = (read(&folder, "Simbi.log.1"), read(&folder, "Simbi.log"));
@@ -202,7 +198,7 @@ mod tests {
     fn only_one_full_log_is_kept() {
         let folder = logged("Simbi.log", 120, || {
             for n in 1..=30 {
-                tracing::info!(target: "app", "message number {n}");
+                tracing::info!(target: "simbi", "message number {n}");
             }
         });
         assert!(!read(&folder, "Simbi.log.1").contains("message number 1\n"));
@@ -213,13 +209,13 @@ mod tests {
     }
 
     #[test]
-    fn only_simbis_own_targets_are_logged() {
+    fn only_simbis_own_crates_are_logged() {
         let folder = logged("Simbi.log", MAX_BYTES, || {
-            tracing::error!(target: "recording", "cut failed");
-            tracing::warn!(target: "codex", "thread naming failed");
+            tracing::error!(target: "simbi_recording", "cut failed");
+            tracing::warn!(target: "simbi_codex::thread", "thread naming failed");
             tracing::error!(target: "hyper::client", "Authorization: secret");
-            tracing::error!(target: "codex::http", "also not ours");
-            tracing::trace!(target: "ui", "too much detail");
+            tracing::error!(target: "simbiosis", "also not ours");
+            tracing::trace!(target: "simbi", "too much detail");
         });
         let log = read(&folder, "Simbi.log");
         assert!(log.contains("ERROR [recording] cut failed"));

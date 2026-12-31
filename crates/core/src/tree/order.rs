@@ -75,7 +75,7 @@ impl SidebarOrder {
             serde_json::to_vec(&self.names).map_err(io::Error::from).and_then(|json| write_atomically(&self.path, json))
         };
         if let Err(error) = saved {
-            tracing::error!(target: "files", "saving the sidebar order {} failed: {error}", self.path.display());
+            tracing::error!("saving the sidebar order {} failed: {error}", self.path.display());
         }
     }
 }
