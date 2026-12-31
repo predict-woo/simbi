@@ -24,6 +24,8 @@ pub(crate) struct Listener {
     /// Answers for the frames from `next_frame` on.
     rows: VecDeque<Probabilities>,
     next_frame: usize,
+    /// The speaker heard in the newest frame.
+    newest_speaker: Option<usize>,
 }
 
 impl Listener {
@@ -35,6 +37,7 @@ impl Listener {
             verdicts: Vec::new(),
             rows: VecDeque::new(),
             next_frame: 0,
+            newest_speaker: None,
         }
     }
 
@@ -45,7 +48,7 @@ impl Listener {
 
     /// The speaker heard in the newest frame, even if it isn't released yet.
     pub fn newest_speaker(&self) -> Option<usize> {
-        Frame { voice: true, speakers: *self.rows.back()? }.dominant()
+        self.newest_speaker
     }
 
     /// Takes the next samples and returns the frames that both models have answered for.
@@ -86,10 +89,16 @@ impl Listener {
     fn ask_speakers(&mut self, ask: impl FnOnce(&mut dyn SpeakerDetector) -> Result<Vec<Probabilities>, ModelError>) {
         let Some(speakers) = &mut self.speakers else { return };
         match ask(speakers.as_mut()) {
-            Ok(rows) => self.rows.extend(rows),
+            Ok(rows) => {
+                if let Some(speakers) = rows.last() {
+                    self.newest_speaker = Frame { voice: true, speakers: *speakers }.dominant();
+                }
+                self.rows.extend(rows);
+            }
             Err(error) => {
                 tracing::error!("telling speakers apart failed, no more speaker changes: {error}");
                 self.speakers = None;
+                self.newest_speaker = None;
             }
         }
     }
@@ -153,6 +162,16 @@ mod tests {
         assert_eq!(listener.push(&vec![0.0; 9 * FRAME_SAMPLES]).len(), 6);
         assert_eq!(listener.progress(), (2, 9));
         assert_eq!(listener.push(&vec![0.0; FRAME_SAMPLES]).len(), 3);
+    }
+
+    #[test]
+    fn the_newest_speaker_is_known_whether_or_not_the_frame_is_out() {
+        let mut listener = Listener::new(Script::new(|frame| (frame < 18).then_some(1), |_| true).detectors());
+        assert_eq!(listener.newest_speaker(), None);
+        for (frames, speaker) in [(9, Some(1)), (3, Some(1)), (6, Some(1)), (9, None)] {
+            listener.push(&vec![0.0; frames * FRAME_SAMPLES]);
+            assert_eq!(listener.newest_speaker(), speaker);
+        }
     }
 
     #[test]

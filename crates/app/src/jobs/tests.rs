@@ -119,11 +119,12 @@ fn a_recording_becomes_a_transcript_and_then_ai_notes(cx: &mut TestAppContext) {
     let is_saving = |cx: &mut TestAppContext| app.simbi.jobs.read_with(cx, |jobs, cx| jobs.is_saving_sound(cx));
 
     recorder.update(cx, Recorder::start);
-    app.wait(Duration::from_secs(8), cx);
-    recorder.read_with(cx, |recorder, _| {
-        assert!(matches!(recorder.state(), RecorderState::Recording(_)));
-        assert!(recorder.status().is_some());
-    });
+    let speaker = |cx: &mut TestAppContext| recorder.read_with(cx, |recorder, _| recorder.status().unwrap().speaker);
+    app.wait(Duration::from_secs(3), cx);
+    assert!(recorder.read_with(cx, |recorder, _| matches!(recorder.state(), RecorderState::Recording(_))));
+    assert_eq!(speaker(cx), Some(0));
+    app.wait(Duration::from_secs(5), cx);
+    assert_eq!(speaker(cx), None);
     assert!(is_saving(cx), "the app may not be updated now");
     assert!(jobs.read_with(cx, |jobs, cx| jobs.reason_to_stay(cx)).is_some());
 
