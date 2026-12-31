@@ -12,6 +12,7 @@ mod tests;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
+use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::Installation;
@@ -26,6 +27,7 @@ use supervisor::Supervisor;
 #[derive(Clone, Debug)]
 pub struct AppServer {
     commands: mpsc::UnboundedSender<Command>,
+    runtime: Handle,
 }
 
 /// Why Codex didn't do what it was asked.
@@ -46,6 +48,13 @@ pub enum AppServerError {
     TimedOut { method: &'static str },
     #[error("Codex gave an unexpected answer to {method}")]
     UnexpectedAnswer { method: &'static str },
+}
+
+impl AppServerError {
+    /// Whether Codex may be doing what it was asked all the same.
+    pub(crate) fn is_undecided(&self) -> bool {
+        matches!(self, Self::TimedOut { .. } | Self::UnexpectedAnswer { .. })
+    }
 }
 
 /// Keeps a one-off thread from being archived while a job works in it or a viewer
@@ -92,10 +101,15 @@ impl AppServer {
         server
     }
 
-    /// A handle, and what it asks for.
+    /// A handle, and what it asks for. Has to be called on a tokio runtime.
     pub(crate) fn unconnected() -> (Self, mpsc::UnboundedReceiver<Command>) {
         let (commands, receiver) = mpsc::unbounded_channel();
-        (Self { commands }, receiver)
+        (Self { commands, runtime: Handle::current() }, receiver)
+    }
+
+    /// For what has to be finished after its owner is gone, on whatever thread that was.
+    pub(crate) fn runtime(&self) -> &Handle {
+        &self.runtime
     }
 
     /// Everything that happens from now on, in the order it happens. It doesn't start

@@ -10,14 +10,14 @@ use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep_until, timeout};
 use tokio::{select, task};
 use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async_with_config};
 
 use super::message::Message;
-use super::process::ServerProcess;
+use super::process::{STARTUP_LIMIT, ServerProcess};
 use super::{AppServerError, Request, ServerEvent, decode, orphans};
 use crate::Installation;
 
@@ -63,8 +63,9 @@ impl Connection {
 
         // Resuming a long thread sends messages of several megabytes.
         let config = WebSocketConfig::default().max_message_size(None).max_frame_size(None);
-        let (socket, _) = connect_async_with_config(&address, Some(config), true)
+        let (socket, _) = timeout(STARTUP_LIMIT, connect_async_with_config(&address, Some(config), true))
             .await
+            .map_err(|_| AppServerError::NotStarted("it doesn't answer".into()))?
             .map_err(|error| AppServerError::NotStarted(error.to_string()))?;
         let (sink, incoming) = socket.split();
         let (outgoing, queue) = mpsc::unbounded_channel();

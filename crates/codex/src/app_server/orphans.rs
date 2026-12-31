@@ -8,10 +8,12 @@
 use std::path::PathBuf;
 use std::process::{self, Command, Stdio};
 use std::sync::OnceLock;
+use std::thread;
+use std::time::{Duration, Instant};
 
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::process::{Pid, Signal, WaitOptions, kill_process, test_kill_process, waitpid};
 
-use super::process::ARGUMENTS;
+use super::process::{ARGUMENTS, GRACE};
 use crate::Installation;
 
 /// The parent of every process whose own parent has ended.
@@ -51,9 +53,33 @@ fn end_servers(installation: &Installation, parents: &[u32]) {
             return;
         }
     };
-    for server in servers(&listing, &installation.binary_places(), parents) {
-        // It may have ended by itself in the meantime.
-        _ = kill_process(server, Signal::TERM);
+    end(servers(&listing, &installation.binary_places(), parents), GRACE);
+}
+
+/// Asks the servers to end, and kills those that don't. They may be ending by themselves
+/// meanwhile, so a signal that doesn't arrive is fine.
+fn end(mut servers: Vec<Pid>, grace: Duration) {
+    for server in &servers {
+        _ = kill_process(*server, Signal::TERM);
+    }
+    let deadline = Instant::now() + grace;
+    loop {
+        servers.retain(|server| is_running(*server));
+        if servers.is_empty() || Instant::now() >= deadline {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    for server in servers {
+        _ = kill_process(server, Signal::KILL);
+    }
+}
+
+fn is_running(server: Pid) -> bool {
+    match waitpid(Some(server), WaitOptions::NOHANG) {
+        // One of our own that has ended is still listed until someone asks how it went.
+        Ok(status) => status.is_none(),
+        Err(_) => test_kill_process(server).is_ok(),
     }
 }
 
@@ -73,6 +99,9 @@ fn servers(listing: &str, binaries: &[PathBuf], parents: &[u32]) -> Vec<Pid> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::process::ExitStatusExt;
+
     use super::*;
 
     const APP: &str = "/Applications/ChatGPT.app";
@@ -96,6 +125,23 @@ mod tests {
         );
         assert_eq!(servers_in(&listing, &[LAUNCHD]), [3430, 94461]);
         assert_eq!(servers_in(&listing, &[LAUNCHD, 28245]), [3430, 29313, 94461], "at exit, its own as well");
+    }
+
+    #[test]
+    fn servers_end_by_themselves_or_are_killed() {
+        for (trap, signal) in [("", Signal::TERM), ("trap '' TERM;", Signal::KILL)] {
+            let script = format!("{trap} echo ready; exec sleep 60");
+            let mut server = Command::new("/bin/sh").args(["-c", &script]).stdout(Stdio::piped()).spawn().unwrap();
+            BufReader::new(server.stdout.take().unwrap()).read_line(&mut String::new()).unwrap();
+            let id = Pid::from_raw(server.id().cast_signed()).unwrap();
+            let status = thread::spawn(move || server.wait().unwrap());
+            end(vec![id], Duration::from_millis(100));
+            // Whoever asks first hears how it ended. The other only hears that it did.
+            if let Ok(status) = status.join() {
+                assert_eq!(status.signal(), Some(signal.as_raw()));
+            }
+            assert!(!is_running(id));
+        }
     }
 
     #[test]

@@ -162,13 +162,13 @@ impl Review {
             format!("Cues {first}..{last} are new: review and fix.")
         };
         let before = match self.start_pass(thread, &prompt).await {
-            Ok(before) => before,
-            Err(error) => {
-                // As after a restart of the server.
+            // As after a restart of the server.
+            Err(FixerError::Job(JobError::Server(error))) if !error.is_undecided() => {
                 tracing::info!("the transcript fixer's thread has to be loaded again: {error}");
                 self.fixer.server.resume_thread(thread).await?;
                 self.start_pass(thread, &prompt).await?
             }
+            started => started?,
         };
         self.end_pass(before).await
     }

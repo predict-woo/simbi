@@ -3,6 +3,7 @@
 //!
 //! Simbi's threads never ask for approval, because nobody would be there to give it.
 
+use std::mem;
 use std::path::Path;
 use std::time::Duration;
 
@@ -12,7 +13,7 @@ use simbi_core::ModelChoice;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
-use crate::app_server::{AppServer, AppServerError, ServerEvent};
+use crate::app_server::{AppServer, AppServerError, ServerEvent, ThreadHold};
 use crate::jobs::JobError;
 
 /// How long a turn that was just asked for can take to show up.
@@ -70,7 +71,7 @@ impl AppServer {
     }
 }
 
-/// A turn in one of Simbi's threads.
+/// A turn in one of Simbi's threads. Codex stops working on it when this is dropped.
 #[derive(Debug)]
 pub struct Turn {
     server: AppServer,
@@ -80,6 +81,10 @@ pub struct Turn {
     events: mpsc::UnboundedReceiver<ServerEvent>,
     /// The last thing the agent said.
     reply: Option<String>,
+    /// From when it is asked for until it is over.
+    is_running: bool,
+    /// Keeps a one-off thread from being archived before the turn is over.
+    hold: Option<ThreadHold>,
 }
 
 #[derive(Serialize)]
@@ -142,7 +147,21 @@ impl Turn {
     pub fn new(server: &AppServer, thread: &str) -> Self {
         // Listening starts before the turn does, because a turn can be over before the
         // answer to its request arrives.
-        Self { server: server.clone(), thread: thread.to_owned(), id: None, events: server.events(), reply: None }
+        Self {
+            server: server.clone(),
+            thread: thread.to_owned(),
+            id: None,
+            events: server.events(),
+            reply: None,
+            is_running: false,
+            hold: None,
+        }
+    }
+
+    /// Lets go of the thread once the turn is over.
+    pub fn holding(mut self, hold: ThreadHold) -> Self {
+        self.hold = Some(hold);
+        self
     }
 
     pub async fn start(&mut self, text: &str, access: Access<'_>, model: &ModelChoice) -> Result<(), AppServerError> {
@@ -152,14 +171,23 @@ impl Turn {
         }
 
         let params = json!(TurnParams::new(&self.thread, text, access, model));
-        let Answer { turn } = self.server.request("turn/start", params).await?;
+        self.is_running = true;
+        let answer = self.server.request("turn/start", params).await;
+        self.is_running = answer.as_ref().map_or_else(AppServerError::is_undecided, |_| true);
+        let Answer { turn } = answer?;
         self.id = Some(turn.id);
         Ok(())
     }
 
-    /// Waits for the turn's end and returns the agent's reply, if it gave one.
+    /// Waits for the turn's end and returns the agent's reply, if it gave one. A turn that
+    /// takes longer than `limit` is stopped.
     pub async fn end(&mut self, limit: Duration) -> Result<Option<String>, JobError> {
-        timeout(limit, self.ended()).await.map_err(|_| JobError::TimedOut)??;
+        let Ok(ended) = timeout(limit, self.ended()).await else {
+            self.stop().await;
+            return Err(JobError::TimedOut);
+        };
+        self.is_running = false;
+        ended?;
         Ok(self.reply.take())
     }
 
@@ -183,6 +211,11 @@ impl Turn {
     /// Stops the turn, even when it was asked for but Codex didn't answer yet. Returns
     /// once it has stopped.
     pub async fn interrupt(mut self) {
+        self.stop().await;
+    }
+
+    async fn stop(&mut self) {
+        self.is_running = false;
         let id = match self.id.take() {
             Some(id) => id,
             None => match timeout(START_LIMIT, self.started()).await {
@@ -205,6 +238,24 @@ impl Turn {
                 _ => {}
             }
         }
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        if !self.is_running {
+            return;
+        }
+        let abandoned = Self {
+            server: self.server.clone(),
+            thread: mem::take(&mut self.thread),
+            id: self.id.take(),
+            events: mem::replace(&mut self.events, mpsc::unbounded_channel().1),
+            reply: None,
+            is_running: false,
+            hold: self.hold.take(),
+        };
+        self.server.runtime().spawn(abandoned.interrupt());
     }
 }
 

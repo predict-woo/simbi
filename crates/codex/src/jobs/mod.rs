@@ -79,9 +79,8 @@ impl Jobs {
     async fn run(&self, job: OneOff<'_>, on_start: impl FnOnce(&str)) -> Result<Option<String>, JobError> {
         let thread = self.server.start_thread(job.folder, job.access, &job.name).await?;
         // Archives the thread however this ends.
-        let _hold = self.server.hold(&thread);
+        let mut turn = Turn::new(&self.server, &thread).holding(self.server.hold(&thread));
         on_start(&thread);
-        let mut turn = Turn::new(&self.server, &thread);
         let model = &Settings::current(&self.home).models[job.role];
         turn.start(job.instructions, job.access, model).await?;
         let reply = turn.end(job.limit).await?;
@@ -188,6 +187,39 @@ mod tests {
     async fn a_turn_that_hangs_times_out() {
         let fixture = Fixture::new();
         assert!(matches!(fixture.run().await, Err(JobError::TimedOut)));
+        assert_eq!(fixture.server.requests("turn/interrupt").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_job_stops_its_turn_before_it_gives_the_thread_back() {
+        for unanswered in ["turn/start", "turn/interrupt"] {
+            let fixture = Fixture::new();
+            fixture.server.stall(unanswered);
+            tokio::select! {
+                _ = fixture.run() => panic!("the turn never ends"),
+                () = fixture.server.asked("turn/start", 1) => {}
+            }
+            fixture.server.asked("turn/interrupt", 1).await;
+            let stopped = serde_json::json!({"threadId": "thread-1", "turnId": "turn-1"});
+            assert_eq!(fixture.server.requests("turn/interrupt"), [stopped]);
+            if unanswered == "turn/interrupt" {
+                tokio::task::yield_now().await;
+                assert!(fixture.server.released().is_empty());
+            } else {
+                fixture.server.until(|server| server.released() == ["thread-1"]).await;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_turn_that_is_over_is_not_stopped() {
+        let fixture = Fixture::new();
+        fixture.server.end_next_turn(None);
+        fixture.run().await.unwrap();
+        fixture.server.refuse("turn/start", 1);
+        fixture.run().await.unwrap_err();
+        fixture.server.until(|server| server.released().len() == 2).await;
+        assert!(fixture.server.requests("turn/interrupt").is_empty());
     }
 
     #[tokio::test]
