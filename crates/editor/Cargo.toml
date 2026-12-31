@@ -1,0 +1,26 @@
+[package]
+name = "simbi-editor"
+description = "A block editor for Markdown files, on gpui and quiet.md's document engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fdl_core.workspace = true
+gpui-kit.workspace = true
+syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }
+tracing.workspace = true
+two-face = { version = "0.4", default-features = false, features = ["syntect-fancy"] }
+unicode-linebreak = "0.1"
+unicode-segmentation = "1.13"
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+[features]
+# Lets a script click, type and take screenshots in the example.
+driver = ["gpui-kit/driver"]

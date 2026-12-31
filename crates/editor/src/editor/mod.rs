@@ -1,0 +1,272 @@
+//! The editor view: a document, a caret in it, and what is drawn of both.
+
+mod blink;
+mod blocks;
+mod clipboard;
+mod code;
+mod commands;
+mod image;
+mod insert_menu;
+mod links;
+mod movement;
+mod pointer;
+mod popup;
+mod render;
+mod table;
+mod toolbar;
+mod typing;
+
+use std::{collections::HashMap, ops::Range, path::PathBuf, rc::Rc};
+
+use fdl_core::{
+    editor::core::{Core, Pos, Selection, TITLE, Unit},
+    model::{BlockId, Document},
+};
+use gpui_kit::*;
+
+use crate::{
+    outline::{self, Line},
+    source::Source,
+    text::{CaretStop, LayoutCache},
+};
+pub(crate) use movement::{Direction, Motion};
+
+use blink::Blink;
+use code::HighlightCache;
+use insert_menu::InsertMenu;
+use links::LinkForm;
+use pointer::Drag;
+
+/// How far past the visible part lines are laid out, so that the caret always
+/// has a neighbor to move to.
+const OVERDRAW: Pixels = px(600.);
+
+/// What an editor is for.
+pub struct EditorOptions {
+    /// The folder of the file, which relative image paths start from.
+    pub folder: PathBuf,
+    /// Shown while there is no text.
+    pub placeholder: SharedString,
+    /// Which `[[targets]]` lead somewhere. The others are drawn as plain text.
+    pub is_known_target: fn(&str) -> bool,
+    /// Draw `{{ names }}` as variables, for the files that instruct an agent.
+    pub has_variables: bool,
+}
+
+impl Default for EditorOptions {
+    fn default() -> Self {
+        Self {
+            folder: PathBuf::new(),
+            placeholder: "Write your note…".into(),
+            is_known_target: |_| false,
+            has_variables: false,
+        }
+    }
+}
+
+/// What an editor tells its owner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EditorEvent {
+    /// The person changed the text. [`Editor::markdown`] has it.
+    Changed,
+    /// The person clicked a `[[target]]`.
+    TargetClicked(SharedString),
+}
+
+/// A Markdown file being edited.
+pub struct Editor {
+    core: Core,
+    source: Source,
+    options: EditorOptions,
+    read_only: bool,
+    focus: FocusHandle,
+
+    lines: Rc<[Line]>,
+    list: ListState,
+    layouts: LayoutCache,
+    /// Where blocks without text were last drawn.
+    block_bounds: Rc<std::cell::RefCell<HashMap<BlockId, Bounds<Pixels>>>>,
+    highlights: HighlightCache,
+
+    /// The caret is at the end of a wrapped row, not at the start of the next.
+    caret_at_row_end: bool,
+    /// The x that moving up and down keeps to.
+    goal_x: Option<Pixels>,
+    /// Text an input method has not committed yet.
+    composing: Option<(BlockId, Range<usize>)>,
+    /// Bring the caret into view once it has been laid out.
+    reveal_caret: bool,
+    blink: Entity<Blink>,
+    drag: Option<Drag>,
+    insert_menu: Option<InsertMenu>,
+    link_form: Option<LinkForm>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<EditorEvent> for Editor {}
+
+impl Focusable for Editor {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Editor {
+    pub fn new(markdown: &str, options: EditorOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut source = Source::new(options.folder.clone(), options.has_variables);
+        let core = body_core(source.read(markdown));
+        let lines: Rc<[Line]> = outline::lines(&core.doc).into();
+        let focus = cx.focus_handle();
+        let blink = cx.new(|_| Blink::default());
+        let subscriptions = vec![
+            cx.observe(&blink, |_, _, cx| cx.notify()),
+            cx.on_focus(&focus, window, |this, _, cx| this.blink.update(cx, Blink::start)),
+            cx.on_blur(&focus, window, Self::on_blur),
+        ];
+        Self {
+            core,
+            source,
+            options,
+            read_only: false,
+            focus,
+            list: ListState::new(lines.len(), ListAlignment::Top, OVERDRAW),
+            lines,
+            layouts: LayoutCache::default(),
+            block_bounds: Rc::default(),
+            highlights: HighlightCache::default(),
+            caret_at_row_end: false,
+            goal_x: None,
+            composing: None,
+            reveal_caret: false,
+            blink,
+            drag: None,
+            insert_menu: None,
+            link_form: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// The document as Markdown. Blocks nobody touched are written as they
+    /// were read.
+    pub fn markdown(&mut self) -> &str {
+        self.source.write(&self.core.doc)
+    }
+
+    /// Takes in text the file got from somewhere else. The caret stays with
+    /// the text it was in, and undo brings the old text back.
+    pub fn set_markdown(&mut self, markdown: &str, cx: &mut Context<Self>) {
+        if markdown == self.source.text() {
+            return;
+        }
+        self.core.take_revision(self.source.read(markdown));
+        self.composing = None;
+        self.insert_menu = None;
+        self.keep_caret_in_body();
+        self.sync_lines();
+        cx.notify();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        matches!(&*self.lines, [line] if line.role == outline::Role::Paragraph && self.core.len_of(line.id) == 0)
+    }
+
+    /// Whether the text can only be read and copied.
+    pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
+        if self.read_only != read_only {
+            self.read_only = read_only;
+            self.insert_menu = None;
+            self.link_form = None;
+            cx.notify();
+        }
+    }
+
+    /// Changes the document. Everything that changes it on the person's behalf
+    /// goes through here.
+    fn edit(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Core)) {
+        if self.read_only {
+            return;
+        }
+        let before = self.core.generation;
+        change(&mut self.core);
+        self.caret_moved(cx);
+        if self.core.generation != before {
+            self.sync_lines();
+            cx.emit(EditorEvent::Changed);
+        }
+    }
+
+    /// Follows up on the caret being somewhere else.
+    fn caret_moved(&mut self, cx: &mut Context<Self>) {
+        self.keep_caret_in_body();
+        self.caret_at_row_end = false;
+        self.goal_x = None;
+        self.composing = None;
+        self.reveal_caret = true;
+        self.blink.update(cx, Blink::restart);
+        cx.notify();
+    }
+
+    fn on_blur(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.blink.update(cx, Blink::stop);
+        self.insert_menu = None;
+        self.composing = None;
+        cx.notify();
+    }
+
+    /// The engine has a title above the body, where a note has nothing.
+    fn keep_caret_in_body(&mut self) {
+        let Selection { anchor, head } = self.core.sel;
+        if anchor.block != TITLE && head.block != TITLE {
+            return;
+        }
+        let Some(first) = self.core.units().into_iter().find(|unit| unit.id != TITLE) else { return };
+        let start = Pos::new(first.id, 0);
+        let in_body = |pos: Pos| if pos.block == TITLE { start } else { pos };
+        self.core.sel = Selection { anchor: in_body(anchor), head: in_body(head) };
+    }
+
+    /// Brings the drawn lines in step with the document.
+    fn sync_lines(&mut self) {
+        let lines = outline::lines(&self.core.doc);
+        let (old, new) = outline::difference(&self.lines, &lines);
+        if !(old.is_empty() && new.is_empty()) {
+            self.list.splice(old, new.len());
+        }
+        self.lines = lines.into();
+    }
+
+    /// Everything the caret can stop at, without the title.
+    fn units(&self) -> Vec<Unit> {
+        self.core.units().into_iter().filter(|unit| unit.id != TITLE).collect()
+    }
+
+    fn caret_stop(&self) -> CaretStop {
+        CaretStop { offset: self.core.sel.head.offset, at_row_end: self.caret_at_row_end }
+    }
+
+    fn text_of(&self, block: BlockId) -> &str {
+        self.core.text_of(block).map_or("", |text| &text.text)
+    }
+
+    /// Where the caret was last drawn.
+    fn caret_bounds(&self) -> Option<Bounds<Pixels>> {
+        let block = self.core.sel.head.block;
+        if let Some(layout) = self.layouts.borrow().get(&block) {
+            return Some(layout.caret_bounds(self.caret_stop()));
+        }
+        self.block_bounds.borrow().get(&block).copied()
+    }
+
+    /// The line that draws a block, which for a table's cell is the table.
+    fn line_of(&self, block: BlockId) -> Option<usize> {
+        let drawn_by = self.core.cell_of(block).map_or(block, |(table, _, _)| table);
+        self.lines.iter().position(|line| line.id == drawn_by)
+    }
+}
+
+/// An editing core for a body without a title, its caret at the start.
+fn body_core(document: Document) -> Core {
+    let mut core = Core::new(document);
+    core.markdown = true;
+    core
+}
