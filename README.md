@@ -29,7 +29,7 @@ audio, identifies speakers locally, and builds a live transcript. When the
 recording ends, it turns the conversation into editable AI Notes with citations
 that jump back to the original audio.
 
-It pairs a native, local audio engine with the ChatGPT app you already use.
+It pairs a local audio engine with the ChatGPT app you already use.
 Speaker detection happens on your Mac. Transcription, transcript cleanup,
 summaries, file conversion, and chat run through your own ChatGPT account. No
 separate Simbi account or API key is needed.
@@ -45,7 +45,7 @@ separate Simbi account or API key is needed.
   diarization divide the conversation into clean per-speaker segments before
   transcription.
 - **AI Notes grounded in the recording.** Summaries include clickable timestamp
-  citations. Select one to hear the source moment and verify what was said.
+  citations. Select one to see what was said, and play it to hear it.
 - **Context, not copy and paste.** Add PDFs, slide decks, documents, or
   spreadsheets. Simbi preserves the originals and creates Markdown context for
   transcript cleanup, summaries, and chat.
@@ -67,11 +67,16 @@ a plain folder.
 - [Ghostty](https://github.com/ghostty-org/ghostty) for the embedded terminal
 - [Nemotron-3-Diarization on CoreML](https://github.com/predict-woo/nemotron-diarization-coreml)
   for speaker diarization on the Neural Engine
-- [FluidAudio](https://github.com/FluidInference/FluidAudio) for voice activity
-  detection
+- [Silero VAD](https://github.com/snakers4/silero-vad), converted to CoreML by
+  [FluidInference](https://github.com/FluidInference/FluidAudio), for voice
+  activity detection
+- [gpui](https://www.gpui.rs), the interface framework of the Zed editor, and
+  [gpui-kit](https://github.com/longbridge/gpui-kit) for its components
+- [quiet.md](https://github.com/s1dashu/quiet-md)'s engine for Markdown editing
+- [RaTeX](https://github.com/erweixin/RaTeX) for equations
+- [cpal](https://github.com/RustAudio/cpal) for the microphone and
+  [Opus](https://opus-codec.org) for the recordings
 - [anydoc](https://github.com/firecrawl/anydoc) for file conversion
-- [swift-markdown-engine](https://github.com/nodes-app/swift-markdown-engine) for
-  Markdown editing
 - [Sparkle](https://github.com/sparkle-project/Sparkle) for app updates
 
 See [Third-Party Licenses](THIRD-PARTY-LICENSES.md) for the complete list.
@@ -144,65 +149,51 @@ see the [terms of use](TERMS.md).
 
 ## Build from source
 
-The app requires Xcode 26 or later, Swift 6, [XcodeGen](https://github.com/yonaskolb/XcodeGen),
-and a [Rust toolchain](https://rustup.rs). Rust is used at build time to vendor
-the pinned [anydoc](https://github.com/firecrawl/anydoc) converter CLI.
+You need [Rust](https://rustup.rs), Xcode 26 or later, and two tools for the
+parts that aren't Rust:
 
 ```bash
+brew install cmake zig@0.15
+export PATH="$(brew --prefix zig@0.15)/bin:$PATH"
+
 git clone https://github.com/predict-woo/simbi.git
 cd simbi
-brew install xcodegen
-xcodegen generate
-open Simbi.xcodeproj
+cargo run -p simbi -- -homeRootPath ~/Simbi-dev
 ```
 
-To launch a local build, select your Apple development team for the **Simbi**
-target under **Signing & Capabilities**.
-
-The Swift packages contain the app's real logic and build independently of the
-Xcode shell:
-
-```bash
-swift build --package-path Packages/SimbiKit
-swift test --package-path Packages/SimbiKit
-```
-
-For a command-line app build that matches CI:
-
-```bash
-xcodebuild -project Simbi.xcodeproj -scheme Simbi \
-  -destination 'platform=macOS' build CODE_SIGNING_ALLOWED=NO
-```
-
-The first app build runs `scripts/fetch-anydoc.sh`. It downloads a pinned crate,
-verifies its SHA-256 checksum, and builds the helper for every installed macOS
-Rust target.
+That keeps its notes and settings apart from an installed Simbi. For a real app
+bundle, called "Simbi Dev", run `scripts/bundle.sh`. It prints where the app is.
 
 ## Architecture
 
 ```text
-App/                              thin SwiftUI app and Sparkle wiring
-Packages/SimbiKit/Sources/
-├── SimbiKit/                     plain-file notes, settings, VTT, recovery state
-├── SimbiAudio/                   capture, mixing, diarization, encoding, playback
-├── CodexKit/                     ChatGPT/Codex integration and worker threads
-└── SimbiUI/                      native macOS interface
-project.yml                       source of truth for the generated Xcode project
+crates/
+├── app/          windows, views and the jobs of each note, on gpui
+├── editor/       the Markdown editor
+├── terminal/     the terminal for Codex threads
+├── recording/    speech and speakers, cutting, transcripts, imports
+├── audio/        capture, mixing, Opus/WebM, playback
+├── codex/        the ChatGPT app, Codex threads, transcription
+├── core/         notes, transcripts and settings as plain files
+├── diarizer/     the speaker model, on coreml/
+├── sparkle/      updates
+└── anydoc/       the file converter that Codex runs
+packaging/        what turns the binary into an app
 ```
 
-The package-first layout keeps almost all work testable with SwiftPM.
+Everything below `app` works and is tested without a window.
 
 ## Contributing
 
 Bug reports, ideas, and focused pull requests are welcome. Please
 [open an issue](https://github.com/predict-woo/simbi/issues) before a large
-change so the direction can be agreed on first. For code changes, run the Swift
-tests and the toolchain formatter before opening a pull request:
+change so the direction can be agreed on first. For code changes, run what CI
+runs before opening a pull request:
 
 ```bash
-swift test --package-path Packages/SimbiKit
-swift format lint --strict --recursive \
-  App Packages/SimbiKit/Sources Packages/SimbiKit/Tests Packages/SimbiKit/Package.swift
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
 
 ## License
