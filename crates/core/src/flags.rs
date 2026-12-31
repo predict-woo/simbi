@@ -1,0 +1,89 @@
+use std::env;
+
+/// The environment variables that change how a launch behaves, for development. They
+/// are read once, at launch; an unset or unknown value means "off".
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Flags {
+    /// `SIMBI_UI_PREVIEW=1`.
+    pub preview: Option<Preview>,
+    /// `SIMBI_NO_SPARKLE`, with any value: don't start the updater. When its check
+    /// fails it shows an alert that blocks the whole app.
+    pub no_sparkle: bool,
+}
+
+/// Design review: rare states show without recording, playing or storing anything.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Preview {
+    /// `SIMBI_UI_PREVIEW_WELCOME=1`: the welcome pane, even with notes, as long as
+    /// none is open.
+    pub welcome: bool,
+    /// `SIMBI_UI_PREVIEW_SUMMARY=loading`: AI notes being written for the first time.
+    pub summary_loading: bool,
+    /// `SIMBI_UI_PREVIEW_ONBOARDING=1`: the first-run setup, with made-up
+    /// permissions and downloads.
+    pub onboarding: bool,
+    /// `SIMBI_UI_PREVIEW_CODEX`: the state of the ChatGPT app, whatever it really is.
+    pub codex: Option<CodexPreview>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodexPreview {
+    /// `notInstalled`
+    NotInstalled,
+    /// `signedOut`
+    SignedOut,
+    /// `connected`
+    Connected,
+}
+
+impl Flags {
+    pub fn from_env() -> Self {
+        Self::read(|name| env::var(name).ok())
+    }
+
+    fn read(variable: impl Fn(&str) -> Option<String>) -> Self {
+        let is = |name, value| variable(name).as_deref() == Some(value);
+        let preview = is("SIMBI_UI_PREVIEW", "1").then(|| Preview {
+            welcome: is("SIMBI_UI_PREVIEW_WELCOME", "1"),
+            summary_loading: is("SIMBI_UI_PREVIEW_SUMMARY", "loading"),
+            onboarding: is("SIMBI_UI_PREVIEW_ONBOARDING", "1"),
+            codex: match variable("SIMBI_UI_PREVIEW_CODEX").as_deref() {
+                Some("notInstalled") => Some(CodexPreview::NotInstalled),
+                Some("signedOut") => Some(CodexPreview::SignedOut),
+                Some("connected") => Some(CodexPreview::Connected),
+                _ => None,
+            },
+        });
+        Self { preview, no_sparkle: variable("SIMBI_NO_SPARKLE").is_some() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(variables: &[(&str, &str)]) -> Flags {
+        Flags::read(|name| variables.iter().find(|(key, _)| *key == name).map(|(_, value)| (*value).to_owned()))
+    }
+
+    #[test]
+    fn everything_is_off_by_default() {
+        assert_eq!(read(&[]), Flags::default());
+        assert_eq!(read(&[("SIMBI_UI_PREVIEW", "yes")]), Flags::default());
+    }
+
+    #[test]
+    fn previews_need_the_main_switch() {
+        let details = [("SIMBI_UI_PREVIEW_WELCOME", "1"), ("SIMBI_UI_PREVIEW_CODEX", "signedOut")];
+        assert_eq!(read(&details).preview, None);
+
+        let preview = read(&[details[0], details[1], ("SIMBI_UI_PREVIEW", "1")]).preview;
+        let expected = Preview { welcome: true, codex: Some(CodexPreview::SignedOut), ..Preview::default() };
+        assert_eq!(preview, Some(expected));
+    }
+
+    #[test]
+    fn any_value_turns_sparkle_off() {
+        assert!(read(&[("SIMBI_NO_SPARKLE", "")]).no_sparkle);
+    }
+}

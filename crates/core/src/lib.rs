@@ -1,0 +1,37 @@
+//! Notes on disk: layout, transcript, state, settings, the notes tree.
+//!
+//! The files are the only source of truth. Everything here is synchronous and may be
+//! called from any thread.
+
+mod defaults;
+mod file;
+mod file_name;
+mod flags;
+mod home;
+pub mod instructions;
+pub mod json;
+pub mod logging;
+pub mod note;
+pub mod onboarding;
+pub mod operations;
+mod relaunch;
+mod settings;
+#[cfg(test)]
+mod testing;
+pub mod transcript;
+pub mod tree;
+pub mod updates;
+mod wall_clock;
+
+pub use defaults::Defaults;
+pub use file::{FileError, write_atomically};
+pub use file_name::FileName;
+pub use flags::{CodexPreview, Flags, Preview};
+pub use home::Home;
+pub use instructions::Instructions;
+pub use note::{NoteFolder, NoteState};
+pub use relaunch::relaunch_after_quit;
+pub use settings::{AgentRole, ModelChoice, ModelChoices, Settings};
+pub use transcript::Transcript;
+pub use tree::{FileTree, SidebarOrder, TreeWatcher};
+pub use wall_clock::WallClock;

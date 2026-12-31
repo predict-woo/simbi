@@ -1,7 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["crates/editor", "crates/terminal"]
 
 [workspace.package]
 version = "0.0.0"
@@ -19,6 +18,13 @@ simbi-diarizer = { path = "crates/diarizer" }
 # UI. gpui-kit re-exports the gpui it is built on.
 gpui-kit = { version = "=1.2.0", features = ["syntect"] }
 
+# quiet.md's document engine: model, Markdown reader and writer, editing core.
+fdl_core = { git = "https://github.com/s1dashu/quiet-md", rev = "7669de1780e7c13ac76dce51d20c89c3bc72e528", default-features = false }
+
+# Terminal: Ghostty's engine (needs Zig 0.15.2 to build) and the pseudo-terminal.
+libghostty-vt = "0.2.2"
+portable-pty = "0.9"
+
 # Apple frameworks. One objc2 family, so types cross crate boundaries.
 block2 = "0.6"
 objc2 = "0.6"
@@ -30,11 +36,20 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+
+# macOS services: file events, the unified log
+notify = "9"
+oslog = { version = "0.2", default-features = false }
 
 # Small things
 half = "2"
+jiff = "1"
+libc = "0.2"
+sha2 = "0.11"
 tempfile = "3"
 thiserror = "2"
+unicode-normalization = "0.1"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
