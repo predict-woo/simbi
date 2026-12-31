@@ -14,12 +14,19 @@ simbi-codex = { path = "crates/codex" }
 simbi-core = { path = "crates/core" }
 simbi-coreml = { path = "crates/coreml" }
 simbi-diarizer = { path = "crates/diarizer" }
+simbi-recording = { path = "crates/recording" }
 
 # UI. gpui-kit re-exports the gpui it is built on.
 gpui-kit = { version = "=1.2.0", features = ["syntect"] }
 
 # quiet.md's document engine: model, Markdown reader and writer, editing core.
 fdl_core = { git = "https://github.com/s1dashu/quiet-md", rev = "7669de1780e7c13ac76dce51d20c89c3bc72e528", default-features = false }
+
+# Equations as SVG, with KaTeX's fonts built in.
+ratex-layout = "0.1.16"
+ratex-parser = "0.1.16"
+ratex-svg = { version = "0.1.16", features = ["embed-fonts"] }
+ratex-types = "0.1.16"
 
 # Terminal: Ghostty's engine (needs Zig 0.15.2 to build) and the pseudo-terminal.
 libghostty-vt = "0.2.2"
@@ -28,13 +35,21 @@ portable-pty = "0.9"
 # Apple frameworks. One objc2 family, so types cross crate boundaries.
 block2 = "0.6"
 objc2 = "0.6"
+objc2-av-foundation = "0.3"
+objc2-avf-audio = "0.3"
+objc2-core-audio = "0.3"
+objc2-core-foundation = "0.3"
+objc2-core-media = "0.3"
 objc2-core-ml = { version = "0.3", features = ["block2"] }
 objc2-foundation = "0.3"
 
 # Async, network and data
+futures-util = { version = "0.3", default-features = false }
+reqwest = { version = "0.13", default-features = false, features = ["http2", "multipart", "rustls", "system-proxy"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 
@@ -42,14 +57,24 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 notify = "9"
 oslog = { version = "0.2", default-features = false }
 
+# Sound: devices, resampling, the callback's buffer, codec, container
+cpal = "0.18.2"
+opus = "0.4"
+rtrb = "0.4"
+rubato = "5.2"
+webm-iterable = "0.7.1"
+
 # Small things
 half = "2"
 jiff = "1"
 libc = "0.2"
+rustix = "1"
 sha2 = "0.11"
 tempfile = "3"
 thiserror = "2"
+toml_edit = "0.25"
 unicode-normalization = "0.1"
+wiremock = "0.6"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

@@ -23,8 +23,8 @@ impl Editor {
     pub(super) fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         self.insert_menu = None;
-        self.link_form = None;
-        if event.click_count == 1 && !event.modifiers.shift && self.follow_link(event, cx) {
+        self.form = None;
+        if event.click_count == 1 && !event.modifiers.shift && self.act_on(event, window, cx) {
             return;
         }
         if self.is_below_text(event.position) && !event.modifiers.shift {
@@ -103,14 +103,17 @@ impl Editor {
         self.core.sel = Selection { anchor: Pos::new(block, range.start), head: Pos::new(block, range.end) };
     }
 
-    /// Acts on a link under the pointer: a `[[target]]` on a click, a URL on
-    /// a click with the command key, so that its text can still be edited.
-    fn follow_link(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
-        let layouts = self.layouts.borrow();
-        let hit = layouts.iter().find_map(|(block, layout)| Some((*block, layout.character_at(event.position)?)));
-        let Some((block, offset)) = hit else { return false };
-        drop(layouts);
-        let Some(link) = self.link_over(block, offset) else { return false };
+    /// Acts on what is under the pointer: a `[[target]]` and an equation on a
+    /// click, a URL on a click with the command key, so that its text can still
+    /// be edited.
+    fn act_on(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(pos) = self.character_at(event.position) else { return false };
+        if self.edit_equation(pos, window, cx) {
+            // A press focuses the text unless told otherwise.
+            window.prevent_default();
+            return true;
+        }
+        let Some(link) = self.link_over(pos) else { return false };
         match LinkTarget::parse(&link) {
             LinkTarget::Note(target) if (self.options.is_known_target)(target) => {
                 cx.emit(super::EditorEvent::TargetClicked(target.to_owned().into()));
@@ -124,9 +127,15 @@ impl Editor {
         }
     }
 
-    fn link_over(&self, block: BlockId, offset: usize) -> Option<String> {
-        let text = self.core.text_of(block)?;
-        let (_, marks) = text.spans().find(|(range, _)| range.contains(&offset))?;
+    /// The character drawn under a point.
+    fn character_at(&self, point: Point<Pixels>) -> Option<Pos> {
+        let layouts = self.layouts.borrow();
+        layouts.iter().find_map(|(block, layout)| Some(Pos::new(*block, layout.character_at(point)?)))
+    }
+
+    fn link_over(&self, pos: Pos) -> Option<String> {
+        let text = self.core.text_of(pos.block)?;
+        let (_, marks) = text.spans().find(|(range, _)| range.contains(&pos.offset))?;
         marks.link.clone()
     }
 

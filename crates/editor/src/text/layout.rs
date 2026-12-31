@@ -5,7 +5,11 @@ use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 use fdl_core::model::BlockId;
 use gpui_kit::*;
 
-use super::{runs::StyledText, runs::TextStyle, wrap};
+use super::{
+    objects::PlacedObject,
+    runs::{Chip, StyledText, TextStyle},
+    wrap,
+};
 
 /// The layouts drawn in the last frame, by block.
 pub(crate) type LayoutCache = Rc<RefCell<HashMap<BlockId, Rc<TextLayout>>>>;
@@ -27,7 +31,11 @@ pub(crate) struct CaretStop {
 struct Row {
     range: Range<usize>,
     line: ShapedLine,
+    /// Where the row starts and ends, and in it the box of its line. The two are
+    /// the same unless something in the row is taller than the line.
     top: Pixels,
+    line_top: Pixels,
+    bottom: Pixels,
     /// Distance from the left edge, for centered and right-aligned text.
     indent: Pixels,
     /// The next row continues the same line.
@@ -36,17 +44,12 @@ struct Row {
 
 pub(crate) struct TextLayout {
     rows: Vec<Row>,
-    chips: Vec<super::runs::Chip>,
-    labels: Vec<Label>,
+    chips: Vec<Chip>,
+    objects: Vec<PlacedObject>,
     line_height: Pixels,
+    /// From the top of a line's box down to its baseline.
+    baseline: Pixels,
     bounds: Bounds<Pixels>,
-}
-
-/// What is drawn over an object character.
-struct Label {
-    at: usize,
-    line: ShapedLine,
-    raise: Pixels,
 }
 
 impl TextLayout {
@@ -55,7 +58,8 @@ impl TextLayout {
         let font = text_system.resolve_font(&style.font);
         let ascent = text_system.ascent(font, style.size);
         let descent = text_system.descent(font, style.size).abs();
-        let labels: Vec<_> = styled.objects.iter().map(|object| label(object, style, window)).collect();
+        let baseline = (style.line_height - ascent - descent) / 2. + ascent;
+        let objects: Vec<_> = styled.objects.iter().map(|object| PlacedObject::new(object, style, window)).collect();
 
         let mut rows = Vec::new();
         let mut start = 0;
@@ -64,17 +68,25 @@ impl TextLayout {
             let runs = runs_in(&styled.runs, &range);
             let mut line = text_system.shape_line(SharedString::new(text), style.size, &runs, None);
             // Every line sits on the same baseline, whatever fonts are in it.
-            let layout = LineLayout { ascent, descent, ..make_room(&line, &gaps(styled, &labels, &range, &line)) };
+            let layout = LineLayout { ascent, descent, ..make_room(&line, &gaps(styled, &objects, &range, &line)) };
             *line = Arc::new(layout);
-            push_rows(&mut rows, line, start, width, style.line_height);
+            push_rows(&mut rows, line, start, width);
             start = range.end + 1;
         }
-        Self { rows, chips: styled.chips.clone(), labels, line_height: style.line_height, bounds: Bounds::default() }
+        stack(&mut rows, &objects, baseline, style.line_height);
+        Self {
+            rows,
+            chips: styled.chips.clone(),
+            objects,
+            line_height: style.line_height,
+            baseline,
+            bounds: Bounds::default(),
+        }
     }
 
     pub fn size(&self) -> Size<Pixels> {
         let width = self.rows.iter().map(|row| row.line.width()).fold(px(0.), Pixels::max);
-        size(width.ceil(), self.line_height * self.rows.len())
+        size(width.ceil(), self.rows.last().map_or(px(0.), |row| row.bottom))
     }
 
     /// Puts the text on screen in `bounds`.
@@ -131,7 +143,7 @@ impl TextLayout {
     pub fn caret_bounds(&self, stop: CaretStop) -> Bounds<Pixels> {
         let row = &self.rows[self.row_of(stop)];
         let x = row.indent + row.line.x_for_index(stop.offset.saturating_sub(row.range.start));
-        Bounds::new(self.bounds.origin + point(x, row.top), size(px(1.), self.line_height))
+        Bounds::new(self.bounds.origin + point(x, row.line_top), size(px(1.), self.line_height))
     }
 
     /// The place in `row` nearest to a window x.
@@ -144,16 +156,15 @@ impl TextLayout {
 
     /// The place nearest to a point in the window.
     pub fn stop_at(&self, position: Point<Pixels>) -> CaretStop {
-        let row = ((position.y - self.bounds.origin.y) / self.line_height).floor().max(0.) as usize;
-        self.stop_in_row(row.min(self.rows.len().saturating_sub(1)), position.x)
+        let y = position.y - self.bounds.origin.y;
+        let row = self.rows.iter().position(|row| y < row.bottom).unwrap_or(self.rows.len() - 1);
+        self.stop_in_row(row, position.x)
     }
 
     /// The character under a point, or `None` beside and between them.
     pub fn character_at(&self, position: Point<Pixels>) -> Option<usize> {
-        let row = self
-            .rows
-            .iter()
-            .find(|row| (row.top..row.top + self.line_height).contains(&(position.y - self.bounds.origin.y)))?;
+        let y = position.y - self.bounds.origin.y;
+        let row = self.rows.iter().find(|row| (row.top..row.bottom).contains(&y))?;
         let x = position.x - self.bounds.origin.x - row.indent;
         (x >= px(0.)).then(|| row.line.index_for_x(x)).flatten().map(|at| row.range.start + at)
     }
@@ -170,7 +181,7 @@ impl TextLayout {
                 let left = row.line.x_for_index(start);
                 let right = row.line.x_for_index(end) + if past_break { LINE_BREAK_WIDTH } else { px(0.) };
                 let origin = self.bounds.origin + point(row.indent + left, row.top);
-                (right > left).then(|| Bounds::new(origin, size(right - left, self.line_height)))
+                (right > left).then(|| Bounds::new(origin, size(right - left, row.bottom - row.top)))
             })
             .collect()
     }
@@ -190,34 +201,17 @@ impl TextLayout {
     }
 
     pub fn paint_text(&self, window: &mut Window, cx: &mut App) {
-        let mut paint = |line: &ShapedLine, origin: Point<Pixels>| {
-            if let Err(error) = line.paint(origin, self.line_height, TextAlign::Left, None, window, cx) {
+        for row in &self.rows {
+            let origin = self.bounds.origin + point(row.indent, row.line_top);
+            if let Err(error) = row.line.paint(origin, self.line_height, TextAlign::Left, None, window, cx) {
                 tracing::warn!(%error, "could not paint a line of text");
             }
-        };
-        for row in &self.rows {
-            paint(&row.line, self.bounds.origin + point(row.indent, row.top));
         }
-        for label in &self.labels {
-            let at = self.caret_bounds(CaretStop { offset: label.at, at_row_end: false }).origin;
-            paint(&label.line, at - point(px(0.), label.raise));
+        for object in &self.objects {
+            let at = self.caret_bounds(CaretStop { offset: object.at, at_row_end: false }).origin;
+            object.paint(at, self.baseline, self.line_height, window, cx);
         }
     }
-}
-
-fn label(object: &super::runs::Object, style: &TextStyle, window: &Window) -> Label {
-    let (size, raise) = if object.raised { (style.size * 0.7, style.size * 0.35) } else { (style.size, px(0.)) };
-    let color = if object.raised { style.link } else { style.color };
-    let run = TextRun {
-        len: object.label.len(),
-        font: style.font.clone(),
-        color,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let text = SharedString::from(object.label.replace('\n', " "));
-    Label { at: object.at, line: window.text_system().shape_line(text, size, &[run], None), raise }
 }
 
 /// The parts of `runs` that fall in `range`.
@@ -237,7 +231,12 @@ fn runs_in(runs: &[TextRun], range: &Range<usize>) -> Vec<TextRun> {
 
 /// Extra space before characters of one line: `(offset in the line, width)`,
 /// in order.
-fn gaps(styled: &StyledText, labels: &[Label], range: &Range<usize>, line: &LineLayout) -> Vec<(usize, Pixels)> {
+fn gaps(
+    styled: &StyledText,
+    objects: &[PlacedObject],
+    range: &Range<usize>,
+    line: &LineLayout,
+) -> Vec<(usize, Pixels)> {
     let within = |at: usize| (range.start..=range.end).contains(&at).then(|| at - range.start);
     let mut gaps: Vec<_> = styled
         .chips
@@ -245,10 +244,10 @@ fn gaps(styled: &StyledText, labels: &[Label], range: &Range<usize>, line: &Line
         .flat_map(|chip| [chip.range.start, chip.range.end])
         .filter_map(|at| Some((within(at)?, CHIP_ROOM)))
         .collect();
-    for label in labels {
-        let Some(at) = within(label.at).filter(|_| label.at < range.end) else { continue };
+    for object in objects {
+        let Some(at) = within(object.at).filter(|_| object.at < range.end) else { continue };
         let end = at + '\u{fffc}'.len_utf8();
-        gaps.push((end, label.line.width() - (line.x_for_index(end) - line.x_for_index(at))));
+        gaps.push((end, object.width - (line.x_for_index(end) - line.x_for_index(at))));
     }
     gaps.sort_by_key(|(at, _)| *at);
     gaps
@@ -284,7 +283,7 @@ fn make_room(line: &LineLayout, gaps: &[(usize, Pixels)]) -> LineLayout {
 }
 
 /// Breaks `line`, which starts at `start` in the block's text, into rows.
-fn push_rows(rows: &mut Vec<Row>, line: ShapedLine, start: usize, width: Option<Pixels>, line_height: Pixels) {
+fn push_rows(rows: &mut Vec<Row>, line: ShapedLine, start: usize, width: Option<Pixels>) {
     let mut glyphs: Vec<(usize, f32)> = line
         .runs
         .iter()
@@ -305,9 +304,27 @@ fn push_rows(rows: &mut Vec<Row>, line: ShapedLine, start: usize, width: Option<
         rows.push(Row {
             line: cursor.take_until(range.end),
             range: start + range.start..start + range.end,
-            top: line_height * rows.len(),
+            top: px(0.),
+            line_top: px(0.),
+            bottom: px(0.),
             indent: px(0.),
             wraps: i < last,
         });
+    }
+}
+
+/// Puts the rows under each other, with room for objects taller than a line.
+fn stack(rows: &mut [Row], objects: &[PlacedObject], baseline: Pixels, line_height: Pixels) {
+    let mut y = px(0.);
+    for row in rows {
+        let (mut above, mut below) = (px(0.), px(0.));
+        for object in objects.iter().filter(|object| row.range.contains(&object.at)) {
+            above = above.max(object.ascent - baseline);
+            below = below.max(object.descent - (line_height - baseline));
+        }
+        row.top = y;
+        row.line_top = y + above.ceil();
+        row.bottom = row.line_top + line_height + below.ceil();
+        y = row.bottom;
     }
 }

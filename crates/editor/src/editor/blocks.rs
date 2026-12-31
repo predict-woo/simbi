@@ -1,6 +1,6 @@
 //! How each kind of line looks.
 
-use fdl_core::model::{BlockId, BlockKind, RichText};
+use fdl_core::model::{Align, BlockId, BlockKind, RichText};
 use gpui_kit::{
     assets::IconName,
     component::{ActiveTheme as _, Disableable as _, Icon, checkbox::Checkbox, h_flex},
@@ -86,11 +86,9 @@ impl Editor {
     fn render_block(&mut self, line: &Line, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let id = line.id;
         match &line.role {
-            Role::Paragraph | Role::Heading(_) | Role::TableHeader => {
-                self.render_text(id, &line.role, TextAlign::Left, window, cx)
-            }
+            Role::Paragraph | Role::Heading(_) | Role::TableHeader => self.render_text(id, &line.role, window, cx),
             Role::Bullet { .. } | Role::Numbered(_) | Role::Task { .. } => {
-                let text = self.render_text(id, &line.role, TextAlign::Left, window, cx);
+                let text = self.render_text(id, &line.role, window, cx);
                 let marker = self.render_marker(id, &line.role, cx);
                 h_flex().items_start().child(marker).child(div().flex_1().min_w_0().child(text)).into_any_element()
             }
@@ -160,18 +158,23 @@ impl Editor {
         &mut self,
         id: BlockId,
         role: &Role,
-        align: TextAlign,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let style = style::text_style(role, cx);
+        let align = match self.core.block(id).map(|block| block.align) {
+            Some(Align::Center) => TextAlign::Center,
+            Some(Align::Right) => TextAlign::Right,
+            _ => TextAlign::Left,
+        };
         let empty = RichText::default();
         let rich = self.core.text_of(id).unwrap_or(&empty);
         let styled = if rich.is_empty() {
             StyledText::plain(self.placeholder(id, role), cx.theme().muted_foreground.opacity(0.7), &style)
         } else {
             let variables = if self.options.has_variables { variable_ranges(&rich.text) } else { Vec::new() };
-            StyledText::marked(rich, &variables, self.options.is_known_target, &style)
+            let display = is_display_equation(rich, align);
+            StyledText::marked(rich, display, &variables, self.options.is_known_target, &self.equations, &style)
         };
         let known = self.options.is_known_target;
         let targets = rich
@@ -266,4 +269,12 @@ impl Editor {
             })
             .into_any_element()
     }
+}
+
+/// The engine has an equation between `$$` lines as a centered paragraph with
+/// nothing else in it.
+fn is_display_equation(rich: &RichText, align: TextAlign) -> bool {
+    let mut spans = rich.spans();
+    let (Some((_, marks)), None) = (spans.next(), spans.next()) else { return false };
+    align == TextAlign::Center && marks.inline.as_ref().is_some_and(|inline| inline.equation().is_some())
 }

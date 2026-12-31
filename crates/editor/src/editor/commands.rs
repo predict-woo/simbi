@@ -44,23 +44,28 @@ impl Editor {
         self.update_insert_menu("");
     }
 
-    pub(super) fn on_newline(&mut self, _: &Newline, _: &mut Window, cx: &mut Context<Self>) {
-        if self.insert_menu.is_some() && self.accept_insert_menu(cx) {
+    pub(super) fn on_newline(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
+        if self.accept_insert_menu(window, cx) {
             return;
         }
+        let mut equation = None;
         self.edit(cx, |core| {
-            if !core.markdown_enter_shortcut() {
+            equation = core.markdown_display_equation();
+            if equation.is_none() && !core.markdown_enter_shortcut() {
                 core.enter();
             }
         });
+        if let Some(equation) = equation {
+            self.edit_equation(equation, window, cx);
+        }
     }
 
     pub(super) fn on_soft_newline(&mut self, _: &SoftNewline, _: &mut Window, cx: &mut Context<Self>) {
         self.edit(cx, |core| core.insert_text("\n"));
     }
 
-    pub(super) fn on_indent(&mut self, _: &Indent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.insert_menu.is_some() && self.accept_insert_menu(cx) {
+    pub(super) fn on_indent(&mut self, _: &Indent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.accept_insert_menu(window, cx) {
             return;
         }
         self.edit(cx, |core| {

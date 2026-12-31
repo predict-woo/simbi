@@ -35,6 +35,7 @@ struct Choice {
 enum Insert {
     Turn(TurnInto),
     Table,
+    Equation,
     Divider,
 }
 
@@ -49,6 +50,7 @@ const CHOICES: &[Choice] = &[
     choice("Quote", "blockquote", IconName::TextQuote, Insert::Turn(TurnInto::Quote)),
     choice("Code", "snippet block", IconName::Code, Insert::Turn(TurnInto::Code)),
     choice("Table", "grid rows columns", IconName::Table, Insert::Table),
+    choice("Equation", "math latex formula", IconName::Sigma, Insert::Equation),
     choice("Divider", "line rule separator", IconName::Minus, Insert::Divider),
 ];
 
@@ -100,10 +102,11 @@ impl Editor {
     }
 
     /// Runs the selected choice. False if there is none to run.
-    pub(super) fn accept_insert_menu(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn accept_insert_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(menu) = self.insert_menu.take() else { return false };
         let Some(choice) = menu.choices.get(menu.selected) else { return false };
         let block = menu.block;
+        let mut equation = None;
         self.edit(cx, |core| {
             let caret = core.sel.head.offset;
             core.replace_in_block(block, menu.slash..caret, "");
@@ -111,9 +114,13 @@ impl Editor {
             match choice.insert {
                 Insert::Turn(into) => core.turn_into(&[block], into.kind()),
                 Insert::Table => insert_table(core, block),
+                Insert::Equation => equation = core.insert_equation(""),
                 Insert::Divider => insert_divider(core, block),
             }
         });
+        if let Some(equation) = equation {
+            self.edit_equation(equation, window, cx);
+        }
         true
     }
 
@@ -140,9 +147,9 @@ impl Editor {
                 }))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
+                    cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.accept_insert_menu(cx);
+                        this.accept_insert_menu(window, cx);
                     }),
                 )
         });

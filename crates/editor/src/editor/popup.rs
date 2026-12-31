@@ -8,7 +8,7 @@ use super::Editor;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Popup {
     InsertMenu,
-    LinkForm,
+    Form,
     FormatBar,
 }
 
@@ -19,8 +19,8 @@ impl Editor {
     fn popup(&self, window: &Window) -> Option<Popup> {
         if self.read_only {
             None
-        } else if self.link_form.is_some() {
-            Some(Popup::LinkForm)
+        } else if self.form.is_some() {
+            Some(Popup::Form)
         } else if self.insert_menu.is_some() {
             Some(Popup::InsertMenu)
         } else {
@@ -32,7 +32,7 @@ impl Editor {
         let popup = self.popup(window)?;
         let content = match popup {
             Popup::InsertMenu => self.render_insert_menu(cx),
-            Popup::LinkForm => self.render_link_form(cx),
+            Popup::Form => self.render_form(cx),
             Popup::FormatBar => Some(self.render_format_bar(cx)),
         }?;
         let theme = cx.theme();
@@ -68,7 +68,7 @@ impl Editor {
     fn anchor_of(&self, popup: Popup) -> Option<Bounds<Pixels>> {
         match popup {
             Popup::InsertMenu => self.caret_bounds(),
-            Popup::LinkForm | Popup::FormatBar => self.selection_bounds(),
+            Popup::Form | Popup::FormatBar => self.selection_bounds(),
         }
     }
 
@@ -116,6 +116,6 @@ mod tests {
         assert_eq!(at(text(50., 250.), Popup::InsertMenu), point(px(50.), px(144.)), "no room below");
         assert_eq!(at(text(50., 150.), Popup::FormatBar), point(px(50.), px(44.)), "above");
         assert_eq!(at(text(50., 20.), Popup::FormatBar), point(px(50.), px(46.)), "no room above");
-        assert_eq!(at(text(350., 100.), Popup::LinkForm), point(px(192.), px(126.)), "at the right edge");
+        assert_eq!(at(text(350., 100.), Popup::Form), point(px(192.), px(126.)), "at the right edge");
     }
 }

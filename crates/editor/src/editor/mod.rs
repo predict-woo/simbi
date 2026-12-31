@@ -5,9 +5,9 @@ mod blocks;
 mod clipboard;
 mod code;
 mod commands;
+mod form;
 mod image;
 mod insert_menu;
-mod links;
 mod movement;
 mod pointer;
 mod popup;
@@ -25,6 +25,7 @@ use fdl_core::{
 use gpui_kit::*;
 
 use crate::{
+    equations::EquationCache,
     outline::{self, Line},
     source::Source,
     text::{CaretStop, LayoutCache},
@@ -33,8 +34,8 @@ pub(crate) use movement::{Direction, Motion};
 
 use blink::Blink;
 use code::HighlightCache;
+use form::Form;
 use insert_menu::InsertMenu;
-use links::LinkForm;
 use pointer::Drag;
 
 /// How far past the visible part lines are laid out, so that the caret always
@@ -87,6 +88,7 @@ pub struct Editor {
     /// Where blocks without text were last drawn.
     block_bounds: Rc<std::cell::RefCell<HashMap<BlockId, Bounds<Pixels>>>>,
     highlights: HighlightCache,
+    equations: EquationCache,
 
     /// The caret is at the end of a wrapped row, not at the start of the next.
     caret_at_row_end: bool,
@@ -99,7 +101,7 @@ pub struct Editor {
     blink: Entity<Blink>,
     drag: Option<Drag>,
     insert_menu: Option<InsertMenu>,
-    link_form: Option<LinkForm>,
+    form: Option<Form>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -134,6 +136,7 @@ impl Editor {
             layouts: LayoutCache::default(),
             block_bounds: Rc::default(),
             highlights: HighlightCache::default(),
+            equations: EquationCache::default(),
             caret_at_row_end: false,
             goal_x: None,
             composing: None,
@@ -141,7 +144,7 @@ impl Editor {
             blink,
             drag: None,
             insert_menu: None,
-            link_form: None,
+            form: None,
             _subscriptions: subscriptions,
         }
     }
@@ -175,7 +178,7 @@ impl Editor {
         if self.read_only != read_only {
             self.read_only = read_only;
             self.insert_menu = None;
-            self.link_form = None;
+            self.form = None;
             cx.notify();
         }
     }

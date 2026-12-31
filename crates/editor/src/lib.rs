@@ -10,6 +10,7 @@
 
 mod actions;
 mod editor;
+mod equations;
 mod highlight;
 mod links;
 mod outline;

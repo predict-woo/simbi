@@ -1,11 +1,14 @@
 //! A block's marks as the font runs and chips it is drawn with.
 
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 
 use fdl_core::model::{Inline, Marks, RichText};
 use gpui_kit::*;
 
-use crate::links::LinkTarget;
+use crate::{
+    equations::{Equation, EquationCache},
+    links::LinkTarget,
+};
 
 /// What takes an object's place in the shaped text. It has the same length in
 /// UTF-8 as the object character, so offsets stay the same.
@@ -23,6 +26,7 @@ pub(crate) struct TextStyle {
     pub link: Hsla,
     pub chip: Hsla,
     pub accent_chip: Hsla,
+    pub mistake: Hsla,
     pub strike: bool,
 }
 
@@ -33,12 +37,21 @@ pub(crate) struct Chip {
     pub color: Hsla,
 }
 
-/// A character that stands for something else, drawn as `label`.
-#[derive(Clone, Debug, PartialEq)]
+/// A character that something else is drawn in place of.
+#[derive(Clone)]
 pub(crate) struct Object {
     pub at: usize,
-    pub label: SharedString,
-    pub raised: bool,
+    pub drawing: Drawing,
+}
+
+#[derive(Clone)]
+pub(crate) enum Drawing {
+    Label(SharedString),
+    /// A footnote's number.
+    Raised(SharedString),
+    Equation(Rc<Equation>),
+    /// The source of an equation that has a mistake in it.
+    BrokenEquation(SharedString),
 }
 
 /// Text ready to shape.
@@ -83,8 +96,16 @@ impl StyledText {
     }
 
     /// Text with its marks. `variables` are the ranges of `{{ names }}`, and
-    /// `known` says which `[[targets]]` lead somewhere.
-    pub fn marked(rich: &RichText, variables: &[Range<usize>], known: fn(&str) -> bool, style: &TextStyle) -> Self {
+    /// `known` says which `[[targets]]` lead somewhere. The equations in it are
+    /// set for `display` if they are a block of their own.
+    pub fn marked(
+        rich: &RichText,
+        display: bool,
+        variables: &[Range<usize>],
+        known: fn(&str) -> bool,
+        equations: &EquationCache,
+        style: &TextStyle,
+    ) -> Self {
         let mut styled = Self::default();
         for (range, marks) in rich.spans() {
             styled.push_span(range, marks, known, style);
@@ -92,7 +113,7 @@ impl StyledText {
         for range in variables {
             styled.set_variable(range.clone(), style);
         }
-        styled.add_objects(rich);
+        styled.add_objects(rich, display, equations);
         styled.text = rich.text.replace(OBJECT, STAND_IN).into();
         styled
     }
@@ -159,27 +180,30 @@ impl StyledText {
         self.chips.push(Chip { range, color: style.accent_chip });
     }
 
-    fn add_objects(&mut self, rich: &RichText) {
+    fn add_objects(&mut self, rich: &RichText, display: bool, equations: &EquationCache) {
         for (range, marks) in rich.spans() {
             let Some(inline) = &marks.inline else { continue };
             for (at, _) in rich.text[range.clone()].match_indices(OBJECT) {
-                self.objects.push(object(range.start + at, inline));
+                self.objects.push(Object { at: range.start + at, drawing: drawing(inline, display, equations) });
             }
         }
     }
 }
 
-fn object(at: usize, inline: &Inline) -> Object {
-    let (label, raised): (SharedString, bool) = if let Some(source) = inline.equation() {
-        (source.trim().to_owned().into(), false)
+fn drawing(inline: &Inline, display: bool, equations: &EquationCache) -> Drawing {
+    if let Some(source) = inline.equation() {
+        match equations.get(source, display) {
+            Some(equation) => Drawing::Equation(equation),
+            None if source.trim().is_empty() => Drawing::BrokenEquation("Empty equation".into()),
+            None => Drawing::BrokenEquation(source.trim().replace('\n', " ").into()),
+        }
     } else if let Some(id) = inline.footnote() {
-        (id.to_owned().into(), true)
+        Drawing::Raised(id.to_owned().into())
     } else if let Some(link) = inline.doc_link() {
-        (link.title.clone().into(), false)
+        Drawing::Label(link.title.clone().into())
     } else {
-        ("…".into(), false)
-    };
-    Object { at, label, raised }
+        Drawing::Label("…".into())
+    }
 }
 
 fn text_run(len: usize, font: Font, style: &TextStyle) -> TextRun {

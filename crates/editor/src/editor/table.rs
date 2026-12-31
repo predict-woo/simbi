@@ -2,7 +2,7 @@
 
 use fdl_core::{
     editor::table_ops::{CellSel, CellSelKind},
-    model::{Align, BlockId, BlockKind, Table},
+    model::{BlockId, BlockKind, Table},
 };
 use gpui_kit::{
     component::{
@@ -62,14 +62,9 @@ impl Editor {
                 .enumerate()
                 .map(|(i, line)| {
                     let above = i.checked_sub(1).map(|above| &lines[above]);
-                    let align = match self.core.block(line.id).map(|block| block.align) {
-                        Some(Align::Center) => TextAlign::Center,
-                        Some(Align::Right) => TextAlign::Right,
-                        _ => TextAlign::Left,
-                    };
                     if line.role == Role::Paragraph {
                         let role = if is_header { Role::TableHeader } else { Role::Paragraph };
-                        self.render_text(line.id, &role, align, window, cx)
+                        self.render_text(line.id, &role, window, cx)
                     } else {
                         self.render_framed(line, above, window, cx)
                     }

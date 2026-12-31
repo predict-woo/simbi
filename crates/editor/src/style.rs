@@ -61,6 +61,7 @@ pub(crate) fn text_style(role: &Role, cx: &App) -> TextStyle {
         link: theme.link,
         chip: theme.muted,
         accent_chip: theme.link.opacity(0.12),
+        mistake: theme.danger,
         strike: done,
     }
 }

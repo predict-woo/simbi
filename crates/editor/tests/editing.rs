@@ -155,6 +155,42 @@ fn the_insert_menu_puts_a_block_where_the_slash_was(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_equation_is_typed_or_inserted_and_changed_in_a_form(cx: &mut TestAppContext) {
+    let page = Page::open("", cx);
+    page.type_text("$x^2$ and /equ", cx);
+    page.press("enter", cx);
+    page.type_text("y", cx);
+    page.press("enter", cx);
+    assert_eq!(page.markdown(cx).trim_end(), "$x^2$ and $y$");
+
+    page.click(44., 32., cx);
+    page.press("cmd-a", cx);
+    page.type_text("z^3", cx);
+    page.press("enter", cx);
+    assert_eq!(page.markdown(cx).trim_end(), "$z^3$ and $y$");
+
+    page.click(44., 32., cx);
+    page.press("cmd-a backspace enter", cx);
+    assert_eq!(page.markdown(cx).trim(), "and $y$");
+}
+
+#[gpui_kit::test]
+fn an_equation_on_its_own_line_stays_there_when_it_changes(cx: &mut TestAppContext) {
+    let page = Page::open("$$\nx\n$$\n", cx);
+    page.click(400., 40., cx);
+    page.type_text(" + 1", cx);
+    page.press("enter", cx);
+    assert_eq!(page.markdown(cx), "$$\nx + 1\n$$\n");
+
+    page.press("cmd-down enter", cx);
+    page.type_text("$$", cx);
+    page.press("enter", cx);
+    page.type_text("y", cx);
+    page.press("enter", cx);
+    assert_eq!(page.markdown(cx).trim_end(), "$$\nx + 1\n$$\n\n$$\ny\n$$");
+}
+
+#[gpui_kit::test]
 fn text_from_outside_keeps_the_caret_in_its_paragraph(cx: &mut TestAppContext) {
     let page = Page::open("one\n\ntwo\n", cx);
     page.press("cmd-down", cx);

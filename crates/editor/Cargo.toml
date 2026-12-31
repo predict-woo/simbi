@@ -12,6 +12,10 @@ workspace = true
 [dependencies]
 fdl_core.workspace = true
 gpui-kit.workspace = true
+ratex-layout.workspace = true
+ratex-parser.workspace = true
+ratex-svg.workspace = true
+ratex-types.workspace = true
 syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }
 tracing.workspace = true
 two-face = { version = "0.4", default-features = false, features = ["syntect-fancy"] }

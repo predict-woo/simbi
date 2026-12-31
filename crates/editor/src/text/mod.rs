@@ -3,6 +3,7 @@
 
 mod element;
 mod layout;
+mod objects;
 mod runs;
 mod wrap;
 
