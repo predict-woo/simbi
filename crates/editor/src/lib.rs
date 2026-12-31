@@ -15,6 +15,7 @@ mod highlight;
 mod links;
 mod outline;
 mod source;
+mod spelling;
 mod style;
 mod text;
 

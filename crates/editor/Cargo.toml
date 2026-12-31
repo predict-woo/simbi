@@ -10,8 +10,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+block2.workspace = true
 fdl_core.workspace = true
+futures-channel.workspace = true
 gpui-kit.workspace = true
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
 ratex-layout.workspace = true
 ratex-parser.workspace = true
 ratex-svg.workspace = true

@@ -167,6 +167,7 @@ impl Editor {
             Some(Align::Right) => TextAlign::Right,
             _ => TextAlign::Left,
         };
+        let mistakes = self.mistakes_in(id, window, cx);
         let empty = RichText::default();
         let rich = self.core.text_of(id).unwrap_or(&empty);
         let styled = if rich.is_empty() {
@@ -175,6 +176,7 @@ impl Editor {
             let variables = if self.options.has_variables { variable_ranges(&rich.text) } else { Vec::new() };
             let display = is_display_equation(rich, align);
             StyledText::marked(rich, display, &variables, self.options.is_known_target, &self.equations, &style)
+                .with_mistakes(&mistakes, &style)
         };
         let known = self.options.is_known_target;
         let targets = rich

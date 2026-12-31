@@ -99,7 +99,7 @@ impl Editor {
         cx.notify();
     }
 
-    fn select_within(&mut self, block: BlockId, range: std::ops::Range<usize>) {
+    pub(super) fn select_within(&mut self, block: BlockId, range: std::ops::Range<usize>) {
         self.core.sel = Selection { anchor: Pos::new(block, range.start), head: Pos::new(block, range.end) };
     }
 

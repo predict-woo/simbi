@@ -2,7 +2,11 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{component::scroll::ScrollableElement as _, prelude::*, *};
+use gpui_kit::{
+    component::{menu::ContextMenuExt as _, scroll::ScrollableElement as _},
+    prelude::*,
+    *,
+};
 
 use super::Editor;
 use crate::{actions::KEY_CONTEXT, style};
@@ -48,7 +52,15 @@ impl Render for Editor {
             .on_action(cx.listener(Self::on_move_block_up))
             .on_action(cx.listener(Self::on_move_block_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
-            .child(page);
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
+            .child(page)
+            .context_menu({
+                let editor = cx.weak_entity();
+                move |menu, _, cx| match editor.upgrade() {
+                    Some(editor) => editor.update(cx, |this, cx| this.text_menu(menu, cx)),
+                    None => menu,
+                }
+            });
         // A popup's keys are its own, so it is beside the text, not in it.
         div()
             .size_full()

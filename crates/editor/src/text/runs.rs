@@ -155,8 +155,25 @@ impl StyledText {
         self.runs.push(run);
     }
 
-    /// Sets `range` in the token style, splitting the runs it crosses.
+    /// Underlines misspelled words the way the Mac does.
+    pub fn with_mistakes(mut self, words: &[Range<usize>], style: &TextStyle) -> Self {
+        let mark = UnderlineStyle { thickness: px(1.), color: Some(style.mistake), wavy: true };
+        for word in words {
+            self.restyle(word, |run| run.underline = Some(mark));
+        }
+        self
+    }
+
     fn set_variable(&mut self, range: Range<usize>, style: &TextStyle) {
+        self.restyle(&range, |run| {
+            run.font = style.mono.clone();
+            run.color = style.link;
+        });
+        self.chips.push(Chip { range, color: style.accent_chip });
+    }
+
+    /// Changes how `range` is set, splitting the runs it crosses.
+    fn restyle(&mut self, range: &Range<usize>, change: impl Fn(&mut TextRun)) {
         let mut at = 0;
         let mut runs = Vec::with_capacity(self.runs.len() + 2);
         for run in self.runs.drain(..) {
@@ -170,14 +187,12 @@ impl StyledText {
                 }
                 let mut part = TextRun { len, ..run.clone() };
                 if inside {
-                    part.font = style.mono.clone();
-                    part.color = style.link;
+                    change(&mut part);
                 }
                 runs.push(part);
             }
         }
         self.runs = runs;
-        self.chips.push(Chip { range, color: style.accent_chip });
     }
 
     fn add_objects(&mut self, rich: &RichText, display: bool, equations: &EquationCache) {

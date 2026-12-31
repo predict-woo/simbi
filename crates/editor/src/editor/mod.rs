@@ -12,6 +12,7 @@ mod movement;
 mod pointer;
 mod popup;
 mod render;
+mod spelling;
 mod table;
 mod toolbar;
 mod typing;
@@ -37,6 +38,7 @@ use code::HighlightCache;
 use form::Form;
 use insert_menu::InsertMenu;
 use pointer::Drag;
+use spelling::Spelling;
 
 /// How far past the visible part lines are laid out, so that the caret always
 /// has a neighbor to move to.
@@ -89,6 +91,7 @@ pub struct Editor {
     block_bounds: Rc<std::cell::RefCell<HashMap<BlockId, Bounds<Pixels>>>>,
     highlights: HighlightCache,
     equations: EquationCache,
+    spelling: Spelling,
 
     /// The caret is at the end of a wrapped row, not at the start of the next.
     caret_at_row_end: bool,
@@ -137,6 +140,7 @@ impl Editor {
             block_bounds: Rc::default(),
             highlights: HighlightCache::default(),
             equations: EquationCache::default(),
+            spelling: Spelling::new(),
             caret_at_row_end: false,
             goal_x: None,
             composing: None,

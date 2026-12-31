@@ -39,6 +39,7 @@ portable-pty = "0.9"
 block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
+objc2-app-kit = "0.3"
 objc2-av-foundation = "0.3"
 objc2-avf-audio = "0.3"
 objc2-core-audio = "0.3"
@@ -50,6 +51,7 @@ objc2-foundation = "0.3"
 objc2-uniform-type-identifiers = "0.3"
 
 # Async, network and data
+futures-channel = "0.3"
 futures-util = { version = "0.3", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["http2", "multipart", "rustls", "system-proxy"] }
 serde = { version = "1", features = ["derive"] }
