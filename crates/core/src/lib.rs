@@ -33,5 +33,5 @@ pub use note::{NoteFolder, NoteState};
 pub use relaunch::relaunch_after_quit;
 pub use settings::{AgentRole, ModelChoice, ModelChoices, Settings};
 pub use transcript::Transcript;
-pub use tree::{FileTree, SidebarOrder, TreeWatcher};
+pub use tree::{Changes, FileTree, SidebarOrder, TreeWatcher};
 pub use wall_clock::WallClock;

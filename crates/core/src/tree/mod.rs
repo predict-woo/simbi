@@ -18,7 +18,7 @@ use objc2_foundation::{NSComparisonResult, NSString};
 use crate::{FileName, Instructions, NoteFolder};
 
 pub use order::SidebarOrder;
-pub use watcher::{TreeWatcher, WatchError};
+pub use watcher::{Changes, TreeWatcher, WatchError};
 
 /// Everything below a folder that the sidebar lists, in its order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
