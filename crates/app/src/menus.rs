@@ -1,0 +1,96 @@
+//! The menu bar, and the commands that work in every window.
+
+use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, actions};
+use simbi_editor::{EditLink, KEY_CONTEXT as EDITOR, ToggleFormat, TurnInto};
+
+use crate::app::Simbi;
+use crate::window;
+
+actions!(
+    simbi,
+    [Quit, Hide, HideOthers, ShowAll, CloseWindow, Minimize, Zoom, NewNote, NewFolder, ToggleSidebar, ToggleTranscript,]
+);
+
+pub fn init(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-h", Hide, None),
+        KeyBinding::new("alt-cmd-h", HideOthers, None),
+        KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("cmd-m", Minimize, None),
+        KeyBinding::new("cmd-n", NewNote, None),
+        KeyBinding::new("shift-cmd-n", NewFolder, None),
+        KeyBinding::new("ctrl-cmd-s", ToggleSidebar, None),
+        KeyBinding::new("alt-cmd-t", ToggleTranscript, None),
+        // Shown next to the menu items. The editor binds the same keys itself.
+        KeyBinding::new("alt-cmd-0", TurnInto::Paragraph, Some(EDITOR)),
+        KeyBinding::new("alt-cmd-1", TurnInto::Heading(1), Some(EDITOR)),
+        KeyBinding::new("alt-cmd-2", TurnInto::Heading(2), Some(EDITOR)),
+        KeyBinding::new("alt-cmd-3", TurnInto::Heading(3), Some(EDITOR)),
+    ]);
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Hide, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.on_action(|_: &NewNote, cx| {
+        // Without a window there would be nothing to see of it.
+        window::show(cx);
+        let library = Simbi::global(cx).library.clone();
+        library.update(cx, |library, cx| library.create_note(None, cx));
+    });
+    cx.set_menus(menus());
+}
+
+fn menus() -> Vec<Menu> {
+    let separator = MenuItem::separator;
+    vec![
+        Menu::new("Simbi").items([
+            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            separator(),
+            MenuItem::action("Hide Simbi", Hide),
+            MenuItem::action("Hide Others", HideOthers),
+            MenuItem::action("Show All", ShowAll),
+            separator(),
+            MenuItem::action("Quit Simbi", Quit),
+        ]),
+        Menu::new("File").items([
+            MenuItem::action("New Note", NewNote),
+            MenuItem::action("New Folder", NewFolder),
+            separator(),
+            MenuItem::action("Close Window", CloseWindow),
+        ]),
+        Menu::new("Edit").items([
+            MenuItem::os_action("Undo", Undo, OsAction::Undo),
+            MenuItem::os_action("Redo", Redo, OsAction::Redo),
+            separator(),
+            MenuItem::os_action("Cut", Cut, OsAction::Cut),
+            MenuItem::os_action("Copy", Copy, OsAction::Copy),
+            MenuItem::os_action("Paste", Paste, OsAction::Paste),
+            MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+        ]),
+        Menu::new("Format").items([
+            MenuItem::action("Bold", ToggleFormat::Bold),
+            MenuItem::action("Italic", ToggleFormat::Italic),
+            MenuItem::action("Strikethrough", ToggleFormat::Strikethrough),
+            MenuItem::action("Code", ToggleFormat::Code),
+            MenuItem::action("Link…", EditLink),
+            separator(),
+            MenuItem::action("Paragraph", TurnInto::Paragraph),
+            MenuItem::action("Heading 1", TurnInto::Heading(1)),
+            MenuItem::action("Heading 2", TurnInto::Heading(2)),
+            MenuItem::action("Heading 3", TurnInto::Heading(3)),
+            MenuItem::action("Bullet List", TurnInto::BulletList),
+            MenuItem::action("Numbered List", TurnInto::NumberedList),
+            MenuItem::action("Task List", TurnInto::TaskList),
+            MenuItem::action("Quote", TurnInto::Quote),
+            MenuItem::action("Code Block", TurnInto::Code),
+        ]),
+        Menu::new("View").items([
+            MenuItem::action("Show or Hide Sidebar", ToggleSidebar),
+            MenuItem::action("Show or Hide Transcript", ToggleTranscript),
+        ]),
+        Menu::new("Window").items([MenuItem::action("Minimize", Minimize), MenuItem::action("Zoom", Zoom)]),
+        Menu::new("Help").items([]),
+    ]
+}

@@ -1,0 +1,249 @@
+//! Markdown files that are open in an editor, kept in step with the disk.
+//!
+//! A change from outside shows at once, edits are saved by themselves, and when both happen
+//! the user decides. An edit is never dropped or written over a newer file without asking.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use std::{fs, io, mem};
+
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task, WeakEntity, Window};
+use simbi_core::{Changes, write_atomically};
+use simbi_editor::{Editor, EditorEvent, EditorOptions};
+
+use crate::disk::{self, Disk};
+
+mod sync;
+
+pub use sync::FileText;
+use sync::Sync;
+
+/// How long after the last keystroke an edit is saved.
+const SAVE_DELAY: Duration = Duration::from_millis(500);
+
+/// One file and its editor.
+pub struct Document {
+    path: PathBuf,
+    editor: Entity<Editor>,
+    sync: Sync,
+    /// The last save did not work. The next edit tries again.
+    has_save_failed: bool,
+    /// The user can only read for now.
+    is_locked: bool,
+    save: Option<Task<()>>,
+    read: Option<Task<()>>,
+    _subscriptions: [Subscription; 2],
+}
+
+/// What the user has to know about a document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// The file changed on disk while there were unsaved edits.
+    Conflict,
+    /// The edits could not be written.
+    SaveFailed,
+    /// The file is not text, or may not be read.
+    Unreadable,
+}
+
+/// Every open document, for the moments when all edits have to be on disk.
+#[derive(Default)]
+pub struct Documents(Vec<WeakEntity<Document>>);
+
+impl Global for Documents {}
+
+impl Documents {
+    /// Saves all pending edits: before notes are moved, before an agent reads them, at quit.
+    pub fn save_all(cx: &mut App) {
+        let documents = mem::take(&mut cx.default_global::<Self>().0);
+        let open = documents.into_iter().filter(|document| document.update(cx, Document::save).is_ok()).collect();
+        cx.default_global::<Self>().0 = open;
+    }
+}
+
+impl Document {
+    /// Opens the file at `path`, which held `text` when it was read in the background.
+    pub fn new(
+        path: PathBuf,
+        text: FileText,
+        options: EditorOptions,
+        disk: &Entity<Disk>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let sync = Sync::new(text);
+        let editor = cx.new(|cx| {
+            let mut editor = Editor::new(sync.shown(), options, window, cx);
+            editor.set_read_only(sync.is_unreadable(), cx);
+            editor
+        });
+        let subscriptions = [
+            cx.subscribe(&editor, |this, _, event, cx| {
+                if *event == EditorEvent::Changed {
+                    this.edited(cx);
+                }
+            }),
+            cx.subscribe(disk, |this, _, changes: &Changes, cx| {
+                if changes.affect(&this.path) {
+                    this.read(cx);
+                }
+            }),
+        ];
+        let this = cx.weak_entity();
+        cx.default_global::<Documents>().0.push(this);
+        let mut document = Self {
+            path,
+            editor,
+            sync,
+            has_save_failed: false,
+            is_locked: false,
+            save: None,
+            read: None,
+            _subscriptions: subscriptions,
+        };
+        // It may have changed between being read and being watched.
+        document.read(cx);
+        document
+    }
+
+    pub fn editor(&self) -> &Entity<Editor> {
+        &self.editor
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The file is at `path` now.
+    pub fn moved(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let folder = path.parent().map(Path::to_owned).unwrap_or_default();
+        self.editor.update(cx, |editor, cx| editor.set_folder(folder, cx));
+        self.path = path;
+    }
+
+    /// Whether the file is there. A note has AI notes once it has the file for them.
+    pub fn exists(&self) -> bool {
+        !self.sync.is_missing()
+    }
+
+    pub fn trouble(&self) -> Option<Trouble> {
+        if self.sync.is_unreadable() {
+            Some(Trouble::Unreadable)
+        } else if self.sync.has_conflict() {
+            Some(Trouble::Conflict)
+        } else {
+            self.has_save_failed.then_some(Trouble::SaveFailed)
+        }
+    }
+
+    fn text(&self, cx: &mut Context<Self>) -> String {
+        self.editor.update(cx, |editor, _| editor.markdown().to_owned())
+    }
+
+    fn edited(&mut self, cx: &mut Context<Self>) {
+        self.sync.edited();
+        self.save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_DELAY).await;
+            // The document saved itself if it was closed in the meantime.
+            _ = this.update(cx, Self::save);
+        }));
+    }
+
+    /// Writes pending edits now.
+    pub fn save(&mut self, cx: &mut Context<Self>) {
+        self.save = None;
+        if !self.sync.wants_saving() {
+            return;
+        }
+        let text = self.text(cx);
+        let result = read_file(&self.path).and_then(|current| {
+            if self.sync.may_write(&current, &text) {
+                write_atomically(&self.path, &text)?;
+                self.sync.saved(text);
+            }
+            Ok(())
+        });
+        if let Err(error) = &result {
+            tracing::error!("saving {} failed: {error}", self.path.display());
+        }
+        self.has_save_failed = result.is_err();
+        cx.notify();
+    }
+
+    fn read(&mut self, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        let read = disk::read(&cx.entity(), move || read_file(&path), Self::file_read, cx);
+        self.read = Some(read);
+    }
+
+    fn file_read(&mut self, file: io::Result<FileText>, cx: &mut Context<Self>) {
+        self.read = None;
+        let latest = match file {
+            Ok(latest) => latest,
+            Err(error) => {
+                tracing::error!("reading {} after a change failed: {error}", self.path.display());
+                return;
+            }
+        };
+        let text = self.text(cx);
+        if self.sync.file_changed(latest, &text) {
+            self.show_file(cx);
+        }
+        cx.notify();
+    }
+
+    fn show_file(&mut self, cx: &mut Context<Self>) {
+        self.save = None;
+        let (text, is_unreadable) = (self.sync.shown().to_owned(), self.sync.is_unreadable());
+        self.editor.update(cx, |editor, cx| {
+            editor.set_markdown(&text, cx);
+            editor.set_read_only(is_unreadable || self.is_locked, cx);
+        });
+    }
+
+    /// Keeps the user from typing while someone else is about to write the file.
+    pub fn set_locked(&mut self, is_locked: bool, cx: &mut Context<Self>) {
+        self.is_locked = is_locked;
+        let is_read_only = is_locked || self.sync.is_unreadable();
+        self.editor.update(cx, |editor, cx| editor.set_read_only(is_read_only, cx));
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.is_locked
+    }
+
+    /// Settles a conflict: shows the file and drops the edits.
+    pub fn take_file(&mut self, cx: &mut Context<Self>) {
+        self.sync.take_file();
+        self.show_file(cx);
+        cx.notify();
+    }
+
+    /// Settles a conflict: keeps the edits and replaces the file, unless it changed yet again.
+    pub fn keep_edits(&mut self, cx: &mut Context<Self>) {
+        self.sync.keep_edits();
+        self.save(cx);
+    }
+
+    /// Replaces the whole text, as if the user had typed it.
+    pub fn replace(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.editor.update(cx, |editor, cx| editor.set_markdown(text, cx));
+        self.sync.edited();
+        self.save(cx);
+    }
+}
+
+/// Reads a file that may be missing or may not be text.
+pub fn read_file(path: &Path) -> io::Result<FileText> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(FileText::Text(text)),
+        Err(error) => match error.kind() {
+            io::ErrorKind::NotFound => Ok(FileText::Missing),
+            io::ErrorKind::InvalidData | io::ErrorKind::PermissionDenied => Ok(FileText::Unreadable),
+            _ => Err(error),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests;
