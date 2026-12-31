@@ -5,9 +5,9 @@ use gpui_kit::{component::ActiveTheme as _, *};
 use crate::{outline::Role, text::TextStyle};
 
 /// The widest a line of text gets. Longer ones are hard to follow back.
-pub(crate) const COLUMN_WIDTH: Pixels = px(720.);
+pub const COLUMN_WIDTH: Pixels = px(720.);
 /// Space on either side of the column when the pane is narrower than it.
-pub(crate) const PAGE_INSET: Pixels = px(28.);
+pub const PAGE_INSET: Pixels = px(28.);
 pub(crate) const PAGE_TOP: Pixels = px(20.);
 /// Room below the last line, so that typing never happens at the very edge.
 pub(crate) const PAGE_BOTTOM: Pixels = px(120.);
@@ -44,9 +44,9 @@ pub(crate) fn gap(above: Option<&Role>, role: &Role) -> Pixels {
 pub(crate) fn text_style(role: &Role, cx: &App) -> TextStyle {
     let theme = cx.theme();
     let ((size, line_height), weight) = match role {
-        Role::Heading(1) => ((26., 34.), FontWeight::BOLD),
-        Role::Heading(2) => ((20., 28.), FontWeight::BOLD),
-        Role::Heading(3) => ((17., 26.), FontWeight::SEMIBOLD),
+        Role::Heading(1) => ((22., 30.), FontWeight::BOLD),
+        Role::Heading(2) => ((18., 26.), FontWeight::BOLD),
+        Role::Heading(3) => ((16., 24.), FontWeight::SEMIBOLD),
         Role::Heading(_) | Role::TableHeader => (BODY, FontWeight::SEMIBOLD),
         Role::Code | Role::Other => (CODE, FontWeight::NORMAL),
         _ => (BODY, FontWeight::NORMAL),

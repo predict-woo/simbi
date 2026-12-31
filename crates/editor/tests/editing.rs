@@ -250,3 +250,12 @@ fn an_input_method_composes_in_place(cx: &mut TestAppContext) {
     });
     assert_eq!(page.markdown(cx).trim_end(), "한글");
 }
+
+#[gpui_kit::test]
+fn a_moved_note_keeps_its_relative_images_and_unsaved_words(cx: &mut TestAppContext) {
+    let page = Page::open("![A plan](files/plan.png)\n\nWords\n", cx);
+    page.press("cmd-down", cx);
+    page.type_text(" and more", cx);
+    page.editor.update(cx, |editor, cx| editor.set_folder("/elsewhere".into(), cx));
+    assert_eq!(page.markdown(cx), "![A plan](files/plan.png)\n\nWords and more\n");
+}

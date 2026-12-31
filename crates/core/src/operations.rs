@@ -5,9 +5,10 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::{fs, iter};
 
-use objc2_foundation::{NSFileManager, NSURL};
+use objc2::rc::Retained;
+use objc2_foundation::{NSError, NSFileManager, NSURL};
 
-use crate::{NoteFolder, SidebarOrder};
+use crate::{FileName, NoteFolder, SidebarOrder};
 
 #[derive(Debug, thiserror::Error)]
 pub enum OperationError {
@@ -18,8 +19,9 @@ pub enum OperationError {
     AlreadyExists(PathBuf),
     #[error("{0}")]
     Io(#[from] io::Error),
+    /// What macOS says went wrong.
     #[error("{0}")]
-    Trash(String),
+    System(String),
 }
 
 type Result<T, E = OperationError> = std::result::Result<T, E>;
@@ -57,10 +59,30 @@ pub fn rename(path: &Path, new_name: &str) -> Result<PathBuf> {
 }
 
 pub fn trash(path: &Path) -> Result<()> {
-    let url = NSURL::from_file_path(path).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-    NSFileManager::defaultManager()
-        .trashItemAtURL_resultingItemURL_error(&url, None)
-        .map_err(|error| OperationError::Trash(error.localizedDescription().to_string()))
+    Ok(NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&*url(path)?, None)?)
+}
+
+/// Copies a file into the note's `files/`. Also a folder: macOS shows many documents as
+/// one file that really are folders. The original stays as it is.
+pub fn attach(note: &NoteFolder, source: &Path) -> Result<()> {
+    let folder = note.files_dir();
+    note.create_dir(&folder)?;
+    let name = FileName::of(source);
+    // Hidden until the copy is complete, so that nobody sees half a file.
+    let hidden = tempfile::Builder::new().prefix(".").tempdir_in(&folder)?;
+    let partial = hidden.path().join(name.as_str());
+    NSFileManager::defaultManager().copyItemAtURL_toURL_error(&*url(source)?, &*url(&partial)?)?;
+    Ok(fs::rename(&partial, folder.join(available_file_name(&folder, name.as_str())))?)
+}
+
+fn url(path: &Path) -> io::Result<Retained<NSURL>> {
+    NSURL::from_file_path(path).ok_or_else(|| io::ErrorKind::InvalidInput.into())
+}
+
+impl From<Retained<NSError>> for OperationError {
+    fn from(error: Retained<NSError>) -> Self {
+        Self::System(error.localizedDescription().to_string())
+    }
 }
 
 /// Whether the folder at `path` is a note or somewhere inside one.
@@ -154,6 +176,34 @@ mod tests {
         let tree = FileTree::scan(root.path());
         let names: Vec<_> = tree.nodes.iter().map(|node| node.name.as_str()).collect();
         assert_eq!(names, ["New Note", "Zulu", "Alpha"]);
+    }
+
+    #[test]
+    fn files_and_folders_are_attached_under_free_names() {
+        let root = tempfile::tempdir().unwrap();
+        let note = create_note(root.path(), "Standup").unwrap();
+        let (file, folder) = (root.path().join("plan.pdf"), root.path().join("slides.key"));
+        fs::write(&file, "plan").unwrap();
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("data"), "slides").unwrap();
+
+        for source in [&file, &file, &folder] {
+            attach(&note, source).unwrap();
+        }
+
+        let mut names = names_in(&note.files_dir());
+        names.sort();
+        assert_eq!(names, ["plan 2.pdf", "plan.pdf", "slides.key"]);
+        assert_eq!(fs::read_to_string(note.files_dir().join("slides.key/data")).unwrap(), "slides");
+        assert!(file.exists());
+    }
+
+    #[test]
+    fn a_failed_copy_leaves_nothing_behind() {
+        let root = tempfile::tempdir().unwrap();
+        let note = create_note(root.path(), "Standup").unwrap();
+        attach(&note, &root.path().join("missing.pdf")).unwrap_err();
+        assert_eq!(names_in(&note.files_dir()), [] as [&str; 0]);
     }
 
     #[test]
@@ -265,6 +315,6 @@ mod tests {
     #[test]
     fn trashing_what_is_not_there_says_so() {
         let root = tempfile::tempdir().unwrap();
-        assert!(matches!(trash(&root.path().join("Gone")), Err(OperationError::Trash(_))));
+        assert!(matches!(trash(&root.path().join("Gone")), Err(OperationError::System(_))));
     }
 }

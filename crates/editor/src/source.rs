@@ -27,6 +27,10 @@ impl Source {
         &self.text
     }
 
+    pub fn set_folder(&mut self, folder: PathBuf) {
+        self.folder = folder;
+    }
+
     pub fn folder(&self) -> &Path {
         &self.folder
     }

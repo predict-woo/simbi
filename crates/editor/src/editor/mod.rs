@@ -158,9 +158,20 @@ impl Editor {
     /// Takes in text the file got from somewhere else. The caret stays with
     /// the text it was in, and undo brings the old text back.
     pub fn set_markdown(&mut self, markdown: &str, cx: &mut Context<Self>) {
-        if markdown == self.source.text() {
-            return;
+        if markdown != self.source.text() {
+            self.read(markdown, cx);
         }
+    }
+
+    /// The file is in another folder now.
+    pub fn set_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        // The document has the full paths of its images, which are different ones now.
+        let markdown = self.markdown().to_owned();
+        self.source.set_folder(folder);
+        self.read(&markdown, cx);
+    }
+
+    fn read(&mut self, markdown: &str, cx: &mut Context<Self>) {
         self.core.take_revision(self.source.read(markdown));
         self.composing = None;
         self.insert_menu = None;
