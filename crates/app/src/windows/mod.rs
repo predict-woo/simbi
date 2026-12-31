@@ -26,6 +26,7 @@ use crate::app::{Foundation, Simbi};
 use crate::documents::Documents;
 use crate::library::{Library, LibraryEvent, Move};
 use crate::menus::{self, CloseWindow, Minimize, Zoom};
+use placement::Place;
 
 pub use chats::show_chats;
 pub use inspector::show_inspector;
@@ -108,7 +109,7 @@ struct Shape {
     size: Size<Pixels>,
     min_size: Size<Pixels>,
     /// In the middle of the screen without one.
-    place: Option<Bounds<Pixels>>,
+    place: Option<Place>,
 }
 
 impl Shape {
@@ -147,10 +148,13 @@ fn open<V: Render>(
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
 ) {
     cx.default_global::<Windows>().0.insert(subject.clone(), Slot::Opening);
+    let (display_id, bounds) = match shape.place {
+        Some(Place { display, bounds }) => (Some(display), bounds),
+        None => (None, Bounds::centered(None, shape.size, cx)),
+    };
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(
-            shape.place.unwrap_or_else(|| Bounds::centered(None, shape.size, cx)),
-        )),
+        display_id,
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(shape.min_size),
         titlebar: Some(TitlebarOptions { title: Some(shape.title), ..TitleBar::title_bar_options() }),
         ..TitleBar::window_options()

@@ -62,7 +62,7 @@ impl MainWindow {
             cx.observe(&library, |_, _, cx| cx.notify()),
             // Closing the window enters a title that is being typed.
             cx.on_release(|this, cx| this.library.update(cx, Library::apply_typed_name)),
-            cx.observe_window_bounds(window, |_, window, cx| placement::save(&Simbi::global(cx).defaults, window)),
+            cx.observe_window_bounds(window, |_, window, cx| placement::save(&Simbi::global(cx).defaults, window, cx)),
         ];
         let mut this = Self {
             library,

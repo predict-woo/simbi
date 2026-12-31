@@ -138,11 +138,13 @@ impl TranscriptPanel {
             multiple: false,
             prompt: Some("Import".into()),
         });
-        let importer = self.jobs.read(cx).importer().clone();
-        cx.spawn(async move |_, cx| {
-            if let Ok(Ok(Some(files))) = chosen.await {
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(files))) = chosen.await else { return };
+            // The note may have been closed in the meantime.
+            _ = this.update(cx, |this, cx| {
+                let importer = this.jobs.read(cx).importer().clone();
                 importer.update(cx, |importer, cx| files.iter().for_each(|file| importer.start(file, cx)));
-            }
+            });
         })
         .detach();
     }
@@ -185,7 +187,8 @@ impl Render for TranscriptPanel {
                         .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),
                 )
             });
-        let banners = damage.into_iter().chain(trouble::banners(&self.jobs, cx));
+        let silence = self.player.read(cx).failure().map(Banner::new);
+        let banners = damage.into_iter().chain(silence).chain(trouble::banners(&self.jobs, cx));
         let can_import = !self.jobs.read(cx).is_listening(cx) && !self.player.read(cx).has_audio();
         let import = Button::new("import").ghost().small().label("Import audio or video…");
         let empty = v_flex()

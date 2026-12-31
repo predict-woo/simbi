@@ -4,6 +4,7 @@ use std::time::Duration;
 use gpui_kit::{Entity, TestAppContext};
 use simbi_audio::duration_of;
 use simbi_audio::webm::AudioFile;
+use simbi_codex::ServerEvent;
 use simbi_core::{NoteFolder, NoteState, Transcript};
 
 use super::*;
@@ -147,6 +148,20 @@ fn an_attached_file_is_converted_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_file_is_not_converted_over_and_over_when_the_note_cannot_be_written(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    let note = app.add_note("Standup", cx);
+    fs::create_dir_all(note.state_file()).unwrap();
+    fs::create_dir(note.files_dir()).unwrap();
+    fs::write(note.files_dir().join("plan.txt"), "a plan").unwrap();
+    let files = app.jobs_of("Standup", cx).read_with(cx, |jobs, _| jobs.files().clone());
+    app.settle(cx);
+    app.disk_changed(cx);
+    let states: Vec<_> = files.read_with(cx, |files, _| files.list().map(|file| file.state).collect());
+    assert_eq!(states, [FileState::Failed]);
+}
+
+#[gpui_kit::test]
 fn a_recording_becomes_a_transcript_and_then_ai_notes(cx: &mut TestAppContext) {
     let app = TestApp::start(cx);
     let note = app.add_note("Standup", cx);
@@ -229,4 +244,24 @@ fn a_recording_ends_when_its_note_is_deleted(cx: &mut TestAppContext) {
     assert_eq!(failures.borrow()[0].title, "The recording of “Standup” has ended");
     assert!(!recorder.read_with(cx, |recorder, _| recorder.is_active()));
     assert!(!app.path("Standup").exists());
+}
+
+#[gpui_kit::test]
+fn a_note_gets_its_title_only_once_its_transcript_is_corrected(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    app.simbi.settings.update(cx, |settings, cx| settings.update(|settings| settings.ai_notes_enabled = false, cx));
+    let recorder = app.record("New Note", cx);
+    assert_eq!(app.turns(), 1, "the fixer reads its instructions");
+    app.server.end_next_turn(Some("Weekly Sync"));
+    recorder.update(cx, Recorder::stop);
+    app.wait(Duration::from_secs(4), cx);
+    assert_eq!(app.turns(), 2, "there is a title");
+    assert!(app.path("New Note").exists());
+
+    // It can't check the cue that came meanwhile, not even at the second try.
+    app.server.refuse("turn/start", 2);
+    let thread = "thread-1".into();
+    app.server.send(&ServerEvent::TurnEnded { thread, turn: Some("turn-1".into()), failure: None });
+    app.wait(Duration::from_secs(1), cx);
+    assert!(app.path("Weekly Sync").exists());
 }

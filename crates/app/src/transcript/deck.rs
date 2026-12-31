@@ -271,6 +271,8 @@ impl Render for Deck {
         let (surface, radius) = (theme.background, theme.radius_lg);
         let can_play = self.player.read(cx).is_available();
         let import = self.render_import(cx);
+        // An import waits for a recording to end, which someone has to be able to do.
+        let can_record = import.is_none() || self.recorder.read(cx).is_active();
         v_flex()
             .flex_shrink_0()
             .p_2()
@@ -280,7 +282,8 @@ impl Render for Deck {
             .border_color(edge)
             .bg(surface)
             .when(can_play, |deck| deck.child(self.render_player(cx)))
-            .child(import.unwrap_or_else(|| self.render_recorder(cx)))
+            .children(import)
+            .when(can_record, |deck| deck.child(self.render_recorder(cx)))
     }
 }
 

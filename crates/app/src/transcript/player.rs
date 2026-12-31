@@ -29,6 +29,8 @@ pub struct Player {
     start_at: Option<Duration>,
     /// Follows the position. There is one exactly while it plays.
     playing: Option<Task<()>>,
+    /// Why the recording can't be heard.
+    failure: Option<&'static str>,
     _changes: Subscription,
 }
 
@@ -54,6 +56,7 @@ impl Player {
             position: Duration::ZERO,
             start_at: None,
             playing: None,
+            failure: None,
             _changes: changes,
         };
         player.refresh(cx);
@@ -77,6 +80,11 @@ impl Player {
     /// What is heard now, or where Play goes on.
     pub fn position(&self) -> Duration {
         self.position
+    }
+
+    /// Why the recording can't be heard, for the user.
+    pub fn failure(&self) -> Option<&'static str> {
+        self.failure.filter(|_| self.is_available())
     }
 
     pub fn is_playing(&self) -> bool {
@@ -106,14 +114,19 @@ impl Player {
     pub fn play_from(&mut self, position: Duration, cx: &mut Context<Self>) {
         let Some(playback) = &mut self.playback else {
             self.start_at = Some(position);
+            if self.opening.is_none() {
+                self.open(cx);
+            }
             return;
         };
+        self.failure = None;
         // After the end it starts over.
         self.position = if position < playback.duration() { position } else { Duration::ZERO };
         self.playing = match playback.play_from(self.position) {
             Ok(()) => Some(Self::follow(playback, cx)),
             Err(error) => {
                 tracing::error!("playing the recording failed: {error:?}");
+                self.failure = Some("The recording can't be played right now. Check the Mac's sound output.");
                 None
             }
         };
@@ -185,11 +198,17 @@ impl Player {
             _ = this.update(cx, |this, cx| {
                 this.opening = None;
                 match playback {
-                    Ok(playback) => this.playback = Some(playback),
-                    Err(error) => tracing::error!("the recording can't be opened: {error:?}"),
-                }
-                if let Some(position) = this.start_at.take() {
-                    this.play_from(position, cx);
+                    Ok(playback) => {
+                        this.playback = Some(playback);
+                        if let Some(position) = this.start_at.take() {
+                            this.play_from(position, cx);
+                        }
+                    }
+                    Err(error) => {
+                        tracing::error!("the recording can't be opened: {error:?}");
+                        this.failure = Some("The recording can't be opened. The file audio.webm may be damaged.");
+                        this.start_at = None;
+                    }
                 }
                 cx.notify();
             });
@@ -198,6 +217,7 @@ impl Player {
 
     fn close(&mut self) {
         (self.playback, self.opening, self.playing, self.start_at) = (None, None, None, None);
+        self.failure = None;
         self.position = Duration::ZERO;
     }
 }

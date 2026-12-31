@@ -73,7 +73,7 @@ impl Activity {
 impl NoteView {
     pub fn new(snapshot: NoteSnapshot, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let NoteSnapshot { note, my_notes, ai_notes, transcript } = snapshot;
-        let Simbi { disk, library, jobs, .. } = Simbi::global(cx).clone();
+        let Simbi { disk, library, jobs, codex, .. } = Simbi::global(cx).clone();
         let jobs = jobs.update(cx, |jobs, cx| jobs.of(&note, cx));
 
         let title = cx.new(|cx| TitleField::new(note.name().as_str().to_owned().into(), window, cx));
@@ -99,6 +99,7 @@ impl NoteView {
             cx.observe(&my_notes, |_, _, cx| cx.notify()),
             cx.observe(&ai_notes, |_, _, cx| cx.notify()),
             cx.observe(&transcript, |_, _, cx| cx.notify()),
+            cx.observe(&codex, |_, _, cx| cx.notify()),
         ];
         let activity = Activity::of(&jobs, cx);
         ai_notes.update(cx, |document, cx| document.set_locked(activity.is_writing, cx));
@@ -294,6 +295,9 @@ impl NoteView {
             .label(if is_writing { "Writing…" } else { label })
             .loading(is_writing)
             .disabled(!is_writing && !jobs.can_write_summary(cx))
+            .when(!Simbi::global(cx).codex.read(cx).is_connected(), |button| {
+                button.tooltip("Codex writes them, once you are signed in to ChatGPT")
+            })
             .on_click(cx.listener(move |this, _, _, cx| this.write_summary(from_scratch, cx)))
     }
 

@@ -24,6 +24,9 @@ pub struct Files {
     /// Files whose thread the user went on in, from a viewer. The hold keeps the thread from
     /// being archived when they close it in the middle of a turn.
     continued: HashMap<FileName, ThreadHold>,
+    /// Files that could not be converted since the app started. The note's state says so too,
+    /// but when it can't be written they must not be tried over and over.
+    failed: HashSet<FileName>,
     /// How many times files are being copied in.
     copying: usize,
     copy_error: Option<String>,
@@ -84,6 +87,7 @@ impl Files {
             found: Vec::new(),
             converting: HashMap::new(),
             continued: HashMap::new(),
+            failed: HashSet::new(),
             copying: 0,
             copy_error: None,
             read: None,
@@ -105,6 +109,9 @@ impl Files {
     fn state_of(&self, found: &Found) -> FileState {
         if self.is_working_on(&found.name) {
             return FileState::Converting;
+        }
+        if self.failed.contains(&found.name) {
+            return FileState::Failed;
         }
         match found.conversion.as_ref().map(|conversion| conversion.status) {
             Some(ConversionStatus::Failed) => FileState::Failed,
@@ -178,11 +185,15 @@ impl Files {
     fn convert(&mut self, name: FileName, cx: &mut Context<Self>) {
         let (agents, note, file) = (self.context.agents.clone(), self.note.clone(), name.clone());
         let conversion = cx.spawn(async move |this, cx| {
-            if let Err(error) = agents.convert(&note, &file).await {
+            let result = agents.convert(&note, &file).await;
+            if let Err(error) = &result {
                 tracing::error!("converting {file} failed: {error}");
             }
             // The result is on disk for whoever opens the note next.
             _ = this.update(cx, |this, cx| {
+                if result.is_err() {
+                    this.failed.insert(file.clone());
+                }
                 // What was found before says that the file still needs converting.
                 if let Some(found) = this.found.iter_mut().find(|found| found.name == file) {
                     *found = find_one(&this.note, file.clone(), &NoteState::current(&this.note));
@@ -208,6 +219,7 @@ impl Files {
         match follow_conversion(event, &self.note, &converting) {
             Some(ConversionTurn::Started { file, thread }) => {
                 let hold = self.context.codex.read(cx).server().hold(thread);
+                self.failed.remove(&file);
                 self.continued.insert(file, hold);
             }
             Some(ConversionTurn::Ended { file }) => _ = self.continued.remove(&file),
@@ -268,6 +280,8 @@ impl Files {
     }
 
     fn forget(&mut self, name: &FileName) {
+        self.failed.remove(name);
+        self.continued.remove(name);
         if let Err(error) = NoteState::update(&self.note, |state| state.conversions.remove(name)) {
             tracing::error!("forgetting the conversion of {name} failed: {error}");
         }

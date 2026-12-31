@@ -103,20 +103,25 @@ fn ask_to_relaunch(folder: PathBuf, window: &mut Window, cx: &mut App) {
             .description(format!("It will use {}. Your notes stay where they are.", abbreviated(&folder)))
             .confirm()
             .ok_text("Relaunch")
-            .on_ok(move |_, _, cx| {
-                switch_to(&folder, cx);
+            .on_ok(move |_, window, cx| {
+                switch_to(&folder, window, cx);
                 true
             })
     });
 }
 
-fn switch_to(folder: &Path, cx: &mut App) {
+fn switch_to(folder: &Path, window: &mut Window, cx: &mut App) {
     let relaunched = cx.app_path().and_then(|bundle| Ok(relaunch_after_quit(&bundle)?));
     match relaunched {
         Ok(()) => {
             Home::choose_root(folder, &Simbi::global(cx).defaults);
             cx.quit();
         }
-        Err(error) => tracing::error!("Simbi can't relaunch: {error:?}"),
+        Err(error) => {
+            tracing::error!("Simbi can't relaunch: {error:?}");
+            window.open_alert_dialog(cx, |alert, _, _| {
+                alert.title("Simbi can't relaunch").description("The notes folder stays as it is.")
+            });
+        }
     }
 }
