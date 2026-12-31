@@ -1,0 +1,29 @@
+[package]
+name = "simbi-recording"
+description = "Recording and importing: cutting, transcribing, transcripts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+reqwest.workspace = true
+serde.workspace = true
+sha2.workspace = true
+simbi-audio.workspace = true
+simbi-codex.workspace = true
+simbi-core.workspace = true
+simbi-coreml.workspace = true
+simbi-diarizer.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util"] }
+tracing.workspace = true
+
+[dev-dependencies]
+simbi-codex = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["test-util"] }
+wiremock.workspace = true
+
+[lints]
+workspace = true
