@@ -16,7 +16,7 @@ use simbi_core::transcript::speaker::RenameError;
 use super::deck::Deck;
 use super::list::{ListEvent, TranscriptList};
 use super::player::Player;
-use super::{Transcript, trouble};
+use super::{Transcript, leave_text, trouble};
 use crate::app::Simbi;
 use crate::jobs::NoteJobs;
 use crate::ui::{Banner, icon_button};
@@ -115,6 +115,16 @@ impl TranscriptPanel {
         self.list.update(cx, |list, cx| list.reveal(position, cx));
     }
 
+    /// Plays the recording or pauses it. Returns whether there is one to hear.
+    pub fn play_pause(&mut self, cx: &mut Context<Self>) -> bool {
+        self.player.update(cx, |player, cx| {
+            if player.is_available() {
+                player.toggle(cx);
+            }
+            player.is_available()
+        })
+    }
+
     /// The moment a timestamp would stand for now: what is being recorded, or else where
     /// playback is. `None` without a recording.
     pub fn moment(&self, cx: &App) -> Option<Duration> {
@@ -132,7 +142,10 @@ impl TranscriptPanel {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ListEvent::Play(position) => self.player.update(cx, |player, cx| player.play_from(*position, cx)),
+            ListEvent::Play(position) => {
+                leave_text(window, cx);
+                self.player.update(cx, |player, cx| player.play_from(*position, cx));
+            }
             ListEvent::RenameSpeaker { from, to } => {
                 let renaming = self.jobs.read(cx).transcriber().read(cx).rename_speaker(from.clone(), to.clone());
                 cx.spawn_in(window, async move |_, cx| {

@@ -23,7 +23,7 @@ use simbi_core::{Changes, FileTree, Home};
 use crate::disk::Disk;
 use crate::jobs::{Jobs, Titled};
 
-pub use sidebar::{Sidebar, init};
+pub use sidebar::{KEY_CONTEXT as SIDEBAR, Sidebar, init};
 
 /// The notes folder and the item that is open.
 pub struct Library {

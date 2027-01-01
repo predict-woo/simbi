@@ -182,6 +182,9 @@ fn open<V: Render>(
     .detach();
 }
 
+/// The key context of a window while nothing in particular has its focus.
+pub const IDLE: &str = "Idle";
+
 /// Has the focus of a window while nothing else in it does. Commands go to what has the focus,
 /// and from there outwards, so without any they would not arrive at all.
 struct Fallback {
@@ -218,7 +221,7 @@ fn frame(id: &'static str, window: &mut Window, cx: &mut App) -> Stateful<Div> {
         .on_action(|_: &Minimize, window, _| window.minimize_window())
         .on_action(|_: &Zoom, window, _| window.zoom_window())
         // Without a size, so that no click ends up here.
-        .child(div().track_focus(&fallback))
+        .child(div().key_context(IDLE).track_focus(&fallback))
 }
 
 /// The title of a window other than the main one.

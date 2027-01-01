@@ -1,8 +1,12 @@
+mod space_key;
+
 use std::fs;
 use std::ops::Range;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, ClipboardItem, Modifiers, Pixels, TestAppContext, VisualTestContext, point};
+use gpui_kit::{
+    AnyWindowHandle, ClipboardItem, ElementId, Modifiers, Pixels, TestAppContext, VisualTestContext, point,
+};
 
 use super::*;
 use crate::menus::CloseWindow;

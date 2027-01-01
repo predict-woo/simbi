@@ -26,7 +26,7 @@ use crate::app::Simbi;
 use crate::documents::{Document, trouble_banner};
 use crate::jobs::{NoteJobs, Summary, SummaryState};
 use crate::library::Library;
-use crate::transcript::{Transcript, TranscriptPanel};
+use crate::transcript::{Transcript, TranscriptPanel, leave_text};
 use crate::ui::Banner;
 
 use files::FileShelf;
@@ -100,8 +100,8 @@ impl NoteView {
         let files = cx.new(|cx| FileShelf::new(note.clone(), jobs.read(cx).files().clone(), cx));
         let subscriptions = vec![
             cx.subscribe_in(&title, window, Self::title_changed),
-            cx.subscribe(&my_notes.read(cx).editor().clone(), Self::follow_link),
-            cx.subscribe(&ai_notes.read(cx).editor().clone(), Self::follow_link),
+            cx.subscribe_in(&my_notes.read(cx).editor().clone(), window, Self::follow_link),
+            cx.subscribe_in(&ai_notes.read(cx).editor().clone(), window, Self::follow_link),
             cx.observe(&my_notes, |_, _, cx| cx.notify()),
             cx.observe(&ai_notes, |_, _, cx| cx.notify()),
             cx.observe(&transcript, |_, _, cx| cx.notify()),
@@ -214,10 +214,11 @@ impl NoteView {
     }
 
     /// A `[[12:34]]` in the text plays that moment of the recording.
-    fn follow_link(&mut self, _: Entity<Editor>, event: &EditorEvent, cx: &mut Context<Self>) {
+    fn follow_link(&mut self, _: &Entity<Editor>, event: &EditorEvent, window: &mut Window, cx: &mut Context<Self>) {
         if let EditorEvent::TargetClicked(target) = event
             && let Some(position) = citation::parse(target)
         {
+            leave_text(window, cx);
             self.panel.update(cx, |panel, cx| panel.go_to(position, cx));
             cx.emit(NoteViewEvent::TranscriptWanted);
         }
@@ -282,6 +283,10 @@ impl NoteView {
             .child(Tab::new().label("My notes"))
             .child(Tab::new().label("AI notes"))
             .on_click(cx.listener(|this, index, window, cx| {
+                // The keyboard goes on from the tab it chose. A click only turns the page.
+                if !window.last_input_was_keyboard() {
+                    window.blur(cx);
+                }
                 this.show(if *index == Page::AiNotes as usize { Page::AiNotes } else { Page::MyNotes }, window, cx);
             }));
         let can_start_over = page == Page::AiNotes && !jobs.is_listening(cx);

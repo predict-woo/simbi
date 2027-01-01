@@ -7,8 +7,10 @@ use objc2_app_kit::NSApplication;
 use simbi_editor::{EditLink, KEY_CONTEXT as EDITOR, ToggleFormat, TurnInto};
 
 use crate::app::Simbi;
+use crate::library::SIDEBAR;
+use crate::transcript::PLAYER;
 use crate::updates::Updates;
-use crate::windows;
+use crate::windows::{self, IDLE};
 
 actions!(
     simbi,
@@ -30,10 +32,15 @@ actions!(
         ShowChats,
         ToggleSidebar,
         ToggleTranscript,
+        /// Plays the recording of the open note, or pauses it.
+        PlayPause,
     ]
 );
 
 pub fn init(cx: &mut App) {
+    // Where the space key has nothing else to do. Text needs it, and so do menus and a button that
+    // was reached with the Tab key.
+    let spare_space_key = format!("{IDLE} || {PLAYER} || {SIDEBAR} && !PopupMenu");
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-,", ShowSettings, None),
@@ -47,6 +54,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("alt-cmd-c", ShowChats, None),
         KeyBinding::new("ctrl-cmd-s", ToggleSidebar, None),
         KeyBinding::new("alt-cmd-t", ToggleTranscript, None),
+        KeyBinding::new("space", PlayPause, Some(&spare_space_key)),
         // Shown next to the menu items. The editor binds the same keys itself.
         KeyBinding::new("alt-cmd-0", TurnInto::Paragraph, Some(EDITOR)),
         KeyBinding::new("alt-cmd-1", TurnInto::Heading(1), Some(EDITOR)),

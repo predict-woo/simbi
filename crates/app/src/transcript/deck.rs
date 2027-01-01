@@ -11,8 +11,8 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, FontWeight, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Window, div, relative, text,
+    AnyElement, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, relative, text,
 };
 use simbi_codex::FixerStatus;
 use simbi_core::transcript::{citation, speaker};
@@ -21,8 +21,8 @@ use simbi_recording::import::ImportStage;
 use simbi_recording::models::ModelStatus;
 use simbi_recording::recording::RecordingStatus;
 
-use super::Transcript;
 use super::player::Player;
+use super::{PLAYER, Transcript, leave_text};
 use crate::app::Simbi;
 use crate::jobs::{Importer, NoteJobs, Recorder, RecorderState};
 use crate::settings::SourcesButton;
@@ -141,6 +141,8 @@ impl Deck {
             if player.is_playing() { (IconName::Pause, "Pause") } else { (IconName::Play, "Play the recording") };
         let position = self.scrubbing.unwrap_or(player.position());
         h_flex()
+            .key_context(PLAYER)
+            .capture_any_mouse_down(|_, window, cx| leave_text(window, cx))
             .gap_2()
             .child(
                 icon_button("play", icon, name)

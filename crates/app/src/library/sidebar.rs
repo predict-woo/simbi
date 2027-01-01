@@ -46,7 +46,7 @@ actions!(
     ]
 );
 
-const KEY_CONTEXT: &str = "Sidebar";
+pub const KEY_CONTEXT: &str = "Sidebar";
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([

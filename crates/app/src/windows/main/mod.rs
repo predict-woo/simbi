@@ -27,8 +27,9 @@ use footer::Footer;
 use crate::app::Simbi;
 use crate::documents::Documents;
 use crate::library::{Library, LibraryEvent, Move, Sidebar};
-use crate::menus::{NewFolder, NewNote, ShowChats, ToggleSidebar, ToggleTranscript};
+use crate::menus::{NewFolder, NewNote, PlayPause, ShowChats, ToggleSidebar, ToggleTranscript};
 use crate::note::{NoteSnapshot, NoteView, NoteViewEvent};
+use crate::transcript::TranscriptPanel;
 use crate::ui::icon_button;
 use crate::windows::{Shape, Subject, frame, placement, show, show_chats};
 
@@ -158,6 +159,13 @@ impl MainWindow {
         cx.notify();
     }
 
+    fn play_pause(&mut self, _: &PlayPause, _: &mut Window, cx: &mut Context<Self>) {
+        let panel = self.note.as_ref().map(|note| note.read(cx).panel().clone());
+        if !panel.is_some_and(|panel| panel.update(cx, TranscriptPanel::play_pause)) {
+            cx.propagate();
+        }
+    }
+
     fn chat(&mut self, _: &ShowChats, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(note) = &self.note {
             let note = note.read(cx).note().clone();
@@ -250,6 +258,7 @@ impl Render for MainWindow {
             .key_context("Main")
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::toggle_transcript))
+            .on_action(cx.listener(Self::play_pause))
             .on_action(cx.listener(Self::new_folder))
             .on_action(cx.listener(Self::chat))
             .child(self.render_title_bar(cx))

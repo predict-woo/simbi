@@ -8,7 +8,7 @@ mod panel;
 mod player;
 mod trouble;
 
-use gpui_kit::{Context, Entity, Subscription, Task};
+use gpui_kit::{App, Context, Entity, Subscription, Task, Window};
 use simbi_core::{Changes, NoteFolder};
 
 pub use content::TranscriptFile;
@@ -16,6 +16,15 @@ use content::{Content, Line, LineKind};
 pub use panel::TranscriptPanel;
 
 use crate::disk::{self, Disk};
+
+/// The key context of the controls that play the recording.
+pub const PLAYER: &str = "Player";
+
+/// Whoever clicks something that plays the recording has turned to it: from then on the space key
+/// pauses instead of typing, and nothing scrolls back to the cursor.
+pub fn leave_text(window: &mut Window, cx: &mut App) {
+    window.blur(cx);
+}
 
 /// `transcript.vtt` as it is right now.
 ///
