@@ -2,13 +2,14 @@
 
 use std::cell::{Cell, RefCell};
 
-use objc2::rc::Retained;
+use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSStatusItem};
 use objc2_foundation::{NSObject, NSObjectProtocol as _};
 
 use crate::Event;
+use crate::elsewhere::{MousePress, PressesElsewhere};
 
 pub(crate) struct Ivars {
     tell: Box<dyn Fn(Event)>,
@@ -17,6 +18,10 @@ pub(crate) struct Ivars {
     /// Whether a click opens the panel. Otherwise it opens the menu, which the Mac takes care of.
     has_panel: Cell<bool>,
     is_panel_open: Cell<bool>,
+    /// While the panel is open.
+    elsewhere: RefCell<Option<PressesElsewhere>>,
+    /// The press that has closed the panel last, if one did.
+    closing_press: Cell<Option<MousePress>>,
 }
 
 define_class!(
@@ -40,13 +45,27 @@ define_class!(
                 Press::Secondary => self.show_menu(),
                 // The Mac begins or ends a session.
                 Press::Primary if self.has_sessions() => {}
+                Press::Primary if self.was_closed_by_this_press() => {}
                 Press::Primary | Press::Spoken => self.toggle_panel(),
             }
         }
 
         #[unsafe(method(statusItem:didBeginExpandedInterfaceSession:))]
         fn session_began(&self, _: &AnyObject, _: &AnyObject) {
-            self.set_panel_open(true);
+            if self.was_closed_by_this_press() {
+                // A session can only be cancelled once it has begun.
+                // SAFETY: this object has such a method, which takes nothing.
+                let () = unsafe {
+                    msg_send![self, performSelector: sel!(endSession), withObject: None::<&AnyObject>, afterDelay: 0_f64]
+                };
+            } else {
+                self.set_panel_open(true);
+            }
+        }
+
+        #[unsafe(method(endSession))]
+        fn end_session_now(&self) {
+            self.end_session();
         }
 
         #[unsafe(method(statusItemDidEndExpandedInterfaceSession:animated:))]
@@ -76,6 +95,8 @@ impl Target {
             menu: RefCell::new(NSMenu::new(main_thread)),
             has_panel: Cell::new(false),
             is_panel_open: Cell::new(false),
+            elsewhere: RefCell::new(None),
+            closing_press: Cell::new(None),
         };
         let this = Self::alloc(main_thread).set_ivars(ivars);
         // SAFETY: this is how an NSObject is initialized.
@@ -111,6 +132,11 @@ impl Target {
     pub(crate) fn panel_closed(&self) {
         // First, as what ends now is no news.
         self.ivars().is_panel_open.set(false);
+        self.ivars().elsewhere.replace(None);
+        self.end_session();
+    }
+
+    fn end_session(&self) {
         if let Some(session) = self.session() {
             // SAFETY: a session can be cancelled at any time.
             let () = unsafe { msg_send![&session, cancel] };
@@ -138,8 +164,32 @@ impl Target {
 
     fn set_panel_open(&self, is_open: bool) {
         if self.ivars().is_panel_open.replace(is_open) != is_open {
+            if is_open {
+                self.watch_elsewhere();
+            }
             (self.ivars().tell)(if is_open { Event::PanelOpens } else { Event::PanelCloses });
         }
+    }
+
+    /// The Mac doesn't tell when the item is pressed while the panel is open. Since macOS 27 that is
+    /// a press in another app, which doesn't even take the keys from the panel.
+    fn watch_elsewhere(&self) {
+        let this = Weak::new(self);
+        self.ivars().elsewhere.replace(PressesElsewhere::watch(move |press| {
+            if let Some(this) = this.load()
+                && this.ivars().is_panel_open.get()
+            {
+                this.ivars().closing_press.set(Some(press));
+                // This isn't the place to stop watching. The panel does that when it is closed.
+                this.set_panel_open(false);
+            }
+        }));
+    }
+
+    /// Whether the user has pressed the item to close the panel. It must not open again when the
+    /// press gets to the item.
+    fn was_closed_by_this_press(&self) -> bool {
+        self.ivars().closing_press.take().is_some_and(MousePress::is_going_on)
     }
 
     fn press(&self) -> Press {

@@ -3,6 +3,7 @@
 //!
 //! What the panel shows is not decided here. It can be any window that draws into a view.
 
+mod elsewhere;
 mod item;
 mod motion;
 mod panel;
