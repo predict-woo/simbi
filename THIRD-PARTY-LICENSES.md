@@ -383,8 +383,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### Apache License 2.0
 
-Applies to FluidAudio, nemotron-diarization-coreml and swift-markdown-engine.
-Full text:
+Applies to each component above marked "Apache License 2.0", under the
+copyright given there. Full text:
 <https://www.apache.org/licenses/LICENSE-2.0>
 
 ```

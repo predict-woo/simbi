@@ -119,9 +119,9 @@ def main() -> None:
     parser.add_argument("--length", required=True, type=int, help="DMG size in bytes")
     parser.add_argument("--signature", required=True, help="EdDSA signature from sign_update")
     parser.add_argument("--channel", default="stable", choices=["stable", "beta"])
-    # Defaults must match project.yml (deploymentTarget, ARCHS). Items
-    # already in the feed keep their own values, so older Macs still find
-    # the last release that supports them.
+    # Defaults must match LSMinimumSystemVersion in packaging/Info.plist and the
+    # architecture that release.yml builds for. Items already in the feed keep
+    # their own values, so older Macs still find the last release that supports them.
     parser.add_argument("--minimum-system-version", default="15.0")
     parser.add_argument("--hardware-requirements", default="arm64",
                         help='Sparkle hardware requirement ("arm64"), or "" for none')
