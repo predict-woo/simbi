@@ -62,6 +62,7 @@ fn main() -> anyhow::Result<()> {
         writing::init(cx);
         library::init(cx);
         menus::init(cx);
+        windows::init(cx);
         let (defaults, flags) = (app::defaults(), Flags::from_env());
         let wants_setup =
             onboarding::is_needed(&defaults) || flags.preview.as_ref().is_some_and(|preview| preview.onboarding);

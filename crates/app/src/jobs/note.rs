@@ -63,6 +63,7 @@ impl NoteJobs {
                 ImporterEvent::Imported => this.transcriber.update(cx, Transcriber::wait_for_end),
             }),
             cx.subscribe(&summary, |this, _, _: &SummaryEnded, cx| this.summary_ended(cx)),
+            cx.observe(&transcriber, |this, _, cx| this.changed(cx)),
             cx.observe(&summary, |this, _, cx| this.changed(cx)),
             cx.observe(&titler, |this, _, cx| this.changed(cx)),
             cx.observe(&files, |this, _, cx| this.changed(cx)),
@@ -113,6 +114,15 @@ impl NoteJobs {
     /// Whether a recording is running, or an imported file isn't part of the note's audio yet.
     pub fn is_saving_sound(&self, cx: &App) -> bool {
         self.recorder.read(cx).is_active() || self.importer.read(cx).is_writing_audio()
+    }
+
+    /// Whether anything is going on that leads somewhere by itself. What only waits, for a
+    /// connection for example, goes on with the next launch just as well.
+    pub fn is_working(&self, cx: &App) -> bool {
+        self.reason_to_stay(cx).is_some()
+            || self.transcriber.read(cx).is_working()
+            || self.recorder.read(cx).is_fixing()
+            || self.titler.read(cx).is_working()
     }
 
     /// Why the note can't be moved right now. The user would lose something.

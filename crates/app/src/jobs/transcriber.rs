@@ -48,6 +48,11 @@ impl Transcriber {
         &self.status
     }
 
+    /// Whether the transcript is about to be complete, and nothing holds it up.
+    pub fn is_working(&self) -> bool {
+        self.end.is_some() && self.status.hold.is_none()
+    }
+
     /// Emits [`Transcribed`] once everything recorded until now is in the transcript. Without
     /// a connection that may take days.
     pub fn wait_for_end(&mut self, cx: &mut Context<Self>) {
@@ -60,6 +65,7 @@ impl Transcriber {
                 if is_transcribed {
                     cx.emit(Transcribed);
                 }
+                cx.notify();
             });
         }));
     }

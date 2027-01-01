@@ -34,6 +34,8 @@ pub struct Library {
     /// The folder can't be used, because its drive is gone for example.
     is_unavailable: bool,
     scan: Option<Task<()>>,
+    /// How many times items are being renamed, moved or trashed right now.
+    moves: usize,
     /// The disk changed while a scan was running.
     is_stale: bool,
     _subscriptions: [Subscription; 2],
@@ -95,6 +97,7 @@ impl Library {
             open: None,
             is_unavailable: false,
             scan: None,
+            moves: 0,
             is_stale: false,
             _subscriptions: subscriptions,
         }
@@ -166,6 +169,11 @@ impl Library {
             let path = open.path.clone();
             self.rename(&path, &name, cx);
         }
+    }
+
+    /// Whether an item is about to get another name or place.
+    pub fn is_moving(&self) -> bool {
+        self.moves > 0
     }
 
     /// Ends everything that works in the notes, because the app is quitting. Once the future is

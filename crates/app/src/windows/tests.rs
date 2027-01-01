@@ -34,6 +34,48 @@ fn a_window_that_was_closed_opens_again(cx: &mut TestAppContext) {
     assert_eq!(cx.windows().len(), 1);
 }
 
+fn close(subject: &Subject, app: &TestApp, cx: &mut TestAppContext) {
+    let window = cx.update(|cx| match cx.global::<Windows>().0.get(subject) {
+        Some(Slot::Open(window)) => *window,
+        _ => panic!("{subject:?} isn't open"),
+    });
+    window.update(cx, |_, window, _| window.remove_window()).unwrap();
+    app.settle(cx);
+}
+
+#[gpui_kit::test]
+fn the_main_window_takes_the_others_along_and_simbi_ends_with_the_last_one(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    cx.update(show_main);
+    cx.update(show_settings);
+    app.settle(cx);
+    close(&Subject::Settings, &app, cx);
+    assert_eq!(cx.windows().len(), 1);
+    assert!(!cx.update(|cx| closing::is_over(cx)));
+
+    cx.update(show_settings);
+    app.settle(cx);
+    close(&Subject::Main, &app, cx);
+    assert!(cx.windows().is_empty());
+    assert!(cx.update(|cx| closing::is_over(cx)));
+}
+
+#[gpui_kit::test]
+fn without_windows_simbi_goes_on_until_its_work_is_done(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    let note = app.add_note("Standup", cx);
+    cx.update(show_main);
+    app.settle(cx);
+    let jobs = app.simbi.jobs.update(cx, |jobs, cx| jobs.of(&note, cx));
+    jobs.update(cx, |jobs, cx| jobs.write_summary(false, cx));
+    close(&Subject::Main, &app, cx);
+    assert!(!cx.update(|cx| closing::is_over(cx)));
+
+    app.server.end_turn();
+    app.settle(cx);
+    assert!(cx.update(|cx| closing::is_over(cx)));
+}
+
 #[gpui_kit::test]
 fn a_file_keeps_its_window_when_the_note_is_renamed(cx: &mut TestAppContext) {
     let app = TestApp::start(cx);

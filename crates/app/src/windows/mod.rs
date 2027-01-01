@@ -1,6 +1,7 @@
 //! The app's windows. Each shows one thing, and nothing is shown by two of them.
 
 mod chats;
+mod closing;
 mod inspector;
 mod main;
 mod placement;
@@ -17,7 +18,7 @@ use gpui_kit::component::{ActiveTheme as _, TitleBar, h_flex};
 use gpui_kit::{
     AnyWindowHandle, App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, Global, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, Render, SharedString, Size, Stateful, Styled as _, Subscription,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div,
+    TitlebarOptions, Window, WindowBounds, WindowId, WindowOptions, div,
 };
 
 use simbi_core::Home;
@@ -29,6 +30,7 @@ use crate::menus::{self, CloseWindow, Minimize, Zoom};
 use placement::Place;
 
 pub use chats::show_chats;
+pub use closing::init;
 pub use inspector::show_inspector;
 pub use main::show_main;
 pub use settings::show_settings;
@@ -63,8 +65,7 @@ impl Subject {
     }
 }
 
-/// The windows that were opened. One that was closed since is only noticed when it is wanted
-/// again.
+/// The windows that are open.
 #[derive(Default)]
 struct Windows(HashMap<Subject, Slot>);
 
@@ -74,6 +75,16 @@ enum Slot {
 }
 
 impl Global for Windows {}
+
+impl Windows {
+    /// Forgets the window, and says what it showed.
+    fn closed(&mut self, closed: WindowId) -> Option<Subject> {
+        let is_closed = |slot: &Slot| matches!(slot, Slot::Open(window) if window.window_id() == closed);
+        let subject = self.0.iter().find_map(|(subject, slot)| is_closed(slot).then(|| subject.clone()))?;
+        self.0.remove(&subject);
+        Some(subject)
+    }
+}
 
 /// What Simbi is, in one sentence.
 const TAGLINE: &str = "Notes that record, transcribe, and think alongside you.";
@@ -90,6 +101,8 @@ pub fn start(foundation: Foundation, home: Home, cx: &mut App) {
     follow_moves(&simbi.library, cx);
     simbi.open_home(cx);
     show_main(cx);
+    // Not any earlier: reading the notes without a window would look like the end.
+    closing::follow_work(&simbi, cx);
 }
 
 /// Keeps track of what the windows show when it is renamed or moved.
@@ -125,20 +138,23 @@ fn show<V: Render>(
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
 ) {
-    // A window can't be reached from its own event handlers, and this may well be one.
-    cx.defer(move |cx| {
-        match cx.default_global::<Windows>().0.get(&subject) {
-            Some(Slot::Opening) => return,
-            Some(Slot::Open(window)) => {
-                let window = *window;
-                if window.update(cx, |_, window, _| window.activate_window()).is_ok() {
-                    return;
+    let windows = &mut cx.default_global::<Windows>().0;
+    match windows.get(&subject) {
+        Some(Slot::Opening) => {}
+        Some(Slot::Open(window)) => {
+            let window = *window;
+            // A window can't be reached from its own event handlers, and this may well be one.
+            cx.defer(move |cx| {
+                if let Err(error) = window.update(cx, |_, window, _| window.activate_window()) {
+                    tracing::error!("a window can't be brought to the front: {error}");
                 }
-            }
-            None => {}
+            });
         }
-        open(subject, shape, cx, build);
-    });
+        None => {
+            windows.insert(subject.clone(), Slot::Opening);
+            cx.defer(move |cx| open(subject, shape, cx, build));
+        }
+    }
 }
 
 fn open<V: Render>(
@@ -147,7 +163,6 @@ fn open<V: Render>(
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
 ) {
-    cx.default_global::<Windows>().0.insert(subject.clone(), Slot::Opening);
     let (display_id, bounds) = match shape.place {
         Some(Place { display, bounds }) => (Some(display), bounds),
         None => (None, Bounds::centered(None, shape.size, cx)),

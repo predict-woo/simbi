@@ -94,6 +94,11 @@ impl Jobs {
         self.notes.values().any(|note| note.jobs.read(cx).is_saving_sound(cx))
     }
 
+    /// Whether anything is going on that the user counts on, also without a window.
+    pub fn is_working(&self, cx: &App) -> bool {
+        self.notes.values().any(|note| note.jobs.read(cx).is_working(cx))
+    }
+
     /// The notes that are being recorded.
     pub fn recorded<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a NoteFolder> {
         let recorded = |running: &'a Running| {

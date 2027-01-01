@@ -31,6 +31,11 @@ impl Titler {
         }));
     }
 
+    /// Whether the note is about to get a title.
+    pub fn is_working(&self) -> bool {
+        self.thinking.is_some() || self.has_title()
+    }
+
     /// Whether there is a title that the note doesn't have yet.
     pub fn has_title(&self) -> bool {
         self.title.is_some()

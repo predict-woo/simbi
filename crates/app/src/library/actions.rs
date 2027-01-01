@@ -179,6 +179,7 @@ impl Library {
         }
         Documents::save_all(cx);
         let retired: Vec<_> = self.jobs.update(cx, |jobs, cx| free.iter().map(|path| jobs.retire(path, cx)).collect());
+        self.moves += 1;
         cx.spawn(async move |this, cx| {
             // Whatever still writes into the folders would fail, or write to the wrong place.
             for retired in retired {
@@ -200,6 +201,8 @@ impl Library {
                 finish(this, done, cx);
                 this.rescan(cx);
                 explain(describe, &refusals, cx);
+                this.moves -= 1;
+                cx.notify();
             });
         })
         .detach();

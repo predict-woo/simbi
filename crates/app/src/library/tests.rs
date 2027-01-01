@@ -216,6 +216,19 @@ fn a_name_that_was_typed_but_not_entered_counts_when_another_note_opens(cx: &mut
 }
 
 #[gpui_kit::test]
+fn a_rename_says_when_it_is_over(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    let note = app.add_note("Ideas", cx);
+    let is_moving = app.library(cx, |library, cx| {
+        library.rename(note.path(), "Plans", cx);
+        library.is_moving()
+    });
+    assert!(is_moving);
+    assert!(!app.library(cx, |library, _| library.is_moving()));
+    assert!(app.path("Plans").exists());
+}
+
+#[gpui_kit::test]
 fn several_items_move_together_and_keep_their_order(cx: &mut TestAppContext) {
     let app = TestApp::start(cx);
     app.add_notes(&["A", "B", "C", "D", "Work/B", "Work/E"], cx);

@@ -22,6 +22,7 @@ use crate::app::{Foundation, Simbi};
 use crate::codex::Codex;
 use crate::library::{Failure, LibraryEvent};
 use crate::sound::{Input, Microphones, Sound};
+use crate::windows;
 
 /// Hears the same in everything.
 struct SaysHello;
@@ -54,6 +55,7 @@ impl TestApp {
         let (server, fake) = FakeServer::start();
         let simbi = cx.update(|cx| {
             gpui_kit::init(cx);
+            windows::init(cx);
             let installation = Installation::new(folder.path().join("ChatGPT.app"), folder.path().join(".codex"));
             // Someone talks for the first four seconds of a recording. Nothing that a test does
             // may listen to the Mac or play on it.
