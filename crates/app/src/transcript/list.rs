@@ -22,7 +22,7 @@ use simbi_editor::{AssumedHeights, edge_fades};
 
 use super::{Content, Line, LineKind, Transcript};
 use crate::theme::speaker_color;
-use crate::ui::{OpensPopup as _, SpeakerName};
+use crate::ui::{OpensPopup as _, SCROLL_BAR_GUTTER, SpeakerName};
 
 /// How long a cited line stays marked.
 const MARK_TIME: Duration = Duration::from_millis(1500);
@@ -323,7 +323,7 @@ impl Render for TranscriptList {
             .role(Role::List)
             .aria_label("Transcript")
             .size_full()
-            .child(list(self.list.clone(), cx.processor(Self::render_line)).size_full().px_2())
+            .child(list(self.list.clone(), cx.processor(Self::render_line)).size_full().pl_2().pr(SCROLL_BAR_GUTTER))
             .child(heights)
             .child(edge_fades(&self.list, cx.theme().sidebar))
             .vertical_scrollbar(&self.list)

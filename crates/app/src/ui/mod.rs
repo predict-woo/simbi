@@ -19,7 +19,10 @@ use std::sync::Arc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon, Sizable as _};
-use gpui_kit::{ElementId, FontFeatures, SharedString};
+use gpui_kit::{ElementId, FontFeatures, Rems, SharedString, rems};
+
+/// The space at the right of rows that fill their width, which the scroll bar has to itself.
+pub const SCROLL_BAR_GUTTER: Rems = rems(0.875);
 
 /// A button of a toolbar: only an icon, with its name as the tooltip.
 pub fn icon_button(id: impl Into<ElementId>, icon: IconName, name: impl Into<SharedString>) -> Button {

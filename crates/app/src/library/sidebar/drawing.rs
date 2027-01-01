@@ -9,17 +9,15 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Rems,
-    Render, Role, StatefulInteractiveElement, Styled as _, Window, div, rems, uniform_list,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render,
+    Role, StatefulInteractiveElement, Styled as _, Window, div, rems, uniform_list,
 };
 use simbi_editor::edge_fades;
 
 use super::{Direction, ExtendNext, ExtendPrevious, KEY_CONTEXT, SelectNext, SelectPrevious, Sidebar};
 use crate::library::dragging::{DraggedItems, Mark};
 use crate::library::rows::{Row, RowKind};
-
-/// The space at the right of the rows, which the scroll bar has to itself.
-const GUTTER: Rems = rems(0.875);
+use crate::ui::SCROLL_BAR_GUTTER;
 
 impl Sidebar {
     fn render_rows(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -40,7 +38,7 @@ impl Sidebar {
             div()
                 .absolute()
                 .left(rems(0.5 + row.depth as f32))
-                .right(GUTTER)
+                .right(SCROLL_BAR_GUTTER)
                 .map(|line| if is_above { line.top_0() } else { line.bottom_0() })
                 .h_0p5()
                 .rounded_full()
@@ -59,7 +57,7 @@ impl Sidebar {
             .w_full()
             .h_7()
             .pl_2()
-            .pr(GUTTER)
+            .pr(SCROLL_BAR_GUTTER)
             .child(self.render_item(index, mark == Some(Mark::Into(index)), cx))
             .when(mark == Some(Mark::Above(index)), |row| row.child(line(true)))
             .when(mark == Some(Mark::Below(index)), |row| row.child(line(false)))
