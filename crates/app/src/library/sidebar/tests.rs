@@ -1,6 +1,7 @@
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AppContext as _, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, WindowHandle, point, px, size,
+    AppContext as _, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, WindowHandle, point, px,
+    size,
 };
 
 use super::*;
@@ -134,6 +135,29 @@ fn a_right_click_or_a_drag_takes_the_selection_or_only_what_it_is_on(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn dragged_items_go_by_the_name_of_the_one_that_was_grabbed(cx: &mut TestAppContext) {
+    let list = List::with_notes(&NOTES, cx);
+    list.click("A", Modifiers::default(), cx);
+    list.click("B", Modifiers::command(), cx);
+    let pick_up = |name: &str, cx: &mut TestAppContext| {
+        let pick_up = |list: &mut Sidebar, cx: &mut Context<Sidebar>| {
+            let item = list.rows.iter().find(|row| row.name == name).unwrap().id;
+            list.pick_up(item, cx)
+        };
+        list.window.update(cx, |list, _, cx| pick_up(list, cx)).unwrap()
+    };
+    assert_eq!(pick_up("B", cx), ("B".into(), 2));
+    assert_eq!(pick_up("D", cx), ("D".into(), 1));
+
+    // A note in a selected folder is only a part of that folder.
+    list.click("Work", Modifiers::default(), cx);
+    list.click("Work", Modifiers::default(), cx);
+    list.click("X", Modifiers::command(), cx);
+    list.click("A", Modifiers::command(), cx);
+    assert_eq!(pick_up("X", cx), ("Work".into(), 2));
+}
+
+#[gpui_kit::test]
 fn items_stay_selected_wherever_they_are_dragged(cx: &mut TestAppContext) {
     let list = List::with_notes(&NOTES, cx);
     list.click("A", Modifiers::default(), cx);
@@ -143,6 +167,24 @@ fn items_stay_selected_wherever_they_are_dragged(cx: &mut TestAppContext) {
     list.draw(cx);
     assert!(list.app.path("Work/A").exists() && list.app.path("Work/C").exists());
     assert_eq!((list.selected(cx), list.open(cx)), ("A C".into(), Some("A".into())));
+}
+
+#[gpui_kit::test]
+fn escape_leaves_dragged_items_where_they_were(cx: &mut TestAppContext) {
+    let list = List::with_notes(&NOTES, cx);
+    let (from, to) = (list.place("C", cx), list.place("Work", cx));
+    let held = Some(MouseButton::Left);
+    let mut mouse = VisualTestContext::from_window(list.window.into(), cx);
+    mouse.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    mouse.simulate_mouse_move(from + point(px(0.), px(10.)), held, Modifiers::default());
+    mouse.simulate_mouse_move(to, held, Modifiers::default());
+    assert!(mouse.update(|_, cx| cx.has_active_drag()));
+    list.press("escape", cx);
+    // The pointer only counts again once it moves after a key.
+    mouse.simulate_mouse_move(to + point(px(1.), px(0.)), held, Modifiers::default());
+    mouse.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    list.draw(cx);
+    assert!(list.app.path("C").exists() && !list.app.path("Work/C").exists());
 }
 
 #[gpui_kit::test]

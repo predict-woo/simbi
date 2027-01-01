@@ -2,11 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{
-    Context, IntoElement, ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Window, div,
-};
-
 use super::rows::{Row, RowKind};
 
 /// Items on their way through the sidebar, which knows which ones.
@@ -64,37 +59,6 @@ pub fn drop_target(rows: &[Row], root: &Path, hover: Option<Hover>, dragged: &[P
         },
     };
     (!dragged.iter().any(|item| target.folder.starts_with(item))).then_some(target)
-}
-
-/// What follows the pointer: the name of the item, or how many there are.
-pub struct DragPreview {
-    label: SharedString,
-    grabbed_at: Point<Pixels>,
-}
-
-impl DragPreview {
-    pub fn new(label: SharedString, grabbed_at: Point<Pixels>) -> Self {
-        Self { label, grabbed_at }
-    }
-}
-
-impl Render for DragPreview {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        div().pl(self.grabbed_at.x).pt(self.grabbed_at.y).child(
-            div()
-                .px_2()
-                .py_1()
-                .rounded(theme.radius)
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.popover)
-                .text_color(theme.popover_foreground)
-                .text_sm()
-                .shadow_md()
-                .child(self.label.clone()),
-        )
-    }
 }
 
 #[cfg(test)]

@@ -161,6 +161,7 @@ impl Render for Sidebar {
             .on_action(cx.listener(Self::unfold))
             .on_action(cx.listener(Self::rename))
             .on_action(cx.listener(Self::trash))
+            .on_action(cx.listener(Self::cancel_dragging))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_drag_move(cx.listener(|this, event, _, cx| this.drag_moved(event, cx)))
             .on_drop(cx.listener(Self::drop_items))

@@ -5,6 +5,7 @@
 //! matter who made it.
 
 mod actions;
+mod drag_preview;
 mod dragging;
 mod following;
 mod rows;

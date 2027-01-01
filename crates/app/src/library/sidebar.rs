@@ -41,6 +41,8 @@ actions!(
         Rename,
         /// Moves the items to the Trash.
         Trash,
+        /// Leaves the items that are being dragged where they are.
+        CancelDragging,
     ]
 );
 
@@ -57,6 +59,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("right", Unfold, Some(KEY_CONTEXT)),
         KeyBinding::new("enter", Rename, Some(KEY_CONTEXT)),
         KeyBinding::new("cmd-backspace", Trash, Some(KEY_CONTEXT)),
+        KeyBinding::new("escape", CancelDragging, Some(KEY_CONTEXT)),
     ]);
 }
 
