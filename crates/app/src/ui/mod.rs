@@ -1,12 +1,14 @@
 //! What the screens share. Nothing here knows about notes.
 
 mod banner;
+mod finder;
 mod folder;
 mod popup;
 mod speaker;
 mod system_settings;
 
 pub use banner::Banner;
+pub use finder::reveal_in_finder;
 pub use folder::{abbreviated, pick_folder};
 pub use popup::{OpensPopup, choice_menu};
 pub use speaker::SpeakerName;

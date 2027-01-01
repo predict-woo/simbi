@@ -4,21 +4,22 @@
 //! The disk is the only truth. [`Library`] rereads it whenever [`Disk`] reports a change, no
 //! matter who made it.
 
+mod actions;
 mod dragging;
 mod following;
 mod rows;
+mod selection;
 mod sidebar;
 
 use std::mem;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{Context, Entity, EventEmitter, SharedString, Subscription, Task};
-use simbi_core::operations::{self, OperationError};
+use simbi_core::operations;
 use simbi_core::tree::{FileId, Node};
-use simbi_core::{Changes, FileName, FileTree, Home, SidebarOrder};
+use simbi_core::{Changes, FileTree, Home};
 
 use crate::disk::Disk;
-use crate::documents::Documents;
 use crate::jobs::{Jobs, Titled};
 
 pub use sidebar::{Sidebar, init};
@@ -175,7 +176,7 @@ impl Library {
             retired.await;
             if let Some((path, typed)) = typed
                 && let Some(name) = operations::entered_name(&typed)
-                && let Err(error) = rename(&path, &name)
+                && let Err(error) = actions::rename(&path, &name)
             {
                 tracing::error!("the name typed last is lost: {error}");
             }
@@ -187,182 +188,6 @@ impl Library {
         cx.emit(LibraryEvent::Opened);
         cx.notify();
     }
-}
-
-/// What the user can do to items.
-impl Library {
-    /// Where new items go: into `folder`, or else next to the open item.
-    fn folder_for_new_items(&self, folder: Option<&Path>) -> PathBuf {
-        folder.or_else(|| self.open_path()?.parent()).unwrap_or(self.home.root()).to_owned()
-    }
-
-    /// Creates a note with a default name and opens it.
-    pub fn create_note(&mut self, folder: Option<&Path>, cx: &mut Context<Self>) {
-        let parent = self.folder_for_new_items(folder);
-        let name = operations::available_note_name(&parent);
-        match operations::create_note(&parent, &name) {
-            Ok(note) => {
-                self.rescan(cx);
-                self.open(note.path(), cx);
-                if let Some(open) = &mut self.open {
-                    open.is_new = true;
-                }
-            }
-            Err(error) => self.report(format!("Couldn't create “{name}”"), &error, cx),
-        }
-    }
-
-    /// Creates a folder with a default name and returns its path, for the user to rename.
-    pub fn create_folder(&mut self, folder: Option<&Path>, cx: &mut Context<Self>) -> Option<PathBuf> {
-        let parent = self.folder_for_new_items(folder);
-        let name = operations::available_name(&parent, "New Folder");
-        match operations::create_folder(&parent, &name) {
-            Ok(path) => {
-                self.rescan(cx);
-                Some(path)
-            }
-            Err(error) => {
-                self.report(format!("Couldn't create “{name}”"), &error, cx);
-                None
-            }
-        }
-    }
-
-    /// Renames the item at `path` to what the user entered. Nothing usable leaves it as it is.
-    pub fn rename(&mut self, path: &Path, entered: &str, cx: &mut Context<Self>) {
-        let old_name = FileName::of(path);
-        let Some(name) = operations::entered_name(entered).filter(|name| old_name != name.as_str()) else { return };
-        let title = format!("Couldn't rename “{old_name}”");
-        let from = path.to_owned();
-        let action = move |path: &Path| rename(path, &name);
-        self.relocate(path, title, action, cx, move |this, renamed, cx| this.follow(&from, &renamed, cx));
-    }
-
-    fn apply_title(&mut self, Titled { note, title }: &Titled, cx: &mut Context<Self>) {
-        // A name that the user, or anyone else, has given it meanwhile is better.
-        let wants_title = note.exists() && operations::is_default_note_name(FileName::of(note).as_str());
-        if let Some(parent) = note.parent().filter(|_| wants_title) {
-            self.rename(note, &operations::available_name(parent, title), cx);
-        }
-    }
-
-    pub fn trash(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let name = FileName::of(path);
-        let title = format!("Couldn't move “{name}” to the Trash");
-        let folder = path.parent().map(Path::to_owned);
-        self.relocate(path, title, operations::trash, cx, move |_, (), _| {
-            if let Some(folder) = folder {
-                SidebarOrder::of(&folder).remove(&name);
-            }
-        });
-    }
-
-    /// Moves an item into `folder`, before the item that is `index`th there now, or to the end.
-    /// Within its own folder that only changes the order.
-    pub fn move_item(&mut self, source: &Path, folder: &Path, index: Option<usize>, cx: &mut Context<Self>) {
-        if folder.starts_with(source) {
-            return;
-        }
-        let siblings = if folder == self.home.root() {
-            &*self.tree.nodes
-        } else {
-            self.tree.find(folder).map_or(&[][..], Node::children)
-        };
-        let mut names: Vec<FileName> = siblings.iter().map(|node| node.name.clone()).collect();
-        let mut index = index.unwrap_or(names.len()).min(names.len());
-        let name = FileName::of(source);
-        let mut order = SidebarOrder::of(folder);
-
-        if source.parent() == Some(folder) {
-            if let Some(old) = names.iter().position(|other| *other == name) {
-                names.remove(old);
-                index -= usize::from(old < index);
-            }
-            names.insert(index, name);
-            order.set(names);
-            self.rescan(cx);
-            return;
-        }
-        let new_name = operations::available_name(folder, name.as_str());
-        let (from, to) = (source.to_owned(), folder.join(&new_name));
-        let action = {
-            let to = to.clone();
-            move |source: &Path| std::fs::rename(source, to).map_err(OperationError::from)
-        };
-        self.relocate(source, format!("Couldn't move “{name}”"), action, cx, move |this, (), cx| {
-            if let Some(old_folder) = from.parent() {
-                SidebarOrder::of(old_folder).remove(&name);
-            }
-            names.insert(index, new_name.as_str().into());
-            order.set(names);
-            this.follow(&from, &to, cx);
-        });
-    }
-
-    /// Renames, moves or trashes `path` with `action`, unless something is working in it, and
-    /// then does the rest with `finish`.
-    fn relocate<R: 'static>(
-        &mut self,
-        path: &Path,
-        title: String,
-        action: impl FnOnce(&Path) -> Result<R, OperationError> + 'static,
-        cx: &mut Context<Self>,
-        finish: impl FnOnce(&mut Self, R, &mut Context<Self>) + 'static,
-    ) {
-        if let Some(reason) = self.jobs.read(cx).reason_to_stay(path, cx) {
-            cx.emit(LibraryEvent::Failed(Failure { title: title.into(), reason: reason.into() }));
-            return;
-        }
-        Documents::save_all(cx);
-        let retired = self.jobs.update(cx, |jobs, cx| jobs.retire(path, cx));
-        let path = path.to_owned();
-        cx.spawn(async move |this, cx| {
-            // Whatever still writes into the folder would fail, or write to the wrong place.
-            retired.await;
-            // Quitting now leaves everything as it was.
-            _ = this.update(cx, |this, cx| {
-                match action(&path) {
-                    Ok(result) => finish(this, result, cx),
-                    Err(error) => {
-                        this.report(title, &error, cx);
-                        // The open note asks for new jobs.
-                        this.follow(&path, &path, cx);
-                    }
-                }
-                this.rescan(cx);
-            });
-        })
-        .detach();
-    }
-
-    /// Keeps the open item open, and tells everyone that an item went from `from` to `to`.
-    fn follow(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
-        let moved = Move { from: from.to_owned(), to: to.to_owned() };
-        if let Some(open) = &mut self.open
-            && let Some(path) = moved.apply(&open.path)
-        {
-            open.path = path;
-        }
-        cx.emit(LibraryEvent::Moved(moved));
-    }
-
-    fn report(&mut self, title: String, error: &OperationError, cx: &mut Context<Self>) {
-        tracing::error!("{title}: {error}");
-        let reason = match error {
-            OperationError::AlreadyExists(_) => "There is already an item with that name.".into(),
-            _ => error.to_string().into(),
-        };
-        cx.emit(LibraryEvent::Failed(Failure { title: title.into(), reason }));
-    }
-}
-
-/// Renames an item, which keeps its place in the sidebar.
-fn rename(path: &Path, name: &str) -> Result<PathBuf, OperationError> {
-    let renamed = operations::rename(path, name)?;
-    if let Some(folder) = path.parent() {
-        SidebarOrder::of(folder).rename(&FileName::of(path), name.into());
-    }
-    Ok(renamed)
 }
 
 #[cfg(test)]

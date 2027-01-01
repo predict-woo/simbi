@@ -1,7 +1,7 @@
-use std::fs;
+use std::{fs, slice};
 
 use gpui_kit::{AppContext as _, TestAppContext};
-use simbi_core::NoteFolder;
+use simbi_core::{FileName, NoteFolder};
 
 use super::*;
 use crate::testing::TestApp;
@@ -119,8 +119,8 @@ fn a_note_that_codex_writes_into_stays_where_it_is(cx: &mut TestAppContext) {
     app.library(cx, |library, cx| {
         library.rename(note.path(), "Daily", cx);
         let root = library.home().root().to_owned();
-        library.move_item(note.path(), &root, None, cx);
-        library.trash(&library.home().root().join("Work"), cx);
+        library.move_items(&[note.path().to_owned()], &root, None, cx);
+        library.trash(&[library.home().root().join("Work")], cx);
     });
     assert_eq!(failures.borrow().len(), 3);
     assert!(note.path().exists());
@@ -145,12 +145,12 @@ fn items_keep_the_order_they_are_dragged_into(cx: &mut TestAppContext) {
     let app = TestApp::start(cx);
     app.add_notes(&["A", "B", "C", "Work/D"], cx);
     let root = app.path("");
-    app.library(cx, |library, cx| library.move_item(&root.join("C"), &root, Some(0), cx));
+    app.library(cx, |library, cx| library.move_items(&[root.join("C")], &root, Some(0), cx));
     assert_eq!(app.names(cx), ["C", "A", "B", "Work"]);
 
-    app.library(cx, |library, cx| library.move_item(&root.join("Work/D"), &root, Some(1), cx));
+    app.library(cx, |library, cx| library.move_items(&[root.join("Work/D")], &root, Some(1), cx));
     assert_eq!(app.names(cx), ["C", "D", "A", "B", "Work"]);
-    app.library(cx, |library, cx| library.move_item(&root.join("C"), &root, None, cx));
+    app.library(cx, |library, cx| library.move_items(&[root.join("C")], &root, None, cx));
     assert_eq!(app.names(cx), ["D", "A", "B", "Work", "C"]);
 }
 
@@ -160,8 +160,8 @@ fn a_moved_item_gets_a_free_name_and_never_ends_up_in_itself(cx: &mut TestAppCon
     app.add_notes(&["Standup", "Work/Standup"], cx);
     let work = app.path("Work");
     app.library(cx, |library, cx| {
-        library.move_item(&library.home().root().join("Standup"), &work, None, cx);
-        library.move_item(&work, &work, None, cx);
+        library.move_items(&[library.home().root().join("Standup")], &work, None, cx);
+        library.move_items(slice::from_ref(&work), &work, None, cx);
     });
     assert_eq!(fs::read_dir(&work).unwrap().flatten().filter(|item| item.path().is_dir()).count(), 2);
 }
@@ -213,4 +213,72 @@ fn a_name_that_was_typed_but_not_entered_counts_when_another_note_opens(cx: &mut
     });
     assert!(app.path("Daily").exists());
     assert_eq!(app.open_path(cx), Some(app.path("Ideas")));
+}
+
+#[gpui_kit::test]
+fn several_items_move_together_and_keep_their_order(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    app.add_notes(&["A", "B", "C", "D", "Work/B", "Work/E"], cx);
+    let root = app.path("");
+    let items = ["D", "Work/B", "A"].map(|item| root.join(item));
+    app.library(cx, |library, cx| library.open(&root.join("Work/B"), cx));
+    // Two of them are in the folder already, and one brings a name that is taken.
+    app.library(cx, |library, cx| library.move_items(&items, &root, Some(2), cx));
+    assert_eq!(app.names(cx), ["B", "D", "B 2", "A", "C", "Work"]);
+    assert_eq!(app.open_path(cx), Some(app.path("B 2")));
+
+    let work = app.path("Work");
+    let items = ["C", "A"].map(|item| root.join(item));
+    app.library(cx, |library, cx| library.move_items(&items, &work, Some(0), cx));
+    let in_work = app.library(cx, |library, _| {
+        let names = library.tree().find(&work).unwrap().children().iter().map(|node| node.name.to_string());
+        names.collect::<Vec<_>>()
+    });
+    assert_eq!(in_work, ["C", "A", "E"]);
+}
+
+#[gpui_kit::test]
+fn what_cannot_move_stays_and_is_explained_while_the_rest_moves(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    app.add_notes(&["A", "B", "C", "Home/E", "Work/D"], cx);
+    let busy = NoteFolder::new(app.path("B"));
+    let failures = app.failures(cx);
+    app.start_summary(&busy, cx);
+
+    let (work, items) = (app.path("Work"), ["A", "B", "C"].map(|item| app.path(item)));
+    app.library(cx, |library, cx| library.move_items(&items, &work, None, cx));
+    assert_eq!(app.names(cx), ["B", "Home", "Work"]);
+    assert_eq!(failures.borrow().len(), 1);
+    assert_eq!(failures.borrow()[0].title, "Couldn't move “B”");
+
+    fs::remove_dir_all(app.path("Work/A")).unwrap();
+    let (home, items) = (app.path("Home"), ["Work/A", "B", "Work/C"].map(|item| app.path(item)));
+    app.library(cx, |library, cx| library.move_items(&items, &home, None, cx));
+    assert!(app.path("Home/C").exists());
+    let failure = failures.borrow()[1].clone();
+    assert_eq!(failure.title, "Couldn't move 2 items");
+    assert_eq!(failure.reason.lines().count(), 2, "{}", failure.reason);
+}
+
+#[gpui_kit::test]
+fn items_are_gathered_in_a_new_folder_where_the_first_one_was(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    app.add_notes(&["A", "B", "C", "Work/D"], cx);
+    let items = ["B", "C", "Work/D"].map(|item| app.path(item));
+    let folder = app.library(cx, |library, cx| library.gather(&items, cx)).unwrap();
+    assert_eq!(app.names(cx), ["A", "New Folder", "Work"]);
+    for note in ["B", "C", "D"] {
+        assert!(NoteFolder::exists_at(&folder.join(note)), "{note}");
+    }
+}
+
+#[gpui_kit::test]
+fn nothing_is_gathered_if_nothing_can_move(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    let note = app.add_note("A", cx);
+    let failures = app.failures(cx);
+    app.start_summary(&note, cx);
+    assert_eq!(app.library(cx, |library, cx| library.gather(&[note.path().to_owned()], cx)), None);
+    assert_eq!(app.names(cx), ["A"]);
+    assert_eq!(failures.borrow().len(), 1);
 }

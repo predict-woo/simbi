@@ -1,14 +1,11 @@
-//! Creating, renaming and trashing items from the list, and the menu that offers it.
+//! Creating, renaming and trashing items from the list.
 
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{AppContext as _, Context, Entity, Focusable as _, Subscription, Window};
 
 use super::{Rename, Sidebar, Trash};
-use crate::library::rows::{Row, RowKind};
 
 pub(super) struct Renaming {
     pub(super) path: PathBuf,
@@ -17,22 +14,29 @@ pub(super) struct Renaming {
 }
 
 impl Sidebar {
-    pub(super) fn create_note(&mut self, folder: Option<&Path>, cx: &mut Context<Self>) {
-        self.library.update(cx, |library, cx| library.create_note(folder, cx));
-    }
-
     /// Creates a folder in `folder`, or next to the open item, and asks for its name.
     pub fn create_folder(&mut self, folder: Option<&Path>, window: &mut Window, cx: &mut Context<Self>) {
         let created = self.library.update(cx, |library, cx| library.create_folder(folder, cx));
+        self.ask_for_name(created, window, cx);
+    }
+
+    /// Moves `items` into a new folder in their midst, and asks for its name.
+    pub(super) fn gather(&mut self, items: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        let created = self.library.update(cx, |library, cx| library.gather(items, cx));
+        self.ask_for_name(created, window, cx);
+    }
+
+    fn ask_for_name(&mut self, created: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(path) = created {
-            self.show(Some(path.clone()), cx);
+            self.show(Some(&path), cx);
             self.start_renaming(path, window, cx);
         }
     }
 
     pub(super) fn rename(&mut self, _: &Rename, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(path) = self.cursor.clone() {
-            self.start_renaming(path, window, cx);
+        // Several can't have the same name.
+        if let [path] = &*self.selection.paths(&self.rows) {
+            self.start_renaming(path.clone(), window, cx);
         }
     }
 
@@ -71,43 +75,7 @@ impl Sidebar {
     }
 
     pub(super) fn trash(&mut self, _: &Trash, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(path) = self.cursor.clone() {
-            self.library.update(cx, |library, cx| library.trash(&path, cx));
-        }
-    }
-
-    /// The menu for the item under the pointer, or for the notes folder itself.
-    pub(super) fn menu(sidebar: &Entity<Self>, row: Option<&Row>, menu: PopupMenu, window: &Window) -> PopupMenu {
-        let path = row.map(|row| row.path.clone());
-        let item = |label: &'static str, action: fn(&mut Self, Option<&Path>, &mut Window, &mut Context<Self>)| {
-            let path = path.clone();
-            PopupMenuItem::new(label).on_click(
-                window.listener_for(sidebar, move |this, _, window, cx| action(this, path.as_deref(), window, cx)),
-            )
-        };
-        let holds_items = row.is_none_or(|row| matches!(row.kind, RowKind::Folder { .. }));
-        menu.when(holds_items, |menu| {
-            menu.item(item("New note", |this, path, _, cx| this.create_note(path, cx)))
-                .item(item("New folder", Self::create_folder))
-        })
-        .when(holds_items && row.is_some(), PopupMenu::separator)
-        .when(row.is_some(), |menu| {
-            menu.item(item("Rename", |this, path, window, cx| {
-                if let Some(path) = path {
-                    this.start_renaming(path.to_owned(), window, cx);
-                }
-            }))
-            .item(item("Reveal in Finder", |_, path, _, cx| {
-                if let Some(path) = path {
-                    cx.reveal_path(path);
-                }
-            }))
-            .separator()
-            .item(item("Move to Trash", |this, path, _, cx| {
-                if let Some(path) = path {
-                    this.library.update(cx, |library, cx| library.trash(path, cx));
-                }
-            }))
-        })
+        let items = self.selection.paths(&self.rows);
+        self.library.update(cx, |library, cx| library.trash(&items, cx));
     }
 }

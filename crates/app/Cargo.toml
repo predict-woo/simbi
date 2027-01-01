@@ -12,6 +12,7 @@ gpui-kit.workspace = true
 jiff.workspace = true
 objc2.workspace = true
 objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
 serde.workspace = true
 simbi-audio.workspace = true
 simbi-codex.workspace = true

@@ -1,4 +1,4 @@
-//! Where an item that is dragged over the sidebar would land.
+//! Where items that are dragged over the sidebar would land.
 
 use std::path::{Path, PathBuf};
 
@@ -9,12 +9,8 @@ use gpui_kit::{
 
 use super::rows::{Row, RowKind};
 
-/// An item on its way through the sidebar.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DraggedItem {
-    pub path: PathBuf,
-    pub name: SharedString,
-}
+/// Items on their way through the sidebar, which knows which ones.
+pub struct DraggedItems;
 
 /// Where the pointer is within a row, from its top (0) to its bottom (1).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,7 +30,7 @@ pub struct DropTarget {
 /// How a target shows in the list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
-    /// A folder that will take the item.
+    /// A folder that will take the items.
     Into(usize),
     /// A line above a row, indented to its depth.
     Above(usize),
@@ -44,9 +40,9 @@ pub enum Mark {
     Root,
 }
 
-/// Finds the target for `dragged`. Below the last row, where there is no `hover`, it goes to
+/// Finds the target for `dragged`. Below the last row, where there is no `hover`, they go to
 /// the end of `root`. A folder can't go into itself.
-pub fn drop_target(rows: &[Row], root: &Path, hover: Option<Hover>, dragged: &Path) -> Option<DropTarget> {
+pub fn drop_target(rows: &[Row], root: &Path, hover: Option<Hover>, dragged: &[PathBuf]) -> Option<DropTarget> {
     let target = match hover.and_then(|hover| Some((hover, rows.get(hover.row)?))) {
         None => DropTarget { folder: root.to_owned(), index: None, mark: Mark::Root },
         Some((Hover { row, height }, at)) => match at.kind {
@@ -67,18 +63,18 @@ pub fn drop_target(rows: &[Row], root: &Path, hover: Option<Hover>, dragged: &Pa
             }
         },
     };
-    (!target.folder.starts_with(dragged)).then_some(target)
+    (!dragged.iter().any(|item| target.folder.starts_with(item))).then_some(target)
 }
 
-/// The name that follows the pointer.
+/// What follows the pointer: the name of the item, or how many there are.
 pub struct DragPreview {
-    name: SharedString,
+    label: SharedString,
     grabbed_at: Point<Pixels>,
 }
 
 impl DragPreview {
-    pub fn new(name: SharedString, grabbed_at: Point<Pixels>) -> Self {
-        Self { name, grabbed_at }
+    pub fn new(label: SharedString, grabbed_at: Point<Pixels>) -> Self {
+        Self { label, grabbed_at }
     }
 }
 
@@ -96,7 +92,7 @@ impl Render for DragPreview {
                 .text_color(theme.popover_foreground)
                 .text_sm()
                 .shadow_md()
-                .child(self.name.clone()),
+                .child(self.label.clone()),
         )
     }
 }
@@ -133,7 +129,7 @@ mod tests {
     #[test]
     fn a_line_between_rows_means_that_place_in_their_folder() {
         let (home, rows) = sidebar();
-        let target = |hover| drop_target(&rows, home.path(), hover, Path::new("/elsewhere")).unwrap();
+        let target = |hover| drop_target(&rows, home.path(), hover, &["/elsewhere".into()]).unwrap();
         assert_eq!(target(at(2, 0.2)), DropTarget { folder: home.path().into(), index: Some(1), mark: Mark::Above(2) });
         assert_eq!(
             target(at(1, 0.9)),
@@ -145,7 +141,7 @@ mod tests {
     #[test]
     fn the_middle_of_a_folder_means_into_it() {
         let (home, rows) = sidebar();
-        let target = |height| drop_target(&rows, home.path(), at(0, height), Path::new("/elsewhere")).unwrap();
+        let target = |height| drop_target(&rows, home.path(), at(0, height), &["/elsewhere".into()]).unwrap();
         let work = home.path().join("Work");
         assert_eq!(target(0.5), DropTarget { folder: work.clone(), index: None, mark: Mark::Into(0) });
         assert_eq!(target(0.9), DropTarget { folder: work, index: Some(0), mark: Mark::Into(0) });
@@ -153,11 +149,12 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_cannot_go_into_itself() {
+    fn a_folder_cannot_go_into_itself_alone_or_with_others() {
         let (home, rows) = sidebar();
-        let work = home.path().join("Work");
-        assert_eq!(drop_target(&rows, home.path(), at(0, 0.5), &work), None);
-        assert_eq!(drop_target(&rows, home.path(), at(1, 0.5), &work), None);
-        assert!(drop_target(&rows, home.path(), at(2, 0.5), &work).is_some());
+        let dragged = [home.path().join("Ideas"), home.path().join("Work")];
+        assert_eq!(drop_target(&rows, home.path(), at(0, 0.5), &dragged), None);
+        assert_eq!(drop_target(&rows, home.path(), at(1, 0.5), &dragged), None);
+        assert!(drop_target(&rows, home.path(), at(0, 0.5), &dragged[..1]).is_some());
+        assert!(drop_target(&rows, home.path(), at(2, 0.5), &dragged).is_some());
     }
 }
