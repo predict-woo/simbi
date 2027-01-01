@@ -27,6 +27,7 @@ use fdl_core::{
 use gpui_kit::*;
 
 use crate::{
+    AssumedHeights,
     equations::EquationCache,
     outline::{self, Line},
     source::Source,
@@ -41,6 +42,7 @@ use insert_menu::InsertMenu;
 use pointer::Drag;
 use spelling::Spelling;
 use spoken::SpokenText;
+use table::Tables;
 
 /// How far past the visible part lines are laid out, so that the caret always
 /// has a neighbor to move to.
@@ -91,11 +93,13 @@ pub struct Editor {
 
     lines: Rc<[Line]>,
     list: ListState,
+    heights: AssumedHeights,
     layouts: LayoutCache,
     /// Where blocks without text were last drawn.
     block_bounds: Rc<std::cell::RefCell<HashMap<BlockId, Bounds<Pixels>>>>,
     highlights: HighlightCache,
     equations: EquationCache,
+    tables: Tables,
     spelling: Spelling,
     spoken: Option<Rc<SpokenText>>,
 
@@ -142,10 +146,12 @@ impl Editor {
             focus,
             list: ListState::new(lines.len(), ListAlignment::Top, OVERDRAW),
             lines,
+            heights: AssumedHeights::default(),
             layouts: LayoutCache::default(),
             block_bounds: Rc::default(),
             highlights: HighlightCache::default(),
             equations: EquationCache::default(),
+            tables: Tables::default(),
             spelling: Spelling::default(),
             spoken: None,
             caret_at_row_end: false,
@@ -194,6 +200,7 @@ impl Editor {
         self.caret_moved(cx);
         self.reveal_caret = reveal_caret;
         self.sync_lines();
+        self.heights.forget();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -264,6 +271,7 @@ impl Editor {
             self.list.splice(old, new.len());
         }
         self.lines = lines.into();
+        self.tables.content_changed();
     }
 
     /// Everything the caret can stop at, without the title.
@@ -288,10 +296,14 @@ impl Editor {
         self.block_bounds.borrow().get(&block).copied()
     }
 
-    /// The line that draws a block, which for a table's cell is the table.
+    /// The line that draws a block, which for a table's cell is its row.
     fn line_of(&self, block: BlockId) -> Option<usize> {
-        let drawn_by = self.core.cell_of(block).map_or(block, |(table, _, _)| table);
-        self.lines.iter().position(|line| line.id == drawn_by)
+        let Some((table, in_row, _)) = self.core.cell_of(block) else {
+            return self.lines.iter().position(|line| line.id == block);
+        };
+        self.lines.iter().position(|line| {
+            line.id == table && matches!(line.role, outline::Role::TableRow { row, .. } if row == in_row)
+        })
     }
 }
 

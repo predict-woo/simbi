@@ -11,6 +11,7 @@
 mod actions;
 mod editor;
 mod equations;
+mod heights;
 mod highlight;
 mod links;
 mod outline;
@@ -21,4 +22,5 @@ mod text;
 
 pub use actions::{EditLink, KEY_CONTEXT, ToggleFormat, TurnInto, init};
 pub use editor::{Editor, EditorEvent, EditorOptions};
+pub use heights::AssumedHeights;
 pub use style::{COLUMN_WIDTH, PAGE_INSET};

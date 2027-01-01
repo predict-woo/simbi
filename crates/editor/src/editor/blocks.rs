@@ -93,7 +93,7 @@ impl Editor {
                 h_flex().items_start().child(marker).child(div().flex_1().min_w_0().child(text)).into_any_element()
             }
             Role::Code => self.render_code(id, window, cx),
-            Role::Table => self.render_table(id, window, cx),
+            Role::TableRow { row, is_last } => self.render_table_row(id, *row, *is_last, window, cx),
             Role::Image => self.render_image(id, cx),
             Role::Divider => {
                 let rule = div().h(px(1.)).w_full().bg(cx.theme().border);

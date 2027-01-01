@@ -6,7 +6,8 @@ use fdl_core::{
 };
 use gpui_kit::SharedString;
 
-/// One block as it is drawn: containers are only the frame of their children.
+/// One block as it is drawn: containers are only the frame of their children, and a table is
+/// drawn row by row, because it can be much longer than the page.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Line {
     pub id: BlockId,
@@ -29,7 +30,11 @@ pub(crate) enum Role {
         done: bool,
     },
     Code,
-    Table,
+    /// One row of the table that the line has the id of.
+    TableRow {
+        row: usize,
+        is_last: bool,
+    },
     /// Text in the header of a table.
     TableHeader,
     Image,
@@ -94,13 +99,20 @@ fn walk(blocks: &[Block], place: &Place, out: &mut Vec<Line>) {
             }
             BlockKind::Grid | BlockKind::Column { .. } => walk(&block.children, &inside, out),
             kind => {
-                out.push(Line {
+                let line = |role| Line {
                     id: block.id,
-                    role: role(kind, place, number),
+                    role,
                     indent: place.indent,
                     quotes: place.quotes,
                     callout: place.callout.map(|id| Callout { id, first: false, last: false }),
-                });
+                };
+                match kind {
+                    BlockKind::Table(table) => {
+                        let count = table.rows.len();
+                        out.extend((0..count).map(|row| line(Role::TableRow { row, is_last: row + 1 == count })));
+                    }
+                    _ => out.push(line(role(kind, place, number))),
+                }
                 inside.indent += 1;
                 inside.bullets += usize::from(matches!(kind, BlockKind::Bullet));
                 inside.numbers += usize::from(matches!(kind, BlockKind::Ordered { .. }));
@@ -118,7 +130,6 @@ fn role(kind: &BlockKind, place: &Place, number: u32) -> Role {
         BlockKind::Ordered { .. } => Role::Numbered(ordered_marker(number, place.numbers).into()),
         BlockKind::Todo { done } => Role::Task { done: *done },
         BlockKind::Code { .. } => Role::Code,
-        BlockKind::Table(_) => Role::Table,
         BlockKind::Image { .. } => Role::Image,
         BlockKind::Divider => Role::Divider,
         _ => Role::Other,
@@ -186,6 +197,15 @@ mod tests {
         let ends: Vec<_> = lines.iter().map(|line| line.callout.as_ref().map(|c| (c.first, c.last))).collect();
         assert_eq!(ends.first(), Some(&Some((true, false))));
         assert_eq!(ends.last(), Some(&Some((false, true))));
+    }
+
+    #[test]
+    fn a_table_has_a_line_for_every_row() {
+        let lines = outline("| a |\n| --- |\n| b |\n| c |\n\nafter\n");
+        let rows: Vec<_> = lines.iter().map(|line| line.role.clone()).collect();
+        let row = |row, is_last| Role::TableRow { row, is_last };
+        assert_eq!(rows, [row(0, false), row(1, false), row(2, true), Role::Paragraph]);
+        assert!(lines[0].id == lines[2].id && lines[2].id != lines[3].id);
     }
 
     #[test]

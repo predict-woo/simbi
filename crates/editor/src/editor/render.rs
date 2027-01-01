@@ -82,6 +82,8 @@ impl Render for Editor {
                     None => menu,
                 }
             });
+        let typical = self.source.text().len() / self.lines.len().max(1);
+        let heights = self.heights.element(&self.list, move || style::typical_height(typical));
         // A popup's keys are its own, so it is beside the text, not in it.
         div()
             .size_full()
@@ -92,6 +94,7 @@ impl Render for Editor {
                     .absolute()
                     .size_full(),
             )
+            .child(heights)
             .vertical_scrollbar(&self.list)
             .children(self.render_popup(window, cx))
     }
@@ -125,7 +128,7 @@ impl Editor {
         if !std::mem::take(&mut self.reveal_caret) {
             return;
         }
-        let Some(caret) = self.caret_bounds() else { return };
+        let Some(caret) = self.caret_bounds() else { return self.jump_to_caret(window, cx) };
         let viewport = self.list.viewport_bounds();
         let margin = px(12.);
         let distance = if caret.top() < viewport.top() + margin {
@@ -137,6 +140,19 @@ impl Editor {
         };
         cx.on_next_frame(window, move |this, _, cx| {
             this.list.scroll_by(distance);
+            cx.notify();
+        });
+    }
+    /// Goes straight to the caret's line. How far away it is was only a guess if there are lines
+    /// before it that were never drawn, and the guess was wrong.
+    fn jump_to_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(line) = self.line_of(self.core.sel.head.block) else { return };
+        if self.list.logical_scroll_top().item_ix == line {
+            return;
+        }
+        cx.on_next_frame(window, move |this, _, cx| {
+            this.list.scroll_to(ListOffset { item_ix: line, offset_in_item: px(0.) });
+            this.reveal_caret = true;
             cx.notify();
         });
     }

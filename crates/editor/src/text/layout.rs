@@ -62,10 +62,12 @@ impl TextLayout {
         let objects: Vec<_> = styled.objects.iter().map(|object| PlacedObject::new(object, style, window)).collect();
 
         let mut rows = Vec::new();
+        let mut runs_left = RunsLeft { runs: &styled.runs, used: 0 };
         let mut start = 0;
         for text in styled.text.split('\n') {
             let range = start..start + text.len();
-            let runs = runs_in(&styled.runs, &range);
+            let runs = runs_left.take(text.len());
+            runs_left.take('\n'.len_utf8());
             let mut line = text_system.shape_line(SharedString::new(text), style.size, &runs, None);
             // Every line sits on the same baseline, whatever fonts are in it.
             let layout = LineLayout { ascent, descent, ..make_room(&line, &gaps(styled, &objects, &range, &line)) };
@@ -201,7 +203,9 @@ impl TextLayout {
     }
 
     pub fn paint_text(&self, window: &mut Window, cx: &mut App) {
-        for row in &self.rows {
+        let shown = window.content_mask().bounds;
+        let first = self.rows.partition_point(|row| self.bounds.top() + row.bottom < shown.top());
+        for row in self.rows[first..].iter().take_while(|row| self.bounds.top() + row.top < shown.bottom()) {
             let origin = self.bounds.origin + point(row.indent, row.line_top);
             if let Err(error) = row.line.paint(origin, self.line_height, TextAlign::Left, None, window, cx) {
                 tracing::warn!(%error, "could not paint a line of text");
@@ -214,19 +218,31 @@ impl TextLayout {
     }
 }
 
-/// The parts of `runs` that fall in `range`.
-fn runs_in(runs: &[TextRun], range: &Range<usize>) -> Vec<TextRun> {
-    let mut at = 0;
-    let mut out = Vec::new();
-    for run in runs {
-        let start = at.max(range.start);
-        at += run.len;
-        let end = at.min(range.end);
-        if start < end {
-            out.push(TextRun { len: end - start, ..run.clone() });
+/// The runs of a text that is taken apart from the front. Code has many lines and many runs,
+/// so looking through all of them for every line would take far too long.
+struct RunsLeft<'a> {
+    runs: &'a [TextRun],
+    /// How much of the first one is gone.
+    used: usize,
+}
+
+impl RunsLeft<'_> {
+    /// The runs of the next `len` bytes.
+    fn take(&mut self, mut len: usize) -> Vec<TextRun> {
+        let mut out = Vec::new();
+        while len > 0
+            && let Some((run, rest)) = self.runs.split_first()
+        {
+            let taken = len.min(run.len - self.used);
+            out.push(TextRun { len: taken, ..run.clone() });
+            len -= taken;
+            self.used += taken;
+            if self.used == run.len {
+                (self.runs, self.used) = (rest, 0);
+            }
         }
+        out
     }
-    out
 }
 
 /// Extra space before characters of one line: `(offset in the line, width)`,
@@ -326,5 +342,32 @@ fn stack(rows: &mut [Row], objects: &[PlacedObject], baseline: Pixels, line_heig
         row.line_top = y + above.ceil();
         row.bottom = row.line_top + line_height + below.ceil();
         y = row.bottom;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{TextRun, blue, font, green, red};
+
+    use super::RunsLeft;
+
+    #[test]
+    fn runs_are_split_where_lines_end() {
+        let run = |len, color| TextRun {
+            len,
+            font: font("Helvetica"),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let runs = [run(3, red()), run(4, blue()), run(1, green())];
+        let mut left = RunsLeft { runs: &runs, used: 0 };
+        let mut take = |len| left.take(len).into_iter().map(|run| (run.len, run.color)).collect::<Vec<_>>();
+        assert_eq!(take(2), [(2, red())]);
+        assert_eq!(take(0), []);
+        assert_eq!(take(4), [(1, red()), (3, blue())]);
+        assert_eq!(take(9), [(1, blue()), (1, green())]);
+        assert_eq!(take(1), []);
     }
 }

@@ -28,16 +28,23 @@ pub(crate) fn gap(above: Option<&Role>, role: &Role) -> Pixels {
         _ => None,
     };
     px(match (above, role) {
+        (_, Role::TableRow { row: 1.., .. }) => 0.,
         (Role::Heading(_), Role::Heading(_)) => 10.,
         (_, Role::Heading(1)) => 26.,
         (_, Role::Heading(2)) => 22.,
         (_, Role::Heading(_)) => 18.,
         (Role::Heading(_), _) => 6.,
         (above, role) if list(above).is_some() && list(above) == list(role) => 3.,
-        (_, Role::Code | Role::Table | Role::Image | Role::Divider) => 12.,
-        (Role::Code | Role::Table | Role::Image | Role::Divider, _) => 12.,
+        (_, Role::Code | Role::TableRow { .. } | Role::Image | Role::Divider) => 12.,
+        (Role::Code | Role::TableRow { .. } | Role::Image | Role::Divider, _) => 12.,
         _ => 8.,
     })
+}
+
+/// About how tall a line with so many bytes of Markdown is, with the gap above it.
+pub(crate) fn typical_height(length: usize) -> Pixels {
+    const BYTES_PER_ROW: usize = 95;
+    px(BODY.1 * length.div_ceil(BYTES_PER_ROW).max(1) as f32 + 8.)
 }
 
 /// How the text of a line is set.

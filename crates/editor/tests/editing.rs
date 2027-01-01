@@ -237,6 +237,25 @@ fn a_click_below_the_text_starts_a_paragraph_after_a_table(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn the_page_goes_to_the_end_of_a_long_text_with_the_caret(cx: &mut TestAppContext) {
+    let table: String = (1..=300).map(|row| format!("| row {row} |\n")).collect();
+    let paragraphs: String = (1..=300).map(|line| format!("{}\n\n", "word ".repeat(line))).collect();
+    for text in [format!("| a |\n| --- |\n{table}"), paragraphs] {
+        let page = Page::open(&text, cx);
+        page.press("cmd-down", cx);
+        for _ in 0..4 {
+            page.draw(cx);
+        }
+        // What is in the middle of the page now is near the end of the text.
+        page.click(300., 300., cx);
+        page.type_text("!", cx);
+        let markdown = page.markdown(cx);
+        let changed = markdown.find('!').expect("there is text in the middle");
+        assert!(changed > markdown.len() * 9 / 10, "{changed} of {} was clicked", markdown.len());
+    }
+}
+
+#[gpui_kit::test]
 fn an_input_method_composes_in_place(cx: &mut TestAppContext) {
     let page = Page::open("", cx);
     let editor = page.editor.clone();

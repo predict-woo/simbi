@@ -12,12 +12,13 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FollowMode, InteractiveElement as _,
-    IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Render, Role, SharedString,
+    IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, list, px, rems,
 };
 use jiff::tz::TimeZone;
 use simbi_core::WallClock;
 use simbi_core::transcript::citation;
+use simbi_editor::AssumedHeights;
 
 use super::{Content, Line, LineKind, Transcript};
 use crate::theme::speaker_color;
@@ -39,6 +40,8 @@ pub struct TranscriptList {
     /// What the list state is made for.
     shown: Content,
     list: ListState,
+    heights: AssumedHeights,
+    typical_height: Pixels,
     /// The line that is being played.
     playing: Option<usize>,
     /// A line someone was just sent to.
@@ -67,8 +70,10 @@ impl TranscriptList {
         list.scroll_to(ListOffset::default());
         Self {
             transcript,
+            typical_height: typical_height(&shown),
             shown,
             list,
+            heights: AssumedHeights::default(),
             playing: None,
             marked: None,
             renaming: None,
@@ -81,7 +86,11 @@ impl TranscriptList {
         let content = self.transcript.read(cx).content();
         if *content != self.shown {
             let (old, count) = self.shown.difference(content);
+            if old.len() == self.shown.lines().len() {
+                self.heights.forget();
+            }
             self.shown = content.clone();
+            self.typical_height = typical_height(content);
             self.list.splice(old, count);
         }
         cx.notify();
@@ -101,7 +110,7 @@ impl TranscriptList {
         if self.playing != playing {
             self.playing = playing;
             if let Some(line) = playing {
-                self.list.scroll_to_reveal_item(line);
+                self.scroll_to(line);
             }
             cx.notify();
         }
@@ -110,7 +119,7 @@ impl TranscriptList {
     /// Shows the line that a citation of `position` means.
     pub fn reveal(&mut self, position: Duration, cx: &mut Context<Self>) {
         let Some(line) = self.shown.line_cited_at(position) else { return };
-        self.list.scroll_to_reveal_item(line);
+        self.scroll_to(line);
         let unmark = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MARK_TIME).await;
             // Nothing is left to unmark once the list is gone.
@@ -121,6 +130,17 @@ impl TranscriptList {
         });
         self.marked = Some((line, unmark));
         cx.notify();
+    }
+
+    fn scroll_to(&self, line: usize) {
+        let is_below = line > self.list.logical_scroll_top().item_ix;
+        if is_below && self.list.bounds_for_item(line).is_some() {
+            self.list.scroll_to_reveal_item(line);
+        } else {
+            // How far away a line is isn't known before it was drawn. And someone who goes up
+            // from the end doesn't want to follow new lines any more.
+            self.list.scroll_to(ListOffset { item_ix: line, offset_in_item: px(0.) });
+        }
     }
 
     fn start_renaming(&mut self, line: usize, speaker: SharedString, window: &mut Window, cx: &mut Context<Self>) {
@@ -296,17 +316,81 @@ impl TranscriptList {
 
 impl Render for TranscriptList {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let typical = self.typical_height;
+        let heights = self.heights.element(&self.list, move || typical);
         div()
             .id("transcript")
             .role(Role::List)
             .aria_label("Transcript")
             .size_full()
             .child(list(self.list.clone(), cx.processor(Self::render_line)).size_full().px_2())
+            .child(heights)
             .vertical_scrollbar(&self.list)
     }
+}
+
+/// About how tall a line of this transcript is, in a panel of the usual width.
+fn typical_height(content: &Content) -> Pixels {
+    const BYTES_PER_ROW: usize = 48;
+    let rows = content.lines().iter().map(|line| match &line.kind {
+        LineKind::Speech { text, .. } => text.len().div_ceil(BYTES_PER_ROW),
+        LineKind::Silence | LineKind::Session { .. } => 0,
+    });
+    px(30. + 20. * rows.sum::<usize>() as f32 / content.lines().len().max(1) as f32)
 }
 
 /// The moment on the user's clock, such as `30 Dec, 10:04`.
 fn day_and_time(at: WallClock) -> String {
     TimeZone::system().to_datetime(at.timestamp()).strftime("%-d %b, %H:%M").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write as _;
+    use std::fs;
+
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{TestAppContext, size};
+    use simbi_core::NoteFolder;
+
+    use super::*;
+    use crate::disk::Disk;
+    use crate::transcript::TranscriptFile;
+
+    #[gpui_kit::test]
+    fn a_citation_far_into_a_long_transcript_brings_its_line_into_view(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let folder = tempfile::tempdir().unwrap();
+        let note = NoteFolder::new(folder.path());
+        let mut text = String::from("WEBVTT\n");
+        for line in 0..600 {
+            let (minutes, words) = (line / 60, "word ".repeat(line % 40 + 1));
+            let start = format!("00:{minutes:02}:{:02}", line % 60);
+            write!(text, "\n{}\n{start}.000 --> {start}.900\n<v Speaker 1>{words}\n", line + 1).unwrap();
+        }
+        fs::write(note.transcript_file(), text).unwrap();
+        let file = TranscriptFile::read(&note);
+        let disk = cx.new(|_| Disk::default());
+        let transcript = cx.new(|cx| Transcript::new(note, file, &disk, cx));
+        let window = cx.open_window(size(px(340.), px(600.)), |_, cx| TranscriptList::new(transcript, cx));
+        let list = window.root(cx).unwrap();
+        let draw = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+            cx.run_until_parked();
+        };
+
+        draw(cx);
+        for line in [500, 3, 599, 250] {
+            // Every line starts a second after the one before.
+            list.update(cx, |list, cx| list.reveal(Duration::from_secs(line as u64), cx));
+            for _ in 0..3 {
+                draw(cx);
+            }
+            list.read_with(cx, |list, _| {
+                let page = list.list.viewport_bounds();
+                let shown = list.list.bounds_for_item(line).expect("the line was drawn");
+                assert!(shown.top() >= page.top() && shown.top() < page.bottom(), "line {line} is at {shown:?}");
+            });
+        }
+    }
 }
