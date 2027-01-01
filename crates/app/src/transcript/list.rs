@@ -18,7 +18,7 @@ use gpui_kit::{
 use jiff::tz::TimeZone;
 use simbi_core::WallClock;
 use simbi_core::transcript::citation;
-use simbi_editor::AssumedHeights;
+use simbi_editor::{AssumedHeights, edge_fades};
 
 use super::{Content, Line, LineKind, Transcript};
 use crate::theme::speaker_color;
@@ -325,6 +325,7 @@ impl Render for TranscriptList {
             .size_full()
             .child(list(self.list.clone(), cx.processor(Self::render_line)).size_full().px_2())
             .child(heights)
+            .child(edge_fades(&self.list, cx.theme().sidebar))
             .vertical_scrollbar(&self.list)
     }
 }

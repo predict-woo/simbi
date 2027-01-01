@@ -190,7 +190,8 @@ impl MainWindow {
 
     fn render_paper(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        div().size_full().pb_2().px_1().child(
+        // The sidebar keeps its own distance.
+        div().size_full().pb_2().pr_1().when(!self.is_sidebar_shown, |desk| desk.pl_1()).child(
             div().size_full().rounded(theme.radius_lg).border_1().border_color(theme.border).bg(theme.background).map(
                 |paper| match &self.note {
                     Some(note) => paper.child(note.clone()),

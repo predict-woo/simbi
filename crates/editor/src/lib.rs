@@ -11,6 +11,7 @@
 mod actions;
 mod editor;
 mod equations;
+mod fade;
 mod heights;
 mod highlight;
 mod links;
@@ -22,5 +23,6 @@ mod text;
 
 pub use actions::{EditLink, KEY_CONTEXT, ToggleFormat, TurnInto, init};
 pub use editor::{Editor, EditorEvent, EditorOptions};
+pub use fade::edge_fades;
 pub use heights::AssumedHeights;
 pub use style::{COLUMN_WIDTH, PAGE_INSET};

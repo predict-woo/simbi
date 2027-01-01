@@ -3,13 +3,13 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    component::{menu::ContextMenuExt as _, scroll::ScrollableElement as _},
+    component::{ActiveTheme as _, menu::ContextMenuExt as _, scroll::ScrollableElement as _},
     prelude::*,
     *,
 };
 
 use super::Editor;
-use crate::{actions::KEY_CONTEXT, style};
+use crate::{actions::KEY_CONTEXT, edge_fades, style};
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -92,9 +92,10 @@ impl Render for Editor {
             .child(
                 canvas(|_, _, _| {}, move |bounds, _, window, cx| after_paint(&editor, bounds, window, cx))
                     .absolute()
-                    .size_full(),
+                    .inset_0(),
             )
             .child(heights)
+            .child(edge_fades(&self.list, cx.theme().background))
             .vertical_scrollbar(&self.list)
             .children(self.render_popup(window, cx))
     }
