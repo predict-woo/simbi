@@ -9,6 +9,7 @@
 //! - [`webm`] writes and reads `audio.webm` and the clips that are uploaded.
 //! - [`MediaStream`] decodes the audio and video files a user imports.
 //! - [`Playback`] plays a note's audio.
+//! - [`MicrophoneUse`] tells which other processes listen to a microphone.
 
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ pub mod capture;
 mod core_audio;
 mod input_devices;
 mod media;
+mod microphone_use;
 mod permission;
 mod playback;
 mod resampler;
@@ -29,6 +31,7 @@ pub use capture::{
 };
 pub use input_devices::{InputDevice, InputDevices};
 pub use media::{MediaError, MediaKind, MediaStream};
+pub use microphone_use::MicrophoneUse;
 pub use permission::{Permission, microphone_permission, request_microphone, try_system_audio};
 pub use playback::{Playback, PlaybackError};
 

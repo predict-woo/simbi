@@ -75,6 +75,14 @@ characters are drawn.
 Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors, under the
 [MIT License](#mit-license).
 
+### anarlog (adapted)
+
+Recognizing meetings by the apps that use the microphone, in Simbi's
+`simbi-meetings` crate.
+<https://github.com/fastrepl/anarlog>
+
+Copyright (c) 2023-present Fastrepl, Inc., under the [MIT License](#mit-license).
+
 ### Herdr (adapted)
 
 Key names, the scroll wheel and box-drawing characters in the embedded terminal

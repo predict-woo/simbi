@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, point, px};
 use simbi_core::{ColorTheme, Settings};
 
+use super::closing::Presence;
 use super::*;
 use crate::testing::{Spoken, TestApp};
 
@@ -43,37 +44,50 @@ fn close(subject: &Subject, app: &TestApp, cx: &mut TestAppContext) {
     app.settle(cx);
 }
 
+fn presence(cx: &mut TestAppContext) -> Presence {
+    cx.update(|cx| closing::presence(cx))
+}
+
+fn leave_the_menu_bar(app: &TestApp, cx: &mut TestAppContext) {
+    Settings::update(&app.simbi.home, |settings| settings.stays_in_menu_bar = false).unwrap();
+    app.disk_changed(cx);
+}
+
 #[gpui_kit::test]
-fn the_main_window_takes_the_others_along_and_simbi_ends_with_the_last_one(cx: &mut TestAppContext) {
+fn the_main_window_takes_the_others_along_and_simbi_goes_on_in_the_menu_bar(cx: &mut TestAppContext) {
     let app = TestApp::start(cx);
     cx.update(show_main);
     cx.update(show_settings);
     app.settle(cx);
     close(&Subject::Settings, &app, cx);
     assert_eq!(cx.windows().len(), 1);
-    assert!(!cx.update(|cx| closing::is_over(cx)));
+    assert_eq!(presence(cx), Presence::Dock);
 
     cx.update(show_settings);
     app.settle(cx);
     close(&Subject::Main, &app, cx);
     assert!(cx.windows().is_empty());
-    assert!(cx.update(|cx| closing::is_over(cx)));
+    assert_eq!(presence(cx), Presence::MenuBar);
+
+    leave_the_menu_bar(&app, cx);
+    assert_eq!(presence(cx), Presence::Over);
 }
 
 #[gpui_kit::test]
-fn without_windows_simbi_goes_on_until_its_work_is_done(cx: &mut TestAppContext) {
+fn outside_the_menu_bar_simbi_ends_when_its_work_is_done(cx: &mut TestAppContext) {
     let app = TestApp::start(cx);
+    leave_the_menu_bar(&app, cx);
     let note = app.add_note("Standup", cx);
     cx.update(show_main);
     app.settle(cx);
     let jobs = app.simbi.jobs.update(cx, |jobs, cx| jobs.of(&note, cx));
     jobs.update(cx, |jobs, cx| jobs.write_summary(false, cx));
     close(&Subject::Main, &app, cx);
-    assert!(!cx.update(|cx| closing::is_over(cx)));
+    assert_eq!(presence(cx), Presence::Dock);
 
     app.server.end_turn();
     app.settle(cx);
-    assert!(cx.update(|cx| closing::is_over(cx)));
+    assert_eq!(presence(cx), Presence::Over);
 }
 
 #[gpui_kit::test]

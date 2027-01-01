@@ -11,6 +11,7 @@ use gpui_kit::{App, ParentElement as _, Styled as _, Window};
 use simbi_core::updates::{UpdateChannel, UpdateMode};
 use simbi_core::{Home, relaunch_after_quit};
 
+use super::switch;
 use crate::app::Simbi;
 use crate::ui::{OpensPopup as _, abbreviated, choice_menu, pick_folder};
 use crate::updates::{Updates, app_name};
@@ -21,7 +22,14 @@ pub fn page(cx: &App) -> SettingPage {
     SettingPage::new("General")
         .icon(IconName::Settings)
         .group(SettingGroup::new().title("Notes folder").item(folder))
+        .group(menu_bar())
         .group(updates(cx))
+}
+
+fn menu_bar() -> SettingGroup {
+    let stay = SettingItem::new("Stay in the menu bar", switch(|settings| &mut settings.stays_in_menu_bar))
+        .description("Simbi keeps running there after you close its last window. Press ⌘Q to quit.");
+    SettingGroup::new().title("Background").item(stay)
 }
 
 fn updates(cx: &App) -> SettingGroup {

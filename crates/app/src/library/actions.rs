@@ -6,7 +6,7 @@ use std::slice;
 use gpui_kit::{Context, SharedString};
 use simbi_core::operations::{self, OperationError};
 use simbi_core::tree::Node;
-use simbi_core::{FileName, SidebarOrder};
+use simbi_core::{FileName, NoteFolder, SidebarOrder};
 
 use super::{Failure, Library, LibraryEvent, Move};
 use crate::documents::Documents;
@@ -24,8 +24,8 @@ impl Library {
         folder.or_else(|| self.open_path()?.parent()).unwrap_or(self.home.root()).to_owned()
     }
 
-    /// Creates a note with a default name and opens it.
-    pub fn create_note(&mut self, folder: Option<&Path>, cx: &mut Context<Self>) {
+    /// Creates a note with a default name and opens it. The user is told if that fails.
+    pub fn create_note(&mut self, folder: Option<&Path>, cx: &mut Context<Self>) -> Option<NoteFolder> {
         let parent = self.folder_for_new_items(folder);
         let name = operations::available_note_name(&parent);
         match operations::create_note(&parent, &name) {
@@ -35,9 +35,11 @@ impl Library {
                 if let Some(open) = &mut self.open {
                     open.is_new = true;
                 }
+                Some(note)
             }
             Err(error) => {
-                explain(|item| format!("Couldn't create {item}"), &[refused(name.as_str().into(), &error)], cx)
+                explain(|item| format!("Couldn't create {item}"), &[refused(name.as_str().into(), &error)], cx);
+                None
             }
         }
     }

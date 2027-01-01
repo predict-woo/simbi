@@ -23,6 +23,12 @@ pub struct Settings {
     /// The input device to use; `None` follows the system's choice.
     pub mic_device_uid: Option<String>,
     pub system_audio_enabled: bool,
+    /// Whether Simbi goes on in the menu bar after its last window.
+    pub stays_in_menu_bar: bool,
+    /// Whether to offer a note when an app seems to be in a meeting.
+    pub meeting_alerts_enabled: bool,
+    /// The bundle identifiers of the apps that aren't worth one.
+    pub ignored_meeting_apps: Vec<String>,
 }
 
 /// How the text editors behave.
@@ -150,6 +156,9 @@ impl Default for Settings {
             mic_enabled: true,
             mic_device_uid: None,
             system_audio_enabled: true,
+            stays_in_menu_bar: true,
+            meeting_alerts_enabled: true,
+            ignored_meeting_apps: Vec::new(),
         }
     }
 }
@@ -201,6 +210,9 @@ struct Stored {
     #[serde(rename = "micDeviceUID")]
     mic_device_uid: Option<String>,
     system_audio_enabled: Option<bool>,
+    stays_in_menu_bar: bool,
+    meeting_alerts_enabled: bool,
+    ignored_meeting_apps: Vec<String>,
     /// What older versions stored instead of the two switches: "mic" or
     /// "micAndSystem".
     #[serde(skip_serializing)]
@@ -237,6 +249,9 @@ impl From<Settings> for Stored {
             mic_enabled: settings.mic_enabled,
             mic_device_uid: settings.mic_device_uid,
             system_audio_enabled: Some(settings.system_audio_enabled),
+            stays_in_menu_bar: settings.stays_in_menu_bar,
+            meeting_alerts_enabled: settings.meeting_alerts_enabled,
+            ignored_meeting_apps: settings.ignored_meeting_apps,
             audio_source: None,
         }
     }
@@ -262,6 +277,9 @@ impl From<Stored> for Settings {
             mic_enabled: stored.mic_enabled || !system_audio_enabled,
             mic_device_uid: stored.mic_device_uid,
             system_audio_enabled,
+            stays_in_menu_bar: stored.stays_in_menu_bar,
+            meeting_alerts_enabled: stored.meeting_alerts_enabled,
+            ignored_meeting_apps: stored.ignored_meeting_apps,
         }
     }
 }
@@ -301,6 +319,9 @@ mod tests {
             },
             system_audio_enabled: false,
             mic_device_uid: Some("BuiltInMicrophoneDevice".into()),
+            stays_in_menu_bar: false,
+            meeting_alerts_enabled: false,
+            ignored_meeting_apps: vec!["us.zoom.xos".into()],
             ..Settings::default()
         };
         settings.save(&home).unwrap();
@@ -332,7 +353,11 @@ mod tests {
         let expected = stored
             .replace(" : ", ": ")
             .replace("  \"fixerEffort", "  \"colorTheme\": \"moss\",\n  \"fixerEffort")
-            .replace("  \"systemAudio", "  \"spellCheckEnabled\": false,\n  \"systemAudio");
+            .replace("  \"micDevice", "  \"ignoredMeetingApps\": [],\n  \"meetingAlertsEnabled\": true,\n  \"micDevice")
+            .replace(
+                "  \"systemAudio",
+                "  \"spellCheckEnabled\": false,\n  \"staysInMenuBar\": true,\n  \"systemAudio",
+            );
         assert_eq!(format!("{before_writing}\n}}"), expected, "the same but for the spacing and what is new");
     }
 

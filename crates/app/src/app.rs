@@ -9,6 +9,7 @@ use crate::codex::Codex;
 use crate::disk::Disk;
 use crate::jobs::{JobContext, Jobs};
 use crate::library::Library;
+use crate::meetings::Meetings;
 use crate::settings::SettingsStore;
 use crate::sound::{Input, Microphones, Sound};
 use crate::updates::Updates;
@@ -60,6 +61,7 @@ pub struct Simbi {
     pub sound: Sound,
     pub jobs: Entity<Jobs>,
     pub library: Entity<Library>,
+    pub meetings: Entity<Meetings>,
     pub updates: Entity<Updates>,
 }
 
@@ -83,8 +85,9 @@ impl Simbi {
         };
         let jobs = cx.new(|_| Jobs::new(context));
         let library = cx.new(|cx| Library::new(home.clone(), &disk, jobs.clone(), cx));
+        let meetings = cx.new(|cx| Meetings::new(settings.clone(), jobs.clone(), cx));
         let updates = cx.new(|cx| Updates::new(defaults.clone(), &flags, &jobs, cx));
-        let simbi = Self { defaults, home, disk, settings, codex, sound, jobs, library, updates };
+        let simbi = Self { defaults, home, disk, settings, codex, sound, jobs, library, meetings, updates };
         cx.set_global(simbi.clone());
         simbi
     }

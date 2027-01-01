@@ -1,5 +1,6 @@
 //! What the screens share. Nothing here knows about notes.
 
+mod app_icon;
 mod banner;
 mod fade;
 mod finder;
@@ -9,6 +10,7 @@ mod popup;
 mod speaker;
 mod system_settings;
 
+pub use app_icon::app_icon;
 pub use banner::Banner;
 pub use fade::{FADE_REACH, edge_fades};
 pub use finder::reveal_in_finder;

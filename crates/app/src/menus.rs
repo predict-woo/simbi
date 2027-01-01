@@ -27,6 +27,8 @@ actions!(
         Minimize,
         Zoom,
         NewNote,
+        /// Records into a new note.
+        NewRecording,
         NewFolder,
         NewChat,
         ShowChats,
@@ -52,6 +54,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("cmd-n", NewNote, None),
+        KeyBinding::new("alt-cmd-r", NewRecording, None),
         KeyBinding::new("shift-cmd-n", NewFolder, None),
         KeyBinding::new("cmd-t", NewChat, None),
         KeyBinding::new("alt-cmd-c", ShowChats, None),
@@ -72,12 +75,8 @@ pub fn init(cx: &mut App) {
 
 /// The commands that need a notes folder. The menu bar shows them dimmed until then.
 pub fn init_for_notes(cx: &mut App) {
-    cx.on_action(|_: &NewNote, cx| {
-        // Without a window there would be nothing to see of it.
-        windows::show_main(cx);
-        let library = Simbi::global(cx).library.clone();
-        library.update(cx, |library, cx| library.create_note(None, cx));
-    });
+    cx.on_action(|_: &NewNote, cx| _ = windows::show_new_note(cx));
+    cx.on_action(|_: &NewRecording, cx| windows::record_new_note(cx));
     cx.on_action(|_: &ShowSettings, cx| windows::show_settings(cx));
     let updates = Simbi::global(cx).updates.clone();
     // Without an updater the menu item stays dimmed.
@@ -112,6 +111,7 @@ fn menus() -> Vec<Menu> {
         ]),
         Menu::new("File").items([
             MenuItem::action("New Note", NewNote),
+            MenuItem::action("New Recording", NewRecording),
             MenuItem::action("New Folder", NewFolder),
             separator(),
             MenuItem::action("Chat About This Note", ShowChats),

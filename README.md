@@ -52,6 +52,9 @@ separate Simbi account or API key is needed.
 - **Codex you can inspect and steer.** Transcript fixing, conversion, summaries,
   titles, and note chat are real Codex threads. Their Markdown instructions are
   yours to edit.
+- **Ready when the meeting starts.** Simbi stays in the menu bar, notices when a
+  call app or browser starts to use the microphone, and offers to record. One
+  click opens a new note. Nothing is recorded until you say so.
 - **Built to survive the meeting.** Audio streams directly to a valid file, and
   pending transcript segments are queued on disk. A quit, crash, or lost
   connection does not throw away the recording.
@@ -173,6 +176,7 @@ crates/
 ├── terminal/     the terminal for Codex threads
 ├── recording/    speech and speakers, cutting, transcripts, imports
 ├── audio/        capture, mixing, Opus/WebM, playback
+├── meetings/     noticing that a meeting has started
 ├── codex/        the ChatGPT app, Codex threads, transcription
 ├── core/         notes, transcripts and settings as plain files
 ├── diarizer/     the speaker model, on coreml/

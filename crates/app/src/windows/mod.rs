@@ -4,6 +4,7 @@ mod chats;
 mod closing;
 mod inspector;
 mod main;
+mod meeting;
 mod placement;
 mod settings;
 mod setup;
@@ -22,17 +23,19 @@ use gpui_kit::{
 };
 
 use simbi_core::Home;
+use simbi_meetings::App as MeetingApp;
 
 use crate::app::{Foundation, Simbi};
 use crate::documents::Documents;
 use crate::library::{Library, LibraryEvent, Move};
 use crate::menus::{self, CloseWindow, Minimize, Zoom};
+use crate::tray;
 use placement::Place;
 
 pub use chats::show_chats;
 pub use closing::init;
 pub use inspector::show_inspector;
-pub use main::show_main;
+pub use main::{record_new_note, show_main, show_new_note};
 pub use settings::show_settings;
 pub use setup::show_setup;
 pub use text::{ShownText, show_text};
@@ -74,12 +77,21 @@ enum Slot {
     Open(AnyWindowHandle),
 }
 
+impl Slot {
+    fn window(&self) -> Option<AnyWindowHandle> {
+        match self {
+            Self::Opening => None,
+            Self::Open(window) => Some(*window),
+        }
+    }
+}
+
 impl Global for Windows {}
 
 impl Windows {
     /// Forgets the window, and says what it showed.
     fn closed(&mut self, closed: WindowId) -> Option<Subject> {
-        let is_closed = |slot: &Slot| matches!(slot, Slot::Open(window) if window.window_id() == closed);
+        let is_closed = |slot: &Slot| slot.window().is_some_and(|window| window.window_id() == closed);
         let subject = self.0.iter().find_map(|(subject, slot)| is_closed(slot).then(|| subject.clone()))?;
         self.0.remove(&subject);
         Some(subject)
@@ -96,6 +108,7 @@ pub fn show_first(cx: &mut App) {
 
 /// Opens the notes folder and the main window.
 pub fn start(foundation: Foundation, home: Home, cx: &mut App) {
+    let made_up_meeting = foundation.flags.preview.as_ref().and_then(|preview| preview.meeting.clone());
     let simbi = Simbi::new(foundation, home, cx);
     menus::init_for_notes(cx);
     follow_moves(&simbi.library, cx);
@@ -103,6 +116,12 @@ pub fn start(foundation: Foundation, home: Home, cx: &mut App) {
     show_main(cx);
     // Not any earlier: reading the notes without a window would look like the end.
     closing::follow_work(&simbi, cx);
+    tray::install(cx);
+    meeting::follow_meetings(&simbi.meetings, cx);
+    simbi.meetings.update(cx, |meetings, cx| match made_up_meeting {
+        Some(app) => meetings.offer(MeetingApp::with_id(&app), cx),
+        None => meetings.watch(cx),
+    });
 }
 
 /// Keeps track of what the windows show when it is renamed or moved.
@@ -138,6 +157,7 @@ fn show<V: Render>(
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
 ) {
+    closing::come_forward(cx);
     let windows = &mut cx.default_global::<Windows>().0;
     match windows.get(&subject) {
         Some(Slot::Opening) => {}

@@ -12,18 +12,21 @@ gpui-kit.workspace = true
 jiff.workspace = true
 objc2.workspace = true
 objc2-app-kit.workspace = true
+objc2-core-graphics.workspace = true
 objc2-foundation.workspace = true
 serde.workspace = true
 simbi-audio.workspace = true
 simbi-codex.workspace = true
 simbi-core.workspace = true
 simbi-editor.workspace = true
+simbi-meetings.workspace = true
 simbi-recording.workspace = true
 simbi-sparkle.workspace = true
 simbi-terminal.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+tray-icon.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

@@ -1,0 +1,16 @@
+[package]
+name = "simbi-meetings"
+description = "Tells from who uses the microphone when a meeting may have started. Adapted from anarlog"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libc.workspace = true
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
+
+[lints]
+workspace = true

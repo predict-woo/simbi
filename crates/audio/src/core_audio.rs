@@ -1,4 +1,4 @@
-//! What is needed of Core Audio's device list, as safe functions.
+//! What is needed of Core Audio's devices and processes, as safe functions.
 
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
@@ -8,10 +8,11 @@ use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2_core_audio::{
     AudioObjectAddPropertyListenerBlock, AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectID,
     AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock, AudioObjectPropertyScope,
-    AudioObjectPropertySelector, AudioObjectRemovePropertyListenerBlock, kAudioDevicePropertyDeviceUID,
-    kAudioDevicePropertyStreams, kAudioHardwarePropertyDevices, kAudioObjectPropertyElementMain,
-    kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeInput,
-    kAudioObjectSystemObject, kAudioTapPropertyFormat,
+    AudioObjectPropertySelector, AudioObjectRemovePropertyListenerBlock, kAudioDevicePropertyDeviceIsRunningSomewhere,
+    kAudioDevicePropertyDeviceUID, kAudioDevicePropertyStreams, kAudioHardwarePropertyDevices,
+    kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyElementMain, kAudioObjectPropertyName,
+    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeInput, kAudioObjectSystemObject,
+    kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyPID, kAudioTapPropertyFormat,
 };
 use objc2_core_audio_types::AudioStreamBasicDescription;
 use objc2_core_foundation::{CFRetained, CFString};
@@ -21,11 +22,21 @@ pub(crate) const SYSTEM: AudioObjectID = kAudioObjectSystemObject as AudioObject
 
 /// All devices with their current ids, which are only good until a device changes.
 pub(crate) fn devices() -> Vec<AudioObjectID> {
-    let address = address(kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal);
+    objects(kAudioHardwarePropertyDevices)
+}
+
+/// Every process that has to do with sound right now. These are no process ids: see [`process_id`].
+pub(crate) fn processes() -> Vec<AudioObjectID> {
+    objects(kAudioHardwarePropertyProcessObjectList)
+}
+
+/// The system's objects that `selector` lists.
+fn objects(selector: AudioObjectPropertySelector) -> Vec<AudioObjectID> {
+    let address = address(selector, kAudioObjectPropertyScopeGlobal);
     let mut size = data_size(SYSTEM, address);
-    let mut devices: Vec<AudioObjectID> = vec![0; size as usize / size_of::<AudioObjectID>()];
-    let Some(first) = NonNull::new(devices.as_mut_ptr()) else { return devices };
-    // SAFETY: the property is an array of ids, and `size` is what `devices` has room for.
+    let mut objects: Vec<AudioObjectID> = vec![0; size as usize / size_of::<AudioObjectID>()];
+    let Some(first) = NonNull::new(objects.as_mut_ptr()) else { return objects };
+    // SAFETY: the property is an array of ids, and `size` is what `objects` has room for.
     let status = unsafe {
         AudioObjectGetPropertyData(
             SYSTEM,
@@ -37,8 +48,26 @@ pub(crate) fn devices() -> Vec<AudioObjectID> {
         )
     };
     // There may be fewer than a moment ago.
-    devices.truncate(if status == 0 { size as usize / size_of::<AudioObjectID>() } else { 0 });
-    devices
+    objects.truncate(if status == 0 { size as usize / size_of::<AudioObjectID>() } else { 0 });
+    objects
+}
+
+pub(crate) fn process_id(process: AudioObjectID) -> Option<i32> {
+    // SAFETY: the property is a process id, which is an `i32`.
+    unsafe { read::<i32>(process, kAudioProcessPropertyPID, 0) }
+}
+
+/// Whether the process is taking in sound, from whatever device.
+pub(crate) fn is_process_listening(process: AudioObjectID) -> bool {
+    // SAFETY: the property is a number that stands for yes or no.
+    unsafe { read::<u32>(process, kAudioProcessPropertyIsRunningInput, 0) }.is_some_and(|is_running| is_running != 0)
+}
+
+/// Whether any process uses the device.
+pub(crate) fn is_in_use(device: AudioObjectID) -> bool {
+    // SAFETY: the property is a number that stands for yes or no.
+    unsafe { read::<u32>(device, kAudioDevicePropertyDeviceIsRunningSomewhere, 0) }
+        .is_some_and(|is_running| is_running != 0)
 }
 
 /// A device's id across restarts.

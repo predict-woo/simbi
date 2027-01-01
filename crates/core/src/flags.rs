@@ -32,6 +32,9 @@ pub struct Preview {
     pub update: Option<String>,
     /// `SIMBI_UI_PREVIEW_CODEX`: the state of the ChatGPT app, whatever it really is.
     pub codex: Option<CodexPreview>,
+    /// `SIMBI_UI_PREVIEW_MEETING=us.zoom.xos`: the app with this bundle identifier seems to be in
+    /// a meeting.
+    pub meeting: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +65,7 @@ impl Flags {
                 Some("connected") => Some(CodexPreview::Connected),
                 _ => None,
             },
+            meeting: variable("SIMBI_UI_PREVIEW_MEETING"),
         });
         Self {
             preview,
@@ -92,6 +96,7 @@ mod tests {
             ("SIMBI_UI_PREVIEW_WELCOME", "1"),
             ("SIMBI_UI_PREVIEW_CODEX", "signedOut"),
             ("SIMBI_UI_PREVIEW_UPDATE", "1.4.0"),
+            ("SIMBI_UI_PREVIEW_MEETING", "us.zoom.xos"),
         ];
         assert_eq!(read(&details).preview, None);
 
@@ -100,6 +105,7 @@ mod tests {
             welcome: true,
             codex: Some(CodexPreview::SignedOut),
             update: Some("1.4.0".into()),
+            meeting: Some("us.zoom.xos".into()),
             ..Preview::default()
         };
         assert_eq!(preview, Some(expected));

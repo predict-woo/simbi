@@ -26,6 +26,7 @@ use footer::Footer;
 
 use crate::app::Simbi;
 use crate::documents::Documents;
+use crate::jobs::Recorder;
 use crate::library::{Library, LibraryEvent, Move, Sidebar};
 use crate::menus::{NewFolder, NewNote, PlayPause, ShowChats, SkipBack, SkipForward, ToggleSidebar, ToggleTranscript};
 use crate::note::{NoteSnapshot, NoteView, NoteViewEvent};
@@ -39,6 +40,21 @@ pub fn show_main(cx: &mut App) {
     let place = placement::load(&Simbi::global(cx).defaults, min_size, cx);
     let shape = Shape { place, ..Shape::new("Simbi", size(px(1180.), px(760.)), min_size) };
     show(Subject::Main, shape, cx, |window, cx| cx.new(|cx| MainWindow::new(window, cx)));
+}
+
+/// Creates a note and shows it, also when Simbi has no windows.
+pub fn show_new_note(cx: &mut App) -> Option<NoteFolder> {
+    show_main(cx);
+    let library = Simbi::global(cx).library.clone();
+    library.update(cx, |library, cx| library.create_note(None, cx))
+}
+
+/// Creates a note, shows it and starts to record into it.
+pub fn record_new_note(cx: &mut App) {
+    let Some(note) = show_new_note(cx) else { return };
+    let jobs = Simbi::global(cx).jobs.clone().update(cx, |jobs, cx| jobs.of(&note, cx));
+    let recorder = jobs.read(cx).recorder().clone();
+    recorder.update(cx, Recorder::start);
 }
 
 struct MainWindow {

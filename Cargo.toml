@@ -15,6 +15,7 @@ simbi-core = { path = "crates/core" }
 simbi-coreml = { path = "crates/coreml" }
 simbi-diarizer = { path = "crates/diarizer" }
 simbi-editor = { path = "crates/editor" }
+simbi-meetings = { path = "crates/meetings" }
 simbi-recording = { path = "crates/recording" }
 simbi-sparkle = { path = "crates/sparkle" }
 simbi-terminal = { path = "crates/terminal" }
@@ -42,6 +43,7 @@ objc2-avf-audio = "0.3"
 objc2-core-audio = "0.3"
 objc2-core-audio-types = "0.3"
 objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
 objc2-core-media = "0.3"
 objc2-core-ml = { version = "0.3", features = ["block2"] }
 objc2-foundation = "0.3"
@@ -58,9 +60,10 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["c
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 
-# macOS services: file events, the unified log
+# macOS services: file events, the unified log, the menu bar
 notify = "9"
 oslog = { version = "0.2", default-features = false }
+tray-icon = { version = "0.29", default-features = false }
 
 # Sound: devices, resampling, the callback's buffer, codec, container
 cpal = "0.18.2"
