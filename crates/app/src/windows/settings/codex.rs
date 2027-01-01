@@ -7,8 +7,9 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
 use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex};
 use gpui_kit::{ParentElement as _, Styled as _, Window};
-use simbi_core::{AgentRole, Instructions, Settings, write_atomically};
+use simbi_core::{AgentRole, Instructions, write_atomically};
 
+use super::switch;
 use crate::app::Simbi;
 use crate::settings::{ModelPicker, change};
 use crate::ui::OpensPopup as _;
@@ -29,12 +30,6 @@ pub fn page(cx: &App) -> SettingPage {
 }
 
 fn features() -> SettingGroup {
-    let switch = |value: fn(&mut Settings) -> &mut bool| {
-        SettingField::switch(
-            move |cx| *value(&mut Simbi::global(cx).settings.read(cx).current().clone()),
-            move |is_on, cx| change(cx, |settings| *value(settings) = is_on),
-        )
-    };
     SettingGroup::new()
         .title("After a recording")
         .item(

@@ -66,6 +66,7 @@ fn main() {
                 ..EditorOptions::default()
             };
             let editor = cx.new(|cx| Editor::new(&text, options, window, cx));
+            editor.update(cx, |editor, cx| editor.set_spell_check(true, cx));
             window.focus(&editor.focus_handle(cx), cx);
             cx.subscribe(&editor, |editor, event, cx| match event {
                 EditorEvent::Changed => eprintln!("{}\n", editor.update(cx, |editor, _| editor.markdown().to_owned())),

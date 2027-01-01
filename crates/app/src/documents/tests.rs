@@ -1,6 +1,7 @@
 use std::fs;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use simbi_core::Home;
 use tempfile::TempDir;
 
 use super::*;
@@ -8,6 +9,7 @@ use super::*;
 struct Page {
     folder: TempDir,
     disk: Entity<Disk>,
+    settings: Entity<SettingsStore>,
     document: Entity<Document>,
 }
 
@@ -21,12 +23,15 @@ impl Page {
             fs::write(&path, text).unwrap();
         }
         let disk = cx.new(|_| Disk::default());
+        let home = Home::new(folder.path());
+        home.bootstrap().unwrap();
+        let settings = cx.new(|cx| SettingsStore::new(home, &disk, cx));
         let cx = cx.add_empty_window();
         let document = cx.update(|window, cx| {
             let text = read_file(&path).unwrap();
-            cx.new(|cx| Document::new(path, text, EditorOptions::default(), &disk, window, cx))
+            cx.new(|cx| Document::new(path, text, EditorOptions::default(), &disk, &settings, window, cx))
         });
-        (Self { folder, disk, document }, cx)
+        (Self { folder, disk, settings, document }, cx)
     }
 
     fn file(&self) -> Option<String> {
@@ -136,7 +141,7 @@ fn a_file_that_is_not_text_is_left_alone(cx: &mut TestAppContext) {
 fn an_edit_is_saved_when_the_document_is_closed_right_after_it(cx: &mut TestAppContext) {
     let (page, cx) = Page::open(Some("one"), cx);
     page.edit("two", cx);
-    let Page { folder, disk: _disk, document } = page;
+    let Page { folder, disk: _disk, document, .. } = page;
     cx.update(|_, _| drop(document));
     cx.run_until_parked();
     assert_eq!(fs::read_to_string(folder.path().join("note.md")).unwrap(), "two");
@@ -179,4 +184,18 @@ fn a_document_whose_folder_moves_away_keeps_its_text_and_its_edits(cx: &mut Test
     cx.run_until_parked();
     assert_eq!(page.trouble(cx), None);
     assert_eq!(fs::read_to_string(new.join("note.md")).unwrap().trim_end(), "important, and more");
+}
+
+#[gpui_kit::test]
+fn spelling_is_only_checked_while_the_setting_is_on(cx: &mut TestAppContext) {
+    let (page, cx) = Page::open(Some("teh"), cx);
+    let is_checked = |cx: &mut VisualTestContext| {
+        page.document.read_with(cx, |document, cx| document.editor.read(cx).has_spell_check())
+    };
+    assert!(!is_checked(cx));
+    for is_on in [true, false] {
+        page.settings.update(cx, |store, cx| store.update(|settings| settings.spell_check_enabled = is_on, cx));
+        cx.run_until_parked();
+        assert_eq!(is_checked(cx), is_on);
+    }
 }

@@ -146,7 +146,7 @@ impl Editor {
             block_bounds: Rc::default(),
             highlights: HighlightCache::default(),
             equations: EquationCache::default(),
-            spelling: Spelling::new(),
+            spelling: Spelling::default(),
             spoken: None,
             caret_at_row_end: false,
             goal_x: None,

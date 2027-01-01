@@ -1,4 +1,4 @@
-//! Where the notes are, and new versions.
+//! Where the notes are, how they are written, and new versions.
 
 use std::path::{Path, PathBuf};
 
@@ -11,6 +11,7 @@ use gpui_kit::{App, ParentElement as _, Styled as _, Window};
 use simbi_core::updates::{UpdateChannel, UpdateMode};
 use simbi_core::{Home, relaunch_after_quit};
 
+use super::switch;
 use crate::app::Simbi;
 use crate::ui::{OpensPopup as _, abbreviated, choice_menu, pick_folder};
 use crate::updates::{Updates, app_name};
@@ -18,9 +19,12 @@ use crate::updates::{Updates, app_name};
 pub fn page(cx: &App) -> SettingPage {
     let folder = abbreviated(Simbi::global(cx).home.root());
     let folder = SettingItem::new(folder, folder_field()).description("Every note is a folder with plain files in it.");
+    let spell_check = SettingItem::new("Check spelling", switch(|settings| &mut settings.spell_check_enabled))
+        .description("Underlines words that may be misspelled. Right-click one for suggestions.");
     SettingPage::new("General")
         .icon(IconName::Settings)
         .group(SettingGroup::new().title("Notes folder").item(folder))
+        .group(SettingGroup::new().title("Writing").item(spell_check))
         .group(updates(cx))
 }
 

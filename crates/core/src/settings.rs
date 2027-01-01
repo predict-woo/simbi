@@ -12,6 +12,8 @@ pub struct Settings {
     pub transcript_fixer_enabled: bool,
     pub ai_notes_enabled: bool,
     pub note_title_enabled: bool,
+    /// Whether editors mark words that may be misspelled.
+    pub spell_check_enabled: bool,
     pub models: ModelChoices,
     /// What a recording listens to. At least one of the microphone and the system
     /// audio is on after loading.
@@ -95,6 +97,7 @@ impl Default for Settings {
             transcript_fixer_enabled: true,
             ai_notes_enabled: true,
             note_title_enabled: true,
+            spell_check_enabled: false,
             models: ModelChoices::default(),
             mic_enabled: true,
             mic_device_uid: None,
@@ -135,6 +138,7 @@ struct Stored {
     transcript_fixer_enabled: bool,
     ai_notes_enabled: bool,
     note_title_enabled: bool,
+    spell_check_enabled: bool,
     fixer_model: Option<String>,
     fixer_effort: Option<String>,
     converter_model: Option<String>,
@@ -169,6 +173,7 @@ impl From<Settings> for Stored {
             transcript_fixer_enabled: settings.transcript_fixer_enabled,
             ai_notes_enabled: settings.ai_notes_enabled,
             note_title_enabled: settings.note_title_enabled,
+            spell_check_enabled: settings.spell_check_enabled,
             fixer_model: fixer.model,
             fixer_effort: fixer.effort,
             converter_model: converter.model,
@@ -193,6 +198,7 @@ impl From<Stored> for Settings {
             transcript_fixer_enabled: stored.transcript_fixer_enabled,
             ai_notes_enabled: stored.ai_notes_enabled,
             note_title_enabled: stored.note_title_enabled,
+            spell_check_enabled: stored.spell_check_enabled,
             models: ModelChoices {
                 fixer: ModelChoice { model: stored.fixer_model, effort: stored.fixer_effort },
                 converter: ModelChoice { model: stored.converter_model, effort: stored.converter_effort },
@@ -268,7 +274,9 @@ mod tests {
         };
         assert_eq!(parse(stored), settings);
         let written = String::from_utf8(json::to_vec(&settings).unwrap()).unwrap();
-        assert_eq!(written, stored.replace(" : ", ": "), "the same but for the spacing");
+        let expected =
+            stored.replace(" : ", ": ").replace("  \"systemAudio", "  \"spellCheckEnabled\": false,\n  \"systemAudio");
+        assert_eq!(written, expected, "the same but for the spacing and what is new");
     }
 
     #[test]

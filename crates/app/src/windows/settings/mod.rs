@@ -4,15 +4,18 @@ mod codex;
 mod general;
 mod recording;
 
-use gpui_kit::component::setting::Settings;
+use gpui_kit::component::setting::{self, SettingField};
 use gpui_kit::{
     App, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div, px,
     size,
 };
 
+use simbi_core::Settings;
+
 use super::{Shape, Subject, frame, show, title_bar};
 use crate::app::Simbi;
 use crate::codex::Codex;
+use crate::settings::change;
 use crate::ui::Banner;
 
 pub fn show_settings(cx: &mut App) {
@@ -51,7 +54,7 @@ impl Render for SettingsWindow {
                  start over.",
             ))
         });
-        let pages = Settings::new("settings")
+        let pages = setting::Settings::new("settings")
             .searchable(false)
             .sidebar_width(px(170.))
             .page(general::page(cx))
@@ -62,4 +65,12 @@ impl Render for SettingsWindow {
             .children(trouble)
             .child(div().flex_1().min_h_0().child(pages))
     }
+}
+
+/// A switch for one of the settings that are either on or off.
+fn switch(value: fn(&mut Settings) -> &mut bool) -> SettingField<bool> {
+    SettingField::switch(
+        move |cx| *value(&mut Simbi::global(cx).settings.read(cx).current().clone()),
+        move |is_on, cx| change(cx, |settings| *value(settings) = is_on),
+    )
 }

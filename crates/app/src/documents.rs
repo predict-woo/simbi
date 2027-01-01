@@ -12,6 +12,7 @@ use simbi_core::{Changes, FileName, NoteFolder, operations, write_atomically};
 use simbi_editor::{Editor, EditorEvent, EditorOptions};
 
 use crate::disk::{self, Disk};
+use crate::settings::SettingsStore;
 
 mod banner;
 mod sync;
@@ -38,7 +39,7 @@ pub struct Document {
     last_edit: Option<Instant>,
     save: Option<Task<()>>,
     read: Option<Task<()>>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 /// What the user has to know about a document.
@@ -83,6 +84,7 @@ impl Document {
         text: FileText,
         options: EditorOptions,
         disk: &Entity<Disk>,
+        settings: &Entity<SettingsStore>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -90,6 +92,7 @@ impl Document {
         let editor = cx.new(|cx| {
             let mut editor = Editor::new(sync.shown(), options, window, cx);
             editor.set_read_only(sync.is_unreadable(), cx);
+            editor.set_spell_check(settings.read(cx).current().spell_check_enabled, cx);
             editor
         });
         let subscriptions = [
@@ -102,6 +105,10 @@ impl Document {
                 if changes.affect(&this.path) {
                     this.read(cx);
                 }
+            }),
+            cx.observe(settings, |this, settings, cx| {
+                let is_on = settings.read(cx).current().spell_check_enabled;
+                this.editor.update(cx, |editor, cx| editor.set_spell_check(is_on, cx));
             }),
             // The user can type until the very moment it is closed.
             cx.on_release(Self::close),

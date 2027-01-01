@@ -27,7 +27,8 @@ const PAUSE: Duration = Duration::from_millis(300);
 /// What is known about the words of each block, until its text changes.
 #[derive(Default)]
 pub(super) struct Spelling {
-    /// None where the Mac's checker can't be used.
+    is_on: bool,
+    /// None where the Mac's checker can't be used, and while this is off.
     checker: Option<Checker>,
     blocks: HashMap<BlockId, CheckedBlock>,
 }
@@ -47,8 +48,8 @@ enum Verdict {
 }
 
 impl Spelling {
-    pub fn new() -> Self {
-        Self { checker: Checker::new(), blocks: HashMap::new() }
+    fn on() -> Self {
+        Self { is_on: true, checker: Checker::new(), blocks: HashMap::new() }
     }
 
     fn mistake_at(&self, pos: Pos) -> Option<Range<usize>> {
@@ -58,6 +59,18 @@ impl Spelling {
 }
 
 impl Editor {
+    /// Whether to mark words that may be misspelled. An editor doesn't until it is told to.
+    pub fn set_spell_check(&mut self, is_on: bool, cx: &mut Context<Self>) {
+        if self.spelling.is_on != is_on {
+            self.spelling = if is_on { Spelling::on() } else { Spelling::default() };
+            cx.notify();
+        }
+    }
+
+    pub fn has_spell_check(&self) -> bool {
+        self.spelling.is_on
+    }
+
     /// The words to mark in a block. Has them looked for if its text is new.
     pub(super) fn mistakes_in(&mut self, id: BlockId, window: &Window, cx: &mut Context<Self>) -> Vec<Range<usize>> {
         if self.read_only || self.spelling.checker.is_none() {
@@ -101,7 +114,7 @@ impl Editor {
     }
 
     fn check(&self, id: BlockId) -> Option<impl Future<Output = Findings> + use<>> {
-        let Spelling { checker, blocks } = &self.spelling;
+        let Spelling { checker, blocks, .. } = &self.spelling;
         Some(checker.as_ref()?.check(&blocks.get(&id)?.text))
     }
 

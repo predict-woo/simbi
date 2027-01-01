@@ -73,7 +73,7 @@ impl Activity {
 impl NoteView {
     pub fn new(snapshot: NoteSnapshot, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let NoteSnapshot { note, my_notes, ai_notes, transcript } = snapshot;
-        let Simbi { disk, library, jobs, codex, .. } = Simbi::global(cx).clone();
+        let Simbi { disk, settings, library, jobs, codex, .. } = Simbi::global(cx).clone();
         let jobs = jobs.update(cx, |jobs, cx| jobs.of(&note, cx));
 
         let title = cx.new(|cx| TitleField::new(note.name().as_str().to_owned().into(), window, cx));
@@ -85,7 +85,7 @@ impl NoteView {
                 is_known_target: |target| citation::parse(target).is_some(),
                 ..EditorOptions::default()
             };
-            cx.new(|cx| Document::new(path, text, options, &disk, window, cx))
+            cx.new(|cx| Document::new(path, text, options, &disk, &settings, window, cx))
         };
         let my_notes = document(note.note_file(), my_notes, "My notes", "Write anything");
         let ai_notes = document(note.summary_file(), ai_notes, "AI notes", "");
