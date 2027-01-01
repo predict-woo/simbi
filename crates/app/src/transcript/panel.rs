@@ -115,6 +115,15 @@ impl TranscriptPanel {
         self.list.update(cx, |list, cx| list.reveal(position, cx));
     }
 
+    /// The moment a timestamp would stand for now: what is being recorded, or else where
+    /// playback is. `None` without a recording.
+    pub fn moment(&self, cx: &App) -> Option<Duration> {
+        let recorder = self.jobs.read(cx).recorder().read(cx);
+        let player = self.player.read(cx);
+        let heard = || player.is_available().then(|| player.position());
+        recorder.status().map(|status| status.elapsed).or_else(heard)
+    }
+
     fn list_event(
         &mut self,
         _: &Entity<TranscriptList>,
@@ -238,6 +247,7 @@ mod tests {
     use simbi_audio::webm::write_clip;
 
     use super::*;
+    use crate::jobs::Recorder;
     use crate::testing::TestApp;
     use crate::transcript::TranscriptFile;
 
@@ -282,5 +292,27 @@ mod tests {
         // Someone writes the file.
         player.update(cx, |player, cx| player.set_busy(true, cx));
         assert_eq!(go_to(2, cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_moment_is_where_the_recording_is_or_where_it_was_paused(cx: &mut TestAppContext) {
+        let app = TestApp::start(cx);
+        let note = app.add_note("Standup", cx);
+        let panel = open_panel(&note, cx);
+        let moment = |cx: &mut TestAppContext| panel.read_with(cx, |panel, cx| panel.moment(cx));
+        assert_eq!(moment(cx), None, "nothing is recorded yet");
+
+        let recorder = panel.read_with(cx, |panel, cx| panel.jobs.read(cx).recorder().clone());
+        recorder.update(cx, Recorder::start);
+        app.wait(Duration::from_secs(3), cx);
+        let elapsed = recorder.read_with(cx, |recorder, _| recorder.status().map(|status| status.elapsed));
+        assert!(elapsed > Some(Duration::from_secs(1)), "{elapsed:?}");
+        assert_eq!(moment(cx), elapsed);
+
+        recorder.update(cx, Recorder::stop);
+        app.wait(Duration::from_secs(5), cx);
+        let player = panel.read_with(cx, |panel, _| panel.player.clone());
+        player.update(cx, |player, cx| player.seek(Duration::from_secs(1), cx));
+        assert_eq!(moment(cx), Some(Duration::from_secs(1)));
     }
 }

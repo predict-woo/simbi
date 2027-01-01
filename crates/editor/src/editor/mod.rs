@@ -48,6 +48,9 @@ use table::Tables;
 /// has a neighbor to move to.
 const OVERDRAW: Pixels = px(600.);
 
+/// Says which `[[target]]` stands for this moment, such as `12:34`. `None` while nothing does.
+pub type CurrentMoment = Rc<dyn Fn(&App) -> Option<SharedString>>;
+
 /// What an editor is for.
 pub struct EditorOptions {
     /// What VoiceOver calls the editor.
@@ -58,6 +61,8 @@ pub struct EditorOptions {
     pub placeholder: SharedString,
     /// Which `[[targets]]` lead somewhere. The others are drawn as plain text.
     pub is_known_target: fn(&str) -> bool,
+    /// Lets the insert menu offer a timestamp.
+    pub current_moment: Option<CurrentMoment>,
     /// Draw `{{ names }}` as variables, for the files that instruct an agent.
     pub has_variables: bool,
 }
@@ -69,6 +74,7 @@ impl Default for EditorOptions {
             folder: PathBuf::new(),
             placeholder: "Write your note…".into(),
             is_known_target: |_| false,
+            current_moment: None,
             has_variables: false,
         }
     }

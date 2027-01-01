@@ -6,6 +6,7 @@ mod title;
 
 use std::mem;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -19,7 +20,7 @@ use gpui_kit::{
 };
 use simbi_core::NoteFolder;
 use simbi_core::transcript::citation;
-use simbi_editor::{COLUMN_WIDTH, Editor, EditorEvent, EditorOptions, PAGE_INSET};
+use simbi_editor::{COLUMN_WIDTH, CurrentMoment, Editor, EditorEvent, EditorOptions, PAGE_INSET};
 
 use crate::app::Simbi;
 use crate::documents::{Document, trouble_banner};
@@ -77,12 +78,19 @@ impl NoteView {
         let jobs = jobs.update(cx, |jobs, cx| jobs.of(&note, cx));
 
         let title = cx.new(|cx| TitleField::new(note.name().as_str().to_owned().into(), window, cx));
+        let transcript = cx.new(|cx| Transcript::new(note.clone(), transcript, &disk, cx));
+        let panel = cx.new(|cx| TranscriptPanel::new(&note, transcript.clone(), jobs.clone(), window, cx));
+        let current_moment: CurrentMoment = Rc::new({
+            let panel = panel.clone();
+            move |cx| panel.read(cx).moment(cx).map(|moment| citation::render(moment).into())
+        });
         let mut document = |path: PathBuf, text, label: &'static str, placeholder: &'static str| {
             let options = EditorOptions {
                 label: label.into(),
                 folder: note.path().to_owned(),
                 placeholder: placeholder.into(),
                 is_known_target: |target| citation::parse(target).is_some(),
+                current_moment: Some(current_moment.clone()),
                 ..EditorOptions::default()
             };
             cx.new(|cx| Document::new(path, text, options, &disk, &settings, window, cx))
@@ -90,9 +98,6 @@ impl NoteView {
         let my_notes = document(note.note_file(), my_notes, "My notes", "Write anything");
         let ai_notes = document(note.summary_file(), ai_notes, "AI notes", "");
         let files = cx.new(|cx| FileShelf::new(note.clone(), jobs.read(cx).files().clone(), cx));
-        let transcript = cx.new(|cx| Transcript::new(note.clone(), transcript, &disk, cx));
-        let panel = cx.new(|cx| TranscriptPanel::new(&note, transcript.clone(), jobs.clone(), window, cx));
-
         let subscriptions = vec![
             cx.subscribe_in(&title, window, Self::title_changed),
             cx.subscribe(&my_notes.read(cx).editor().clone(), Self::follow_link),

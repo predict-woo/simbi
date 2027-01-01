@@ -26,6 +26,7 @@ impl Page {
             let options = EditorOptions {
                 folder: "/notes/Old".into(),
                 is_known_target: |target| target.contains(':'),
+                current_moment: Some(Rc::new(|_| Some("12:34".into()))),
                 has_variables: true,
                 ..EditorOptions::default()
             };
@@ -217,6 +218,36 @@ fn a_known_target_reports_its_click(cx: &mut TestAppContext) {
     let page = Page::open("[[12:34]] and [[someone]]\n", cx);
     page.click(45., 30., cx);
     assert_eq!(*page.events.borrow(), [EditorEvent::TargetClicked("12:34".into())]);
+}
+
+#[gpui_kit::test]
+fn the_insert_menu_puts_a_timestamp_into_the_text(cx: &mut TestAppContext) {
+    let page = Page::open("- Budget\n", cx);
+    page.press("end", cx);
+    page.type_text(" /time", cx);
+    page.press("enter", cx);
+    page.type_text(" approved", cx);
+    assert_eq!(page.markdown(cx), "- Budget [[12:34]] approved\n");
+    page.press("home", cx);
+    page.type_text("/", cx);
+    page.press("enter", cx);
+    assert_eq!(page.markdown(cx), "- [[12:34]]Budget [[12:34]] approved\n");
+    page.press("cmd-z", cx);
+    assert_eq!(page.markdown(cx), "- Budget [[12:34]] approved\n");
+    page.press("cmd-shift-z", cx);
+    page.events.borrow_mut().clear();
+    page.click(75., 30., cx);
+    assert_eq!(*page.events.borrow(), [EditorEvent::TargetClicked("12:34".into())]);
+}
+
+#[gpui_kit::test]
+fn a_timestamp_typed_by_hand_is_one_at_once(cx: &mut TestAppContext) {
+    let page = Page::open("", cx);
+    page.type_text("[[1:02]] and [[someone]]", cx);
+    assert_eq!(page.markdown(cx).trim_end(), "[[1:02]] and [[someone]\\]");
+    page.events.borrow_mut().clear();
+    page.click(40., 30., cx);
+    assert_eq!(*page.events.borrow(), [EditorEvent::TargetClicked("1:02".into())]);
 }
 
 #[gpui_kit::test]
