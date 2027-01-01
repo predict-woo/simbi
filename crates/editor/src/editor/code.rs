@@ -44,15 +44,8 @@ impl Editor {
         }
         let text = StyledText::code(code.clone(), &highlight::styles(&names, cx), &style);
         let theme = cx.theme();
-        let corner = h_flex()
-            .absolute()
-            .top_1p5()
-            .right_1p5()
-            .gap_1()
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .child(language)
-            .child(
+        let header =
+            h_flex().h_5().justify_between().text_xs().text_color(theme.muted_foreground).child(language).child(
                 div()
                     .invisible()
                     .group_hover("code", |copy| copy.visible())
@@ -61,14 +54,14 @@ impl Editor {
             );
         div()
             .group("code")
-            .relative()
             .w_full()
             .px_4()
-            .py_3()
+            .pt_1p5()
+            .pb_3()
             .rounded(theme.radius_lg)
             .bg(theme.muted.opacity(0.6))
+            .child(header)
             .child(self.text_element(id, text, style, window, cx))
-            .child(corner)
             .into_any_element()
     }
 }
