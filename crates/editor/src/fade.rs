@@ -4,7 +4,7 @@ use gpui_kit::component::scroll::ScrollbarHandle;
 use gpui_kit::*;
 
 /// How far from an edge the page starts to fade.
-const REACH: Rems = rems(2.);
+pub const FADE_REACH: Rems = rems(2.);
 
 /// What to draw over a page that scrolls, and under its scroll bar: wherever there is more of it
 /// beyond an edge, it fades into `background` instead of being cut off.
@@ -13,7 +13,7 @@ pub fn edge_fades(scroll: &(impl ScrollbarHandle + Clone), background: Hsla) -> 
     canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {
-            let reach = REACH.to_pixels(window.rem_size());
+            let reach = FADE_REACH.to_pixels(window.rem_size());
             let area = size(bounds.size.width, reach.min(bounds.size.height));
             let top = Bounds::new(bounds.origin, area);
             let bottom = Bounds::new(point(bounds.left(), bounds.bottom() - area.height), area);

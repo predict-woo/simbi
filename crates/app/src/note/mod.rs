@@ -208,7 +208,7 @@ impl NoteView {
         }
     }
 
-    /// A `[[12:34]]` in the text leads to that place in the transcript.
+    /// A `[[12:34]]` in the text plays that moment of the recording.
     fn follow_link(&mut self, _: Entity<Editor>, event: &EditorEvent, cx: &mut Context<Self>) {
         if let EditorEvent::TargetClicked(target) = event
             && let Some(position) = citation::parse(target)

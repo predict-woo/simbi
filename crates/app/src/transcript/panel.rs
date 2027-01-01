@@ -103,8 +103,15 @@ impl TranscriptPanel {
         cx.notify();
     }
 
-    /// Shows what was said at `position`.
+    /// Plays what was said at the cited `position`, and shows it. While the recording can't be
+    /// heard, it is only shown.
     pub fn go_to(&mut self, position: Duration, cx: &mut Context<Self>) {
+        let start = self.transcript.read(cx).content().start_cited_at(position);
+        self.player.update(cx, |player, cx| {
+            if player.is_available() && player.duration().is_none_or(|duration| start < duration) {
+                player.play_from(start, cx);
+            }
+        });
         self.list.update(cx, |list, cx| list.reveal(position, cx));
     }
 
@@ -220,5 +227,60 @@ impl Render for TranscriptPanel {
                 ),
             )
             .child(div().p_2().child(self.deck.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use gpui_kit::{TestAppContext, px, size};
+    use simbi_audio::webm::write_clip;
+
+    use super::*;
+    use crate::testing::TestApp;
+    use crate::transcript::TranscriptFile;
+
+    const TRANSCRIPT: &str = "WEBVTT\n
+1\n00:00:00.000 --> 00:00:01.500\n<v Dana>Shall we start?\n
+2\n00:00:02.600 --> 00:00:04.000\n<v Mia>Yes.\n";
+
+    fn open_panel(note: &NoteFolder, cx: &mut TestAppContext) -> Entity<TranscriptPanel> {
+        let window = cx.open_window(size(px(360.), px(600.)), |window, cx| {
+            let Simbi { disk, jobs, .. } = Simbi::global(cx).clone();
+            let jobs = jobs.update(cx, |jobs, cx| jobs.of(note, cx));
+            let transcript = cx.new(|cx| Transcript::new(note.clone(), TranscriptFile::read(note), &disk, cx));
+            TranscriptPanel::new(note, transcript, jobs, window, cx)
+        });
+        window.root(cx).unwrap()
+    }
+
+    #[gpui_kit::test]
+    fn a_timestamp_plays_from_the_line_it_cites(cx: &mut TestAppContext) {
+        let app = TestApp::start(cx);
+        let note = app.add_note("Standup", cx);
+        fs::write(note.transcript_file(), TRANSCRIPT).unwrap();
+        write_clip(&note.audio_file(), &[0.; 5 * 16_000]).unwrap();
+        let panel = open_panel(&note, cx);
+        app.settle(cx);
+        let player = panel.read_with(cx, |panel, _| panel.player.clone());
+        let go_to = |seconds, cx: &mut TestAppContext| {
+            panel.update(cx, |panel, cx| panel.go_to(Duration::from_secs(seconds), cx));
+            player.read_with(cx, |player, _| {
+                // A Mac without a sound output can only try.
+                let has_started = player.is_playing() || player.failure().is_some();
+                has_started.then(|| player.position().as_millis())
+            })
+        };
+
+        assert_eq!(go_to(60, cx), None, "after the end there is nothing to hear");
+        // The second line starts within second 2, which is what its timestamp is rounded down to.
+        assert_eq!(go_to(2, cx), Some(2_600));
+        assert_eq!(go_to(0, cx), Some(0), "while it plays already");
+        assert_eq!(go_to(3, cx), Some(3_000), "in the middle of a line");
+
+        // Someone writes the file.
+        player.update(cx, |player, cx| player.set_busy(true, cx));
+        assert_eq!(go_to(2, cx), None);
     }
 }

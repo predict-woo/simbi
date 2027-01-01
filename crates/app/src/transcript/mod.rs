@@ -2,6 +2,7 @@
 
 mod content;
 mod deck;
+mod into_view;
 mod list;
 mod panel;
 mod player;

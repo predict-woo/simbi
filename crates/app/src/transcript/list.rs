@@ -20,6 +20,7 @@ use simbi_core::WallClock;
 use simbi_core::transcript::citation;
 use simbi_editor::{AssumedHeights, edge_fades};
 
+use super::into_view::IntoView;
 use super::{Content, Line, LineKind, Transcript};
 use crate::theme::speaker_color;
 use crate::ui::{OpensPopup as _, SCROLL_BAR_GUTTER, SpeakerName};
@@ -41,6 +42,7 @@ pub struct TranscriptList {
     shown: Content,
     list: ListState,
     heights: AssumedHeights,
+    into_view: IntoView,
     typical_height: Pixels,
     /// The line that is being played.
     playing: Option<usize>,
@@ -74,6 +76,7 @@ impl TranscriptList {
             shown,
             list,
             heights: AssumedHeights::default(),
+            into_view: IntoView::default(),
             playing: None,
             marked: None,
             renaming: None,
@@ -110,7 +113,7 @@ impl TranscriptList {
         if self.playing != playing {
             self.playing = playing;
             if let Some(line) = playing {
-                self.scroll_to(line);
+                self.into_view.scroll_to(&self.list, line, cx.theme().font_size);
             }
             cx.notify();
         }
@@ -119,7 +122,7 @@ impl TranscriptList {
     /// Shows the line that a citation of `position` means.
     pub fn reveal(&mut self, position: Duration, cx: &mut Context<Self>) {
         let Some(line) = self.shown.line_cited_at(position) else { return };
-        self.scroll_to(line);
+        self.into_view.scroll_to(&self.list, line, cx.theme().font_size);
         let unmark = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MARK_TIME).await;
             // Nothing is left to unmark once the list is gone.
@@ -130,17 +133,6 @@ impl TranscriptList {
         });
         self.marked = Some((line, unmark));
         cx.notify();
-    }
-
-    fn scroll_to(&self, line: usize) {
-        let is_below = line > self.list.logical_scroll_top().item_ix;
-        if is_below && self.list.bounds_for_item(line).is_some() {
-            self.list.scroll_to_reveal_item(line);
-        } else {
-            // How far away a line is isn't known before it was drawn. And someone who goes up
-            // from the end doesn't want to follow new lines any more.
-            self.list.scroll_to(ListOffset { item_ix: line, offset_in_item: px(0.) });
-        }
     }
 
     fn start_renaming(&mut self, line: usize, speaker: SharedString, window: &mut Window, cx: &mut Context<Self>) {
@@ -325,6 +317,7 @@ impl Render for TranscriptList {
             .size_full()
             .child(list(self.list.clone(), cx.processor(Self::render_line)).size_full().pl_2().pr(SCROLL_BAR_GUTTER))
             .child(heights)
+            .child(self.into_view.element(&self.list))
             .child(edge_fades(&self.list, cx.theme().sidebar))
             .vertical_scrollbar(&self.list)
     }
@@ -365,7 +358,8 @@ mod tests {
         let note = NoteFolder::new(folder.path());
         let mut text = String::from("WEBVTT\n");
         for line in 0..600 {
-            let (minutes, words) = (line / 60, "word ".repeat(line % 40 + 1));
+            // The line before 300 is taller than the window.
+            let (minutes, words) = (line / 60, "word ".repeat(if line == 299 { 900 } else { line % 40 + 1 }));
             let start = format!("00:{minutes:02}:{:02}", line % 60);
             write!(text, "\n{}\n{start}.000 --> {start}.900\n<v Speaker 1>{words}\n", line + 1).unwrap();
         }
@@ -381,7 +375,7 @@ mod tests {
         };
 
         draw(cx);
-        for line in [500, 3, 599, 250] {
+        for line in [500, 503, 3, 599, 300, 250, 249, 256] {
             // Every line starts a second after the one before.
             list.update(cx, |list, cx| list.reveal(Duration::from_secs(line as u64), cx));
             for _ in 0..3 {
@@ -390,7 +384,10 @@ mod tests {
             list.read_with(cx, |list, _| {
                 let page = list.list.viewport_bounds();
                 let shown = list.list.bounds_for_item(line).expect("the line was drawn");
-                assert!(shown.top() >= page.top() && shown.top() < page.bottom(), "line {line} is at {shown:?}");
+                let reach = px(32.);
+                assert!(shown.top() >= page.top() + reach, "line {line} is under the upper fade: {shown:?}");
+                let end = if line == 599 { page.bottom() } else { page.bottom() - reach };
+                assert!(shown.bottom() <= end, "line {line} is under the lower fade: {shown:?}");
             });
         }
     }
