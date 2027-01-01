@@ -206,7 +206,8 @@ fn menu(entries: &[Entry]) -> anyhow::Result<Menu> {
     Ok(menu)
 }
 
-/// Draws it with the two pixels per point that most displays have.
+/// Draws it with the two pixels per point that most displays have. It has to be as high as the menu
+/// bar, 22 points, as it is stretched to that. The margin that other apps leave is part of it.
 fn picture(svg: &[u8], cx: &App) -> anyhow::Result<Icon> {
     let drawn = cx.svg_renderer().render_single_frame(svg, 1.)?;
     let size = drawn.size(0);
@@ -249,7 +250,7 @@ mod tests {
         cx.update(|cx| {
             for svg in [IDLE, RECORDING] {
                 let drawn = cx.svg_renderer().render_single_frame(svg, 1.).unwrap();
-                assert_eq!((drawn.size(0).width.0, drawn.size(0).height.0), (36, 36));
+                assert_eq!((drawn.size(0).width.0, drawn.size(0).height.0), (44, 44));
                 let pixels = drawn.as_bytes(0).unwrap();
                 assert!(pixels.chunks(4).all(|pixel| pixel[..3] == [0, 0, 0]), "the Mac colors it");
                 assert!(pixels.chunks(4).any(|pixel| pixel[3] == 255));
