@@ -186,8 +186,10 @@ mod tests {
         cx.executor().allow_parking();
         press_after("tab tab tab", banner, &app, cx);
         app.wait(Duration::from_secs(1), cx);
-        let recorded: Vec<_> =
-            app.simbi.jobs.read_with(cx, |jobs, cx| jobs.recorded(cx).map(|note| note.path().to_owned()).collect());
+        let recorded: Vec<_> = app
+            .simbi
+            .jobs
+            .read_with(cx, |jobs, cx| jobs.recorded(cx).map(|jobs| jobs.note().path().to_owned()).collect());
         assert_eq!(recorded, [app.path("New Note")]);
         let [main] = cx.windows()[..] else { panic!("the banner is gone and the main window is there") };
         assert!(main != banner);

@@ -100,12 +100,18 @@ impl Jobs {
     }
 
     /// The notes that are being recorded.
-    pub fn recorded<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a NoteFolder> {
-        let recorded = |running: &'a Running| {
-            let jobs = running.jobs.read(cx);
-            jobs.recorder().read(cx).is_active().then(|| jobs.note())
+    pub fn recorded<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a NoteJobs> {
+        self.notes.values().map(|running| running.jobs.read(cx)).filter(|jobs| jobs.recorder().read(cx).is_active())
+    }
+
+    /// The note that has been recorded for the longest time, if there are several.
+    pub fn recording(&self, cx: &App) -> Option<Entity<NoteJobs>> {
+        let elapsed = |jobs: &&Entity<NoteJobs>| {
+            let recorder = jobs.read(cx).recorder().read(cx);
+            recorder.status().map(|status| status.elapsed)
         };
-        self.notes.values().filter_map(recorded)
+        let recorded = self.notes.values().map(|running| &running.jobs);
+        recorded.filter(|jobs| jobs.read(cx).recorder().read(cx).is_active()).max_by_key(elapsed).cloned()
     }
 
     /// Why `folder`, a note or a folder with notes in it, can't be moved right now.

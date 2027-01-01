@@ -55,6 +55,8 @@ pub struct TranscriptList {
     marked: Option<(usize, Task<()>)>,
     renaming: Option<Renaming>,
     can_play: bool,
+    /// Whether the lines fade out at the edges, which they can't on glass: it has no color.
+    fades: bool,
     _subscription: Subscription,
 }
 
@@ -88,8 +90,16 @@ impl TranscriptList {
             marked: None,
             renaming: None,
             can_play: false,
+            fades: true,
             _subscription: subscription,
         }
+    }
+
+    /// On glass, and with the newest line in view.
+    pub fn newest_on_glass(transcript: Entity<Transcript>, cx: &mut Context<Self>) -> Self {
+        let this = Self::new(transcript, cx);
+        this.list.set_follow_mode(FollowMode::Tail);
+        Self { fades: false, ..this }
     }
 
     fn update_lines(&mut self, cx: &mut Context<Self>) {
@@ -338,7 +348,7 @@ impl Render for TranscriptList {
             .child(list(self.list.clone(), cx.processor(Self::render_line)).size_full().pl_2().pr(SCROLL_BAR_GUTTER))
             .child(heights)
             .child(self.into_view.element(&self.list))
-            .child(edge_fades(&self.list, cx.theme().sidebar))
+            .when(self.fades, |lines| lines.child(edge_fades(&self.list, cx.theme().sidebar)))
             .vertical_scrollbar(&self.list)
     }
 }

@@ -152,6 +152,18 @@ impl Recorder {
         }
     }
 
+    /// Whether the recording leaves the microphone out for now.
+    pub fn is_muted(&self) -> bool {
+        matches!(&self.state, RecorderState::Recording(recording) if recording.mute().is_on())
+    }
+
+    pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        if let RecorderState::Recording(recording) = &self.state {
+            recording.mute().set(!recording.mute().is_on());
+            cx.notify();
+        }
+    }
+
     fn set_state(&mut self, state: RecorderState, cx: &mut Context<Self>) {
         self.state = state;
         if !self.is_active() {

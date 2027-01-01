@@ -117,6 +117,19 @@ async fn the_status_shows_time_level_speaker_and_sources() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_muted_recording_goes_on_in_silence() {
+    let fixture = Fixture::new(FakeTranscriber::saying("text"));
+    let recording = fixture.start(TWO_SPEAKERS, playing(FRAMES, Pace::RealTime)).await.unwrap();
+    let mut status = recording.status();
+    let started = status.wait_for(|status| status.level > 0.2).await.unwrap().elapsed;
+    recording.mute().set(true);
+    let muted = status.wait_for(|status| status.level == 0.0).await.unwrap().elapsed;
+    assert!(muted > started);
+    recording.mute().set(false);
+    assert!(status.wait_for(|status| status.level > 0.2).await.unwrap().elapsed > muted);
+}
+
+#[tokio::test(start_paused = true)]
 async fn stopping_keeps_everything_heard_until_then() {
     let fixture = Fixture::new(FakeTranscriber::saying("text"));
     let recording = fixture.start(TWO_SPEAKERS, playing(FRAMES, Pace::RealTime)).await.unwrap();

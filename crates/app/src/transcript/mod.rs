@@ -6,6 +6,7 @@ mod into_view;
 mod list;
 mod panel;
 mod player;
+mod recording;
 mod trouble;
 
 use gpui_kit::{App, Context, Entity, Subscription, Task, Window};
@@ -13,8 +14,11 @@ use simbi_core::{Changes, NoteFolder};
 
 pub use content::TranscriptFile;
 use content::{Content, Line, LineKind};
-pub use panel::TranscriptPanel;
+pub use list::{ListEvent, TranscriptList};
+pub use panel::{TranscriptPanel, rename_speaker};
 pub use player::Player;
+pub use recording::{LevelMeter, mute_button, preparation, stop_button, talking, time, working};
+pub use trouble::banners;
 
 use crate::disk::{self, Disk};
 

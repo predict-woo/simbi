@@ -1,6 +1,5 @@
 //! The controls under the transcript: recording, importing and playing.
 
-use std::collections::VecDeque;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
@@ -8,29 +7,25 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, relative, text,
+    AnyElement, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Styled as _, Subscription, Window, div, text,
 };
 use simbi_codex::FixerStatus;
-use simbi_core::transcript::{citation, speaker};
+use simbi_core::transcript::citation;
 use simbi_core::{NoteFolder, NoteState};
 use simbi_recording::import::ImportStage;
-use simbi_recording::models::ModelStatus;
-use simbi_recording::recording::RecordingStatus;
 
 use super::player::Player;
+use super::recording::{LevelMeter, mute_button, preparation, stop_button, talking, time, working};
 use super::{PLAYER, Transcript, turn_to_recording};
 use crate::app::Simbi;
 use crate::jobs::{Importer, NoteJobs, Recorder, RecorderState};
 use crate::settings::SourcesButton;
-use crate::ui::{SpeakerName, icon_button, tabular_digits};
+use crate::ui::icon_button;
 use crate::windows::{ShownThread, show_inspector, show_thread};
-
-/// How many levels the meter shows. There are ten a second.
-const LEVELS: usize = 20;
 
 pub struct Deck {
     transcript: Entity<Transcript>,
@@ -41,8 +36,7 @@ pub struct Deck {
     scrubber: Entity<SliderState>,
     /// Where the user holds the scrubber right now.
     scrubbing: Option<Duration>,
-    /// How loud the last seconds were, the newest at the end.
-    levels: VecDeque<f32>,
+    levels: LevelMeter,
     _subscriptions: Vec<Subscription>,
     /// Replaced together with the jobs.
     _jobs_subscriptions: [Subscription; 3],
@@ -74,7 +68,7 @@ impl Deck {
             player,
             scrubber,
             scrubbing: None,
-            levels: VecDeque::new(),
+            levels: LevelMeter::default(),
             _subscriptions: subscriptions,
             _jobs_subscriptions: jobs_subscriptions,
         }
@@ -93,14 +87,7 @@ impl Deck {
             (jobs.recorder().clone(), jobs.importer().clone(), jobs.transcriber().clone());
         [
             cx.observe(&recorder, |this, recorder, cx| {
-                match recorder.read(cx).status() {
-                    Some(status) => {
-                        this.levels.push_back(status.level);
-                        let excess = this.levels.len().saturating_sub(LEVELS);
-                        this.levels.drain(..excess);
-                    }
-                    None => this.levels.clear(),
-                }
+                this.levels.follow(recorder.read(cx).status());
                 cx.notify();
             }),
             cx.observe(&importer, |_, _, cx| cx.notify()),
@@ -172,7 +159,7 @@ impl Deck {
                         .on_click(cx.listener(|this, _, _, cx| this.recorder.update(cx, Recorder::stop))),
                 )
                 .into_any_element(),
-            RecorderState::Recording(_) => self.render_recording(recorder.status(), cx),
+            RecorderState::Recording(_) => self.render_recording(cx),
             RecorderState::Stopping => working("Saving the recording…").into_any_element(),
             RecorderState::Idle | RecorderState::Failed(_) => {
                 let label = if self.player.read(cx).has_audio() { "Continue recording" } else { "Record" };
@@ -205,20 +192,10 @@ impl Deck {
         })
     }
 
-    fn render_recording(&self, status: Option<&RecordingStatus>, cx: &Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let elapsed = status.map(|status| status.elapsed).unwrap_or_default();
-        let talking = status.and_then(|status| status.speaker).map(|slot| {
-            let name = SharedString::from(speaker::label(slot));
-            let slot = self.transcript.read(cx).content().slot_of(&name);
-            SpeakerName::new(name, slot)
-        });
-        let bar = |level: &f32| {
-            // Speech is far quieter than the loudest sound there is.
-            let height = level.sqrt().clamp(0.1, 1.);
-            div().w_0p5().h(relative(height)).rounded_full().bg(theme.danger.opacity(0.75))
-        };
-        let is_checking = self.recorder.read(cx).fixer_status() != FixerStatus::Off;
+    fn render_recording(&self, cx: &Context<Self>) -> AnyElement {
+        let recorder = self.recorder.read(cx);
+        let elapsed = recorder.status().map(|status| status.elapsed).unwrap_or_default();
+        let is_checking = recorder.fixer_status() != FixerStatus::Off;
         let note = self.jobs.read(cx).note().clone();
         let inspector = icon_button("inspector", IconName::ChartNoAxesGantt, "Pipeline inspector").on_click({
             let note = note.clone();
@@ -226,18 +203,16 @@ impl Deck {
         });
         h_flex()
             .gap_2()
-            .child(
-                Button::new("stop")
-                    .danger()
-                    .small()
-                    .icon(Icon::new(IconName::Square))
-                    .label("Stop")
-                    .on_click(cx.listener(|this, _, _, cx| this.recorder.update(cx, Recorder::stop))),
-            )
+            .child(stop_button(&self.recorder))
             .child(time(elapsed).text_sm().font_weight(FontWeight::MEDIUM))
-            .child(h_flex().h_4().gap_px().children(self.levels.iter().map(bar)))
-            .child(div().flex_1().min_w_0().children(talking))
-            .child(h_flex().children(is_checking.then(|| fixer_button(note))).child(inspector))
+            .child(self.levels.render(cx))
+            .child(div().flex_1().min_w_0().children(talking(&self.recorder, &self.transcript, cx)))
+            .child(
+                h_flex()
+                    .children(mute_button(&self.recorder, cx))
+                    .children(is_checking.then(|| fixer_button(note)))
+                    .child(inspector),
+            )
             .into_any_element()
     }
 
@@ -296,25 +271,6 @@ fn fixer_button(note: NoteFolder) -> Button {
         let title = format!("Checking the transcript of {}", note.name()).into();
         show_thread(ShownThread { id: fixer.id, title, note: note.clone(), is_one_off: false }, cx);
     })
-}
-
-/// A position in the recording.
-fn time(position: Duration) -> Div {
-    div().flex_shrink_0().font_features(tabular_digits()).text_xs().child(citation::render(position))
-}
-
-fn working(text: impl Into<SharedString>) -> Div {
-    h_flex().gap_2().text_sm().child(Spinner::new().small()).child(div().flex_1().min_w_0().child(text!(text)))
-}
-
-fn preparation(models: &ModelStatus) -> String {
-    match models {
-        // The first time only, and after an update of macOS.
-        ModelStatus::Preparing { fraction, .. } => {
-            format!("Getting the speaker model ready ({:.0}%). Recording starts by itself.", fraction * 100.)
-        }
-        ModelStatus::Idle | ModelStatus::Ready | ModelStatus::Failed(_) => "Getting ready…".into(),
-    }
 }
 
 struct ImportStep {

@@ -15,6 +15,7 @@ use simbi_core::updates::UpdateNotice;
 
 use super::account::AccountPanel;
 use crate::app::Simbi;
+use crate::jobs::NoteJobs;
 use crate::menus::ShowSettings;
 use crate::ui::{OpensPopup as _, icon_button};
 use crate::updates::Updates;
@@ -77,7 +78,7 @@ impl Footer {
 fn render_recordings(cx: &App) -> Vec<AnyElement> {
     let Simbi { library, jobs, .. } = Simbi::global(cx).clone();
     let open = library.read(cx).open_path();
-    let elsewhere = jobs.read(cx).recorded(cx).filter(|note| Some(note.path()) != open);
+    let elsewhere = jobs.read(cx).recorded(cx).map(NoteJobs::note).filter(|note| Some(note.path()) != open);
     let button = |(index, note): (usize, &NoteFolder)| {
         let (library, path) = (library.clone(), note.path().to_owned());
         let dot = div().flex_shrink_0().size_1p5().rounded_full().bg(cx.theme().danger);

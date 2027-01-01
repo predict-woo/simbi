@@ -4,7 +4,7 @@ use std::time::Duration;
 use tokio::task::{JoinError, JoinHandle, spawn_blocking};
 use tokio::time::{Instant, timeout};
 
-use super::{Devices, Input, InputStatus, Microphone, OpenError, Source, SourceState};
+use super::{Devices, Input, InputStatus, Microphone, Mute, OpenError, Source, SourceState};
 use crate::resampler::Resampler;
 
 /// Time for the devices to settle before the next one is opened.
@@ -29,7 +29,7 @@ pub(super) struct Feed {
 
 #[derive(Clone, Debug)]
 pub(super) enum Request {
-    Microphone(Microphone),
+    Microphone(Microphone, Mute),
     SystemAudio,
 }
 
@@ -67,7 +67,7 @@ impl Feed {
 
     pub(super) fn source(&self) -> Source {
         match self.request {
-            Request::Microphone(_) => Source::Microphone,
+            Request::Microphone(..) => Source::Microphone,
             Request::SystemAudio => Source::SystemAudio,
         }
     }
@@ -116,6 +116,7 @@ impl Feed {
             device.read(&mut sound);
             sound.append(&mut device.resampler.finish());
         }
+        self.request.hush(&mut sound);
         if let Stretch::Open(device) = self.stretch {
             let source = &self.request;
             if timeout(CLOSES_WITHIN, device.close()).await.is_err() {
@@ -149,6 +150,7 @@ impl Feed {
             tracing::warn!(source = ?self.source(), "no sound for a while; replacing the device");
             reading.news = self.changed_to(SourceState::Interrupted);
         }
+        self.request.hush(&mut reading.sound);
         reading
     }
 
@@ -196,7 +198,7 @@ impl Request {
 
     fn open_device(&self, devices: &dyn Devices) -> Result<OpenDevice, OpenError> {
         let (input, stands_in) = match self {
-            Self::Microphone(microphone) => {
+            Self::Microphone(microphone, _) => {
                 let open = devices.open_microphone(microphone)?;
                 (open.input, open.stands_in)
             }
@@ -222,13 +224,20 @@ impl Request {
 
     fn failed(&self, reason: String) -> OpenError {
         match self {
-            Self::Microphone(_) => OpenError::MicrophoneFailed(reason),
+            Self::Microphone(..) => OpenError::MicrophoneFailed(reason),
             Self::SystemAudio => OpenError::SystemAudioFailed(reason),
         }
     }
 
     fn may_be_quiet(&self) -> bool {
         matches!(self, Self::SystemAudio)
+    }
+
+    /// A muted microphone delivers silence rather than nothing, so that the recording keeps time.
+    fn hush(&self, sound: &mut [f32]) {
+        if matches!(self, Self::Microphone(_, mute) if mute.is_on()) {
+            sound.fill(0.0);
+        }
     }
 
     fn is_stalled(&self, last_sound: Instant) -> bool {

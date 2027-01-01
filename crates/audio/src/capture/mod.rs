@@ -1,6 +1,7 @@
 //! Recording the microphone and the system's audio into one stream.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::{mpsc, oneshot};
 
@@ -127,11 +128,26 @@ pub enum InputStatus {
     Finished,
 }
 
+/// Turns the microphone of a recording into silence and back. Clones are the same switch.
+#[derive(Clone, Debug, Default)]
+pub struct Mute(Arc<AtomicBool>);
+
+impl Mute {
+    pub fn set(&self, is_muted: bool) {
+        self.0.store(is_muted, Ordering::Relaxed);
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 /// A running recording. It never waits for whoever reads it: what isn't read yet is
 /// kept in memory. Dropping it closes the devices.
 pub struct Capture {
     events: mpsc::UnboundedReceiver<CaptureEvent>,
     stop: Option<oneshot::Sender<()>>,
+    mute: Mute,
 }
 
 impl Capture {
@@ -141,9 +157,15 @@ impl Capture {
     pub async fn start(sources: Sources, devices: Arc<dyn Devices>) -> Result<Self, CaptureError> {
         let (sender, events) = mpsc::unbounded_channel();
         let (stop, stopped) = oneshot::channel();
-        let recorder = Recorder::open(sources, devices, sender).await?;
+        let mute = Mute::default();
+        let recorder = Recorder::open(sources, devices, sender, mute.clone()).await?;
         tokio::spawn(recorder.run(stopped));
-        Ok(Self { events, stop: Some(stop) })
+        Ok(Self { events, stop: Some(stop), mute })
+    }
+
+    /// The switch for the microphone, which is off at first.
+    pub fn mute(&self) -> Mute {
+        self.mute.clone()
     }
 
     /// The next event, in order; `None` once the recording has ended.

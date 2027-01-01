@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use simbi_audio::webm::{self, Encoder};
-use simbi_audio::{Capture, CaptureError, Devices, SourceState, Sources};
+use simbi_audio::{Capture, CaptureError, Devices, Mute, SourceState, Sources};
 use simbi_codex::TranscriptFixer;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
@@ -31,6 +31,7 @@ const INSPECTOR_BUFFER: usize = 256;
 pub struct Recording {
     stop: Option<oneshot::Sender<()>>,
     status: watch::Receiver<RecordingStatus>,
+    mute: Mute,
     inspector: Inspector,
 }
 
@@ -115,14 +116,20 @@ impl Recording {
         let (inspector, _) = broadcast::channel(INSPECTOR_BUFFER);
         tokio::spawn(inspect_cues(transcription.follow(), inspector.clone()));
         let (stop, stopped) = oneshot::channel();
+        let mute = capture.mute();
         let segmenter = Segmenter::new(timeline, detectors, inspector.clone());
         let (session, status) = Session::new(capture, stopped, encoder, segmenter);
         tokio::spawn(session.run());
-        Ok(Self { stop: Some(stop), status, inspector })
+        Ok(Self { stop: Some(stop), status, mute, inspector })
     }
 
     pub fn status(&self) -> watch::Receiver<RecordingStatus> {
         self.status.clone()
+    }
+
+    /// The switch for the microphone. The recording goes on while it is muted.
+    pub fn mute(&self) -> &Mute {
+        &self.mute
     }
 
     /// Stops the recording and returns when the session is closed.

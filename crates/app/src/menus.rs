@@ -10,7 +10,7 @@ use crate::app::Simbi;
 use crate::library::SIDEBAR;
 use crate::transcript::PLAYER;
 use crate::updates::Updates;
-use crate::windows::{self, IDLE};
+use crate::windows::{self, IDLE, RECORDING_PANEL};
 
 actions!(
     simbi,
@@ -52,6 +52,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("escape", CloseWindow, Some(RECORDING_PANEL)),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("cmd-n", NewNote, None),
         KeyBinding::new("alt-cmd-r", NewRecording, None),

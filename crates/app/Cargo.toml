@@ -20,13 +20,13 @@ simbi-codex.workspace = true
 simbi-core.workspace = true
 simbi-editor.workspace = true
 simbi-meetings.workspace = true
+simbi-menu-bar.workspace = true
 simbi-recording.workspace = true
 simbi-sparkle.workspace = true
 simbi-terminal.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-tray-icon.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

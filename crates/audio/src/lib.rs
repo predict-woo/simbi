@@ -26,8 +26,8 @@ mod testing;
 pub mod webm;
 
 pub use capture::{
-    Capture, CaptureError, CaptureEvent, Clip, ClipDevices, Devices, MacDevices, Microphone, Pace, Source, SourceState,
-    Sources,
+    Capture, CaptureError, CaptureEvent, Clip, ClipDevices, Devices, MacDevices, Microphone, Mute, Pace, Source,
+    SourceState, Sources,
 };
 pub use input_devices::{InputDevice, InputDevices};
 pub use media::{MediaError, MediaKind, MediaStream};

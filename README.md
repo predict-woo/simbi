@@ -55,6 +55,9 @@ separate Simbi account or API key is needed.
 - **Ready when the meeting starts.** Simbi stays in the menu bar, notices when a
   call app or browser starts to use the microphone, and offers to record. One
   click opens a new note. Nothing is recorded until you say so.
+- **The conversation at a glance.** While Simbi records, a click in the menu bar
+  opens the transcript so far in a small glass panel, over whatever app you are in.
+  Stop the recording or mute your microphone right there.
 - **Built to survive the meeting.** Audio streams directly to a valid file, and
   pending transcript segments are queued on disk. A quit, crash, or lost
   connection does not throw away the recording.

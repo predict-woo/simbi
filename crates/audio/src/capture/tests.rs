@@ -178,6 +178,35 @@ async fn two_sources_are_mixed() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_muted_microphone_records_silence_and_the_system_goes_on() {
+    let script = Arc::new(Script::default());
+    let (microphone, system) = (script.add_microphone(MONO, false), script.add_system_audio());
+    let mut capture = Capture::start(BOTH, script).await.unwrap();
+    let mute = capture.mute();
+    let mut heard_with = async |is_muted| {
+        mute.set(is_muted);
+        microphone.deliver(&[0.1; 320]);
+        system.deliver(&[0.2; 320]);
+        listen(&mut capture, MOMENT).await.sound
+    };
+    assert_eq!(heard_with(true).await, [0.2_f32.tanh(); 320]);
+    assert_eq!(heard_with(false).await, [0.3_f32.tanh(); 320]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_heard_of_a_muted_microphone_up_to_the_end() {
+    let script = Arc::new(Script::default());
+    let microphone = script.add_microphone(MONO, false);
+    let mut capture = Capture::start(MICROPHONE, script).await.unwrap();
+    capture.mute().set(true);
+    microphone.deliver(&[0.1; 320]);
+    assert_eq!(listen(&mut capture, MOMENT).await.sound, [0.0; 320], "the recording keeps time");
+    microphone.deliver(&[0.1; 10]);
+    capture.stop();
+    assert_eq!(listen_to_the_end(&mut capture).await.sound, [0.0; 10]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn sound_in_any_format_becomes_16_khz_mono() {
     let script = Arc::new(Script::default());
     let device = script.add_microphone(Format { sample_rate: 48_000, channels: 2 }, false);

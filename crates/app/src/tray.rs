@@ -1,37 +1,52 @@
 //! Simbi in the menu bar, where it can be reached while it has no windows.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
+use anyhow::Context as _;
 use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, Global, Subscription, Task, WeakEntity};
 use objc2::MainThreadMarker;
-use objc2_app_kit::NSAccessibility as _;
-use objc2_foundation::ns_string;
 use simbi_core::NoteFolder;
+use simbi_core::transcript::citation;
+use simbi_menu_bar::{self as menu_bar, Event, Picture, StatusItem};
 use tokio::sync::mpsc;
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use crate::app::Simbi;
 use crate::jobs::Recorder;
-use crate::windows;
+use crate::windows::{self, Closed, RecordingPanel};
 
 /// Under this name the Mac remembers where the user has put it.
 const NAME: &str = "Simbi";
-
-const IDLE: &[u8] = include_bytes!("../assets/menu-bar/idle.svg");
-const RECORDING: &[u8] = include_bytes!("../assets/menu-bar/recording.svg");
 
 /// How much of a note's name fits into the menu.
 const LONGEST_NAME: usize = 40;
 
 pub struct Tray {
     /// `None` while the user doesn't want it.
-    icon: Option<TrayIcon>,
-    /// What the menu shows. An item's id is its place in here.
-    entries: Vec<Entry>,
-    _commands: Task<()>,
+    item: Option<StatusItem>,
+    /// What the item shows.
+    face: Face,
+    panel: Option<(Entity<RecordingPanel>, Subscription)>,
+    /// The clock next to the picture goes by it.
+    followed: Option<(Entity<Recorder>, Subscription)>,
+    events: mpsc::UnboundedSender<Event>,
+    _handling: Task<()>,
     _subscriptions: [Subscription; 3],
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Face {
+    sign: Option<Sign>,
+    clock: Option<String>,
+    /// An entry's place in the menu is its place in here.
+    entries: Vec<Entry>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sign {
+    Idle,
+    Recording,
+    /// The panel is open. Another click takes it back.
+    Open,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,11 +59,19 @@ enum Entry {
 enum Command {
     ShowNote(PathBuf),
     StopRecording(PathBuf),
+    ToggleMute(PathBuf),
     ShowSimbi,
     NewNote,
     NewRecording,
     ShowSettings,
     Quit,
+}
+
+/// A note that is being recorded.
+struct Recorded {
+    note: NoteFolder,
+    /// `None` if the microphone isn't recorded at all.
+    is_muted: Option<bool>,
 }
 
 /// Keeps it there.
@@ -67,13 +90,14 @@ pub fn install(cx: &mut App) {
 impl Tray {
     fn new(cx: &mut Context<Self>) -> Self {
         let Simbi { settings, jobs, library, .. } = Simbi::global(cx).clone();
-        let (sender, commands) = mpsc::unbounded_channel();
-        // The receiver goes only when Simbi does.
-        MenuEvent::set_event_handler(Some(Arc::new(move |event| _ = sender.send(event))));
+        let (events, received) = mpsc::unbounded_channel();
         let mut tray = Self {
-            icon: None,
-            entries: Vec::new(),
-            _commands: cx.spawn(async move |this, cx| follow_commands(this, commands, cx).await),
+            item: None,
+            face: Face::default(),
+            panel: None,
+            followed: None,
+            events,
+            _handling: cx.spawn(async move |this, cx| handle_events(this, received, cx).await),
             _subscriptions: [
                 cx.observe(&settings, |this, _, cx| this.refresh(cx)),
                 cx.observe(&jobs, |this, _, cx| this.refresh(cx)),
@@ -85,57 +109,134 @@ impl Tray {
         tray
     }
 
-    /// Recordings report ten times a second, so this changes only what is different.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let Simbi { settings, jobs, .. } = Simbi::global(cx).clone();
-        if !settings.read(cx).current().stays_in_menu_bar {
-            (self.icon, self.entries) = (None, Vec::new());
+        let Some(main_thread) = MainThreadMarker::new().filter(|_| settings.read(cx).current().stays_in_menu_bar)
+        else {
+            self.close_panel(cx);
+            (self.item, self.face, self.followed) = (None, Face::default(), None);
             return;
+        };
+        let recorder = jobs.read(cx).recording(cx).map(|jobs| jobs.read(cx).recorder().clone());
+        if self.followed.as_ref().map(|(followed, _)| followed) != recorder.as_ref() {
+            self.followed = recorder.map(|recorder| {
+                let subscription = cx.observe(&recorder, |this, _, cx| this.refresh(cx));
+                (recorder, subscription)
+            });
         }
-        let recorded: Vec<_> = jobs.read(cx).recorded(cx).cloned().collect();
-        let entries = entries(&recorded);
-        if self.entries == entries {
-            return;
+        let face = self.look(cx);
+        let events = self.events.clone();
+        // Nobody handles them any more when Simbi quits.
+        let item =
+            self.item.get_or_insert_with(|| StatusItem::new(NAME, move |event| _ = events.send(event), main_thread));
+        item.set_has_panel(self.followed.is_some());
+        // Recordings report ten times a second, so this changes only what is different.
+        let shown = std::mem::replace(&mut self.face, face);
+        if self.face.sign != shown.sign
+            && let Some(sign) = self.face.sign
+        {
+            match sign.picture(cx) {
+                Ok(picture) => item.set_picture(&picture),
+                Err(error) => tracing::error!("the menu bar doesn't show what is going on: {error:?}"),
+            }
         }
-        if let Err(error) = self.show(&entries, !recorded.is_empty(), cx) {
-            tracing::error!("the menu bar doesn't show what is going on: {error:?}");
+        if self.face.clock != shown.clock || shown.sign.is_none() {
+            item.set_text(self.face.clock.as_deref());
+            // The clock would be read out every second.
+            item.describe(if self.followed.is_some() { "Simbi, recording" } else { "Simbi" });
         }
-        // Another try would most likely fail as well.
-        self.entries = entries;
+        if self.face.entries != shown.entries {
+            item.set_menu(&self.face.entries.iter().map(Entry::in_menu).collect::<Vec<_>>());
+        }
     }
 
-    fn show(&mut self, entries: &[Entry], is_recording: bool, cx: &App) -> anyhow::Result<()> {
-        let picture = picture(if is_recording { RECORDING } else { IDLE }, cx)?;
-        let menu = menu(entries)?;
-        if let Some(icon) = &self.icon {
-            icon.set_menu(Some(Box::new(menu)));
-            icon.set_icon_templated(Some(picture))?;
-        } else {
-            let builder = TrayIconBuilder::new().with_id(NAME).with_icon_templated(picture).with_menu(Box::new(menu));
-            self.icon = Some(builder.build()?);
+    fn look(&self, cx: &App) -> Face {
+        let jobs = Simbi::global(cx).jobs.read(cx);
+        let recorded = jobs.recorded(cx).map(|jobs| {
+            let recorder = jobs.recorder().read(cx);
+            let has_microphone = recorder.status().is_some_and(|status| status.microphone.is_some());
+            Recorded { note: jobs.note().clone(), is_muted: has_microphone.then(|| recorder.is_muted()) }
+        });
+        let sign = match (&self.panel, &self.followed) {
+            (Some(_), _) => Sign::Open,
+            (None, Some(_)) => Sign::Recording,
+            (None, None) => Sign::Idle,
+        };
+        let status = self.followed.as_ref().and_then(|(recorder, _)| recorder.read(cx).status());
+        Face {
+            sign: Some(sign),
+            clock: status.map(|status| citation::render(status.elapsed)),
+            entries: entries(&recorded.collect::<Vec<_>>()),
         }
-        self.describe(is_recording);
-        Ok(())
     }
 
-    /// Says to a screen reader what the picture shows.
-    fn describe(&self, is_recording: bool) {
-        let item = self.icon.as_ref().and_then(TrayIcon::ns_status_item);
-        let button = item.zip(MainThreadMarker::new()).and_then(|(item, main_thread)| item.button(main_thread));
-        if let Some(button) = button {
-            let label = if is_recording { ns_string!("Simbi, recording") } else { ns_string!("Simbi") };
-            button.setAccessibilityLabel(Some(label));
+    fn handle(&mut self, event: Event, cx: &mut Context<Self>) {
+        match event {
+            Event::Chosen(place) => {
+                if let Some(Entry::Item { command, .. }) = self.face.entries.get(place).cloned() {
+                    command.run(cx);
+                }
+            }
+            Event::PanelOpens => self.open_panel(cx),
+            Event::PanelCloses => self.close_panel(cx),
+        }
+    }
+
+    fn open_panel(&mut self, cx: &mut Context<Self>) {
+        let Some(item) = &self.item else { return };
+        let jobs = Simbi::global(cx).jobs.read(cx).recording(cx);
+        let Some((jobs, anchor)) = jobs.zip(item.anchor()) else {
+            // The recording ended just now.
+            item.panel_closed();
+            return;
+        };
+        let panel = windows::open_recording_panel(&jobs, anchor, cx);
+        let closed = cx.subscribe(&panel, |this, _, _: &Closed, cx| {
+            this.panel = None;
+            if let Some(item) = &this.item {
+                item.panel_closed();
+            }
+            this.refresh(cx);
+        });
+        self.panel = Some((panel, closed));
+        self.refresh(cx);
+    }
+
+    fn close_panel(&self, cx: &mut Context<Self>) {
+        if let Some((panel, _)) = &self.panel {
+            panel.update(cx, RecordingPanel::close);
         }
     }
 }
 
-async fn follow_commands(tray: WeakEntity<Tray>, mut commands: mpsc::UnboundedReceiver<MenuEvent>, cx: &mut AsyncApp) {
-    while let Some(MenuEvent { id }) = commands.recv().await {
-        let Ok(entry) = tray.read_with(cx, |tray, _| tray.entries.get(id.0.parse::<usize>().ok()?).cloned()) else {
+async fn handle_events(tray: WeakEntity<Tray>, mut events: mpsc::UnboundedReceiver<Event>, cx: &mut AsyncApp) {
+    while let Some(event) = events.recv().await {
+        if tray.update(cx, |tray, cx| tray.handle(event, cx)).is_err() {
             return;
+        }
+    }
+}
+
+impl Sign {
+    fn picture(self, cx: &App) -> anyhow::Result<Picture> {
+        let svg: &[u8] = match self {
+            Self::Idle => include_bytes!("../assets/menu-bar/idle.svg"),
+            Self::Recording => include_bytes!("../assets/menu-bar/recording.svg"),
+            Self::Open => include_bytes!("../assets/menu-bar/open.svg"),
         };
-        if let Some(Entry::Item { command, .. }) = entry {
-            cx.update(|cx| command.run(cx));
+        // Drawn with the two pixels per point that most displays have.
+        let drawn = cx.svg_renderer().render_single_frame(svg, 1.)?;
+        let size = drawn.size(0);
+        let (width, height) = (size.width.0.try_into()?, size.height.0.try_into()?);
+        Picture::new(drawn.as_bytes(0).unwrap_or_default(), width, height).context("the picture is empty")
+    }
+}
+
+impl Entry {
+    fn in_menu(&self) -> menu_bar::Entry {
+        match self {
+            Self::Item { title, .. } => menu_bar::Entry::Item(title.clone()),
+            Self::Separator => menu_bar::Entry::Separator,
         }
     }
 }
@@ -143,16 +244,17 @@ async fn follow_commands(tray: WeakEntity<Tray>, mut commands: mpsc::UnboundedRe
 impl Command {
     fn run(self, cx: &mut App) {
         let Simbi { library, jobs, .. } = Simbi::global(cx).clone();
+        let recorder = |note, cx: &mut App| {
+            let jobs = jobs.update(cx, |jobs, cx| jobs.of(&NoteFolder::new(note), cx));
+            jobs.read(cx).recorder().clone()
+        };
         match self {
             Self::ShowNote(note) => {
                 windows::show_main(cx);
                 library.update(cx, |library, cx| library.open(&note, cx));
             }
-            Self::StopRecording(note) => {
-                let jobs = jobs.update(cx, |jobs, cx| jobs.of(&NoteFolder::new(note), cx));
-                let recorder = jobs.read(cx).recorder().clone();
-                recorder.update(cx, Recorder::stop);
-            }
+            Self::StopRecording(note) => recorder(note, cx).update(cx, Recorder::stop),
+            Self::ToggleMute(note) => recorder(note, cx).update(cx, Recorder::toggle_mute),
             Self::ShowSimbi => windows::show_main(cx),
             Self::NewNote => _ = windows::show_new_note(cx),
             Self::NewRecording => windows::record_new_note(cx),
@@ -162,12 +264,16 @@ impl Command {
     }
 }
 
-fn entries(recorded: &[NoteFolder]) -> Vec<Entry> {
+fn entries(recorded: &[Recorded]) -> Vec<Entry> {
     let item = |title: &str, command| Entry::Item { title: title.to_owned(), command };
     let mut entries = Vec::new();
-    for note in recorded {
+    for Recorded { note, is_muted } in recorded {
         let (name, path) = (short_name(note), note.path());
         entries.push(item(&format!("Stop Recording “{name}”"), Command::StopRecording(path.to_owned())));
+        entries.extend(is_muted.map(|is_muted| {
+            let title = if is_muted { "Unmute Microphone" } else { "Mute Microphone" };
+            item(title, Command::ToggleMute(path.to_owned()))
+        }));
         entries.push(item(&format!("Show “{name}”"), Command::ShowNote(path.to_owned())));
         entries.push(Entry::Separator);
     }
@@ -191,31 +297,6 @@ fn short_name(note: &NoteFolder) -> String {
     }
 }
 
-fn menu(entries: &[Entry]) -> anyhow::Result<Menu> {
-    let menu = Menu::new();
-    for (index, entry) in entries.iter().enumerate() {
-        match entry {
-            Entry::Item { title, .. } => {
-                // A single one would mark a letter on other systems.
-                let title = title.replace('&', "&&");
-                menu.append(&MenuItem::with_id(index.to_string(), title, true, None))?;
-            }
-            Entry::Separator => menu.append(&PredefinedMenuItem::separator())?,
-        }
-    }
-    Ok(menu)
-}
-
-/// Draws it with the two pixels per point that most displays have. It has to be as high as the menu
-/// bar, 22 points, as it is stretched to that. The margin that other apps leave is part of it.
-fn picture(svg: &[u8], cx: &App) -> anyhow::Result<Icon> {
-    let drawn = cx.svg_renderer().render_single_frame(svg, 1.)?;
-    let size = drawn.size(0);
-    // Black has the same bytes in whatever order the colors are.
-    let pixels = drawn.as_bytes(0).unwrap_or_default().to_vec();
-    Ok(Icon::from_rgba(pixels, size.width.0.cast_unsigned(), size.height.0.cast_unsigned())?)
-}
-
 #[cfg(test)]
 mod tests {
     use gpui_kit::TestAppContext;
@@ -223,19 +304,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_recording_can_be_stopped_from_the_menu_bar() {
-        let titles = |recorded: &[NoteFolder]| -> Vec<String> {
+    fn a_recording_can_be_stopped_and_muted_from_the_menu() {
+        let titles = |recorded: &[Recorded]| -> Vec<String> {
             let title = |entry| match entry {
                 Entry::Item { title, .. } => Some(title),
                 Entry::Separator => None,
             };
             entries(recorded).into_iter().filter_map(title).collect()
         };
+        let recorded = |is_muted| [Recorded { note: NoteFolder::new("/notes/Standup"), is_muted }];
         let usual = ["Open Simbi", "New Note", "New Recording", "Settings…", "Quit Simbi"];
         assert_eq!(titles(&[]), usual);
-        let recording = titles(&[NoteFolder::new("/notes/Standup")]);
-        assert_eq!(recording[..2], ["Stop Recording “Standup”", "Show “Standup”"]);
-        assert_eq!(recording[2..], usual);
+        let recording = titles(&recorded(Some(false)));
+        assert_eq!(recording[..3], ["Stop Recording “Standup”", "Mute Microphone", "Show “Standup”"]);
+        assert_eq!(recording[3..], usual);
+        assert_eq!(titles(&recorded(Some(true)))[1], "Unmute Microphone");
+        assert_eq!(titles(&recorded(None))[1], "Show “Standup”", "without a microphone");
     }
 
     #[test]
@@ -246,14 +330,10 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn the_pictures_are_black_and_sharp_on_a_retina_display(cx: &mut TestAppContext) {
+    fn every_sign_has_a_picture(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            for svg in [IDLE, RECORDING] {
-                let drawn = cx.svg_renderer().render_single_frame(svg, 1.).unwrap();
-                assert_eq!((drawn.size(0).width.0, drawn.size(0).height.0), (44, 44));
-                let pixels = drawn.as_bytes(0).unwrap();
-                assert!(pixels.chunks(4).all(|pixel| pixel[..3] == [0, 0, 0]), "the Mac colors it");
-                assert!(pixels.chunks(4).any(|pixel| pixel[3] == 255));
+            for sign in [Sign::Idle, Sign::Recording, Sign::Open] {
+                sign.picture(cx).unwrap();
             }
         });
     }

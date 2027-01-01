@@ -8,7 +8,7 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, ClipboardItem, Context, Entity, FontWeight, IntoElement, ParentElement as _,
-    PathPromptOptions, Render, Styled as _, Subscription, Window, div, text,
+    PathPromptOptions, Render, SharedString, Styled as _, Subscription, Window, div, text,
 };
 use simbi_core::NoteFolder;
 use simbi_core::transcript::speaker::RenameError;
@@ -143,14 +143,7 @@ impl TranscriptPanel {
                 self.player.update(cx, |player, cx| player.play_from(*position, cx));
             }
             ListEvent::RenameSpeaker { from, to } => {
-                let renaming = self.jobs.read(cx).transcriber().read(cx).rename_speaker(from.clone(), to.clone());
-                cx.spawn_in(window, async move |_, cx| {
-                    let Err(error) = renaming.await else { return };
-                    tracing::error!("renaming a speaker failed: {error}");
-                    // Nobody sees it any more when the window is closed.
-                    _ = cx.update(|window, cx| explain_kept_name(&error, window, cx));
-                })
-                .detach();
+                rename_speaker(&self.jobs, from.clone(), to.clone(), window, cx);
             }
         }
     }
@@ -179,6 +172,25 @@ impl TranscriptPanel {
         let text = self.transcript.read(cx).content().as_text();
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
+}
+
+/// Gives a speaker another name in the whole transcript, and says so if that doesn't work.
+pub fn rename_speaker(
+    jobs: &Entity<NoteJobs>,
+    from: SharedString,
+    to: SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let renaming = jobs.read(cx).transcriber().read(cx).rename_speaker(from, to);
+    window
+        .spawn(cx, async move |cx| {
+            let Err(error) = renaming.await else { return };
+            tracing::error!("renaming a speaker failed: {error}");
+            // Nobody sees it any more when the window is closed.
+            _ = cx.update(|window, cx| explain_kept_name(&error, window, cx));
+        })
+        .detach();
 }
 
 fn explain_kept_name(error: &RenameError, window: &mut Window, cx: &mut App) {

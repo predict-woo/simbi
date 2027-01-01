@@ -1,0 +1,18 @@
+[package]
+name = "simbi-menu-bar"
+description = "An item in the menu bar with a menu, and a glass panel that grows out of it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-core-foundation.workspace = true
+objc2-foundation.workspace = true
+objc2-quartz-core.workspace = true
+raw-window-handle.workspace = true
+
+[lints]
+workspace = true

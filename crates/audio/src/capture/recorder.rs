@@ -6,7 +6,7 @@ use tokio::time::{MissedTickBehavior, interval};
 
 use super::feed::{Feed, Reading, Request};
 use super::mixer::Mixer;
-use super::{CaptureError, CaptureEvent, Devices, Source, SourceState, Sources};
+use super::{CaptureError, CaptureEvent, Devices, Mute, Source, SourceState, Sources};
 
 /// How often the devices' buffers are emptied.
 const READ_EVERY: Duration = Duration::from_millis(20);
@@ -33,15 +33,16 @@ impl Recorder {
         sources: Sources,
         devices: Arc<dyn Devices>,
         events: mpsc::UnboundedSender<CaptureEvent>,
+        mute: Mute,
     ) -> Result<Self, CaptureError> {
         let (inputs, unavailable) = match (sources.microphone, sources.system_audio) {
             (None, false) => return Err(CaptureError::NoSources),
             (None, true) => (Inputs::One(Feed::open(devices, Request::SystemAudio).await?), None),
             (Some(microphone), false) => {
-                (Inputs::One(Feed::open(devices, Request::Microphone(microphone)).await?), None)
+                (Inputs::One(Feed::open(devices, Request::Microphone(microphone, mute)).await?), None)
             }
             (Some(microphone), true) => {
-                let microphone = Feed::open(devices.clone(), Request::Microphone(microphone)).await?;
+                let microphone = Feed::open(devices.clone(), Request::Microphone(microphone, mute)).await?;
                 match Feed::open(devices, Request::SystemAudio).await {
                     Ok(system) => (Inputs::Both { microphone, system, mixer: Mixer::default() }, None),
                     Err(error) => {
