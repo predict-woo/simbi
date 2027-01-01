@@ -27,9 +27,9 @@ use footer::Footer;
 use crate::app::Simbi;
 use crate::documents::Documents;
 use crate::library::{Library, LibraryEvent, Move, Sidebar};
-use crate::menus::{NewFolder, NewNote, PlayPause, ShowChats, ToggleSidebar, ToggleTranscript};
+use crate::menus::{NewFolder, NewNote, PlayPause, ShowChats, SkipBack, SkipForward, ToggleSidebar, ToggleTranscript};
 use crate::note::{NoteSnapshot, NoteView, NoteViewEvent};
-use crate::transcript::TranscriptPanel;
+use crate::transcript::{Player, turn_to_recording};
 use crate::ui::icon_button;
 use crate::windows::{Shape, Subject, frame, placement, show, show_chats};
 
@@ -159,11 +159,20 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn play_pause(&mut self, _: &PlayPause, _: &mut Window, cx: &mut Context<Self>) {
-        let panel = self.note.as_ref().map(|note| note.read(cx).panel().clone());
-        if !panel.is_some_and(|panel| panel.update(cx, TranscriptPanel::play_pause)) {
-            cx.propagate();
+    /// Does with the recording of the open note what a key asks for. Without a recording the key
+    /// goes on to whoever else wants it.
+    fn control_player(
+        &mut self,
+        act: fn(&mut Player, &mut Context<Player>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panel = self.note.as_ref().map(|note| note.read(cx).panel());
+        let Some(player) = panel.and_then(|panel| panel.read(cx).player(cx)) else { return cx.propagate() };
+        if self.sidebar.focus_handle(cx).is_focused(window) {
+            turn_to_recording(window, cx);
         }
+        player.update(cx, act);
     }
 
     fn chat(&mut self, _: &ShowChats, _: &mut Window, cx: &mut Context<Self>) {
@@ -258,7 +267,11 @@ impl Render for MainWindow {
             .key_context("Main")
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::toggle_transcript))
-            .on_action(cx.listener(Self::play_pause))
+            .on_action(cx.listener(|this, _: &PlayPause, window, cx| this.control_player(Player::toggle, window, cx)))
+            .on_action(cx.listener(|this, _: &SkipBack, window, cx| this.control_player(Player::skip_back, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &SkipForward, window, cx| this.control_player(Player::skip_forward, window, cx)),
+            )
             .on_action(cx.listener(Self::new_folder))
             .on_action(cx.listener(Self::chat))
             .child(self.render_title_bar(cx))

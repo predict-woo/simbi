@@ -14,6 +14,9 @@ use crate::disk::Disk;
 /// How often the position is looked up while playing.
 const TICK: Duration = Duration::from_millis(100);
 
+/// How far the arrow keys skip.
+const SKIP: Duration = Duration::from_secs(5);
+
 /// `audio.webm` and where in it the user is.
 pub struct Player {
     file: PathBuf,
@@ -133,23 +136,35 @@ impl Player {
         cx.notify();
     }
 
-    /// Goes to `position`, and keeps playing if it is.
+    pub fn skip_back(&mut self, cx: &mut Context<Self>) {
+        self.seek(self.position.saturating_sub(SKIP), cx);
+    }
+
+    pub fn skip_forward(&mut self, cx: &mut Context<Self>) {
+        self.seek(self.position + SKIP, cx);
+    }
+
+    /// Goes to `position`, or to the end if that comes first, and keeps playing if it is.
     pub fn seek(&mut self, position: Duration, cx: &mut Context<Self>) {
-        if self.is_playing() {
-            self.play_from(position, cx);
-        } else {
-            self.position = self.duration().map_or(position, |duration| position.min(duration));
-            cx.notify();
+        let end = self.duration().unwrap_or(Duration::MAX);
+        if self.is_playing() && position < end {
+            return self.play_from(position, cx);
         }
+        self.pause(cx);
+        self.position = position.min(end);
     }
 
     fn pause(&mut self, cx: &mut Context<Self>) {
         if let Some(playback) = &mut self.playback {
             playback.pause();
-            self.position = playback.position();
+            self.update_position();
         }
         self.playing = None;
         cx.notify();
+    }
+
+    fn update_position(&mut self) {
+        self.position = self.playback.as_ref().map(Playback::position).unwrap_or_default();
     }
 
     fn follow(playback: &Playback, cx: &mut Context<Self>) -> Task<()> {
@@ -158,7 +173,7 @@ impl Player {
             while *is_playing.borrow() {
                 cx.background_executor().timer(TICK).await;
                 let shown = this.update(cx, |this, cx| {
-                    this.position = this.playback.as_ref().map(Playback::position).unwrap_or_default();
+                    this.update_position();
                     cx.notify();
                 });
                 if shown.is_err() {
@@ -167,9 +182,7 @@ impl Player {
             }
             // It came to the end, or the headphones were unplugged.
             _ = this.update(cx, |this, cx| {
-                if this.duration().is_some_and(|duration| this.position >= duration) {
-                    this.position = Duration::ZERO;
-                }
+                this.update_position();
                 this.playing = None;
                 cx.notify();
             });
@@ -224,6 +237,8 @@ impl Player {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
     use gpui_kit::TestAppContext;
     use simbi_audio::webm::write_clip;
 
@@ -251,6 +266,55 @@ mod tests {
         player.read_with(cx, |player, _| {
             assert_eq!((player.failure(), player.duration()), (None, Some(Duration::from_secs(2))));
         });
+    }
+
+    #[gpui_kit::test]
+    fn skipping_stops_at_both_ends_of_the_recording(cx: &mut TestAppContext) {
+        let app = TestApp::start(cx);
+        let file = app.path("audio.webm");
+        write_clip(&file, &[0.; 12 * 16_000]).unwrap();
+        let player = player(&app, file, cx);
+        let after = |act: fn(&mut Player, &mut Context<Player>), cx: &mut TestAppContext| {
+            player.update(cx, act);
+            player.read_with(cx, |player, _| player.position().as_secs())
+        };
+        assert_eq!(after(Player::skip_back, cx), 0);
+        assert_eq!(after(Player::skip_forward, cx), 5);
+
+        player.update(cx, Player::toggle);
+        assert_eq!(after(Player::skip_forward, cx), 10);
+        player.read_with(cx, |player, _| {
+            // A Mac without a sound output can only try.
+            assert!(player.is_playing() || player.failure().is_some());
+        });
+        assert_eq!(after(Player::skip_forward, cx), 12);
+        assert!(player.read_with(cx, |player, _| !player.is_playing()), "there is nothing left to play");
+        assert_eq!(after(Player::skip_back, cx), 7);
+        assert_eq!(after(Player::skip_forward, cx), 12);
+        assert_eq!(after(Player::toggle, cx), 0, "it starts over");
+    }
+
+    #[gpui_kit::test]
+    fn a_recording_that_was_heard_to_the_end_stays_there_until_it_is_played_again(cx: &mut TestAppContext) {
+        let app = TestApp::start(cx);
+        let file = app.path("audio.webm");
+        write_clip(&file, &[0.; 4_800]).unwrap();
+        let player = player(&app, file, cx);
+        player.update(cx, Player::toggle);
+        for _ in 0..200 {
+            if player.read_with(cx, |player, _| !player.is_playing()) {
+                break;
+            }
+            // The sound takes its own time.
+            thread::sleep(Duration::from_millis(20));
+            cx.executor().advance_clock(TICK);
+        }
+        let end = player.read_with(cx, |player, _| (player.position(), player.duration().unwrap(), player.failure()));
+        if end.2.is_none() {
+            assert_eq!(end.0, end.1);
+            player.update(cx, Player::toggle);
+            assert_eq!(player.read_with(cx, |player, _| player.position()), Duration::ZERO);
+        }
     }
 
     #[gpui_kit::test]

@@ -118,20 +118,19 @@ impl Content {
         })
     }
 
-    /// The line being spoken at `position`; none in a pause.
+    /// The line being spoken at `position`, or else the last one before. Until someone speaks it
+    /// is the first one.
     pub fn line_at(&self, position: Duration) -> Option<usize> {
-        self.speech().find(|(_, line)| (line.start..line.end).contains(&position)).map(|(index, _)| index)
+        let last = self.speech().take_while(|(_, line)| line.start <= position).last();
+        last.or_else(|| self.speech().next()).map(|(index, _)| index)
     }
 
     /// The line a citation of `position` means.
     ///
     /// AI notes cite the start of a line, rounded down to the second, so that is what counts
-    /// first. Otherwise it is the line being spoken, or the last one before.
+    /// first.
     pub fn line_cited_at(&self, position: Duration) -> Option<usize> {
-        self.line_starting_at(position)
-            .or_else(|| self.speech().take_while(|(_, line)| line.start <= position).last())
-            .or_else(|| self.speech().next())
-            .map(|(index, _)| index)
+        self.line_starting_at(position).map(|(index, _)| index).or_else(|| self.line_at(position))
     }
 
     /// Where to listen for what a citation of `position` means. A second earlier someone else
@@ -222,12 +221,13 @@ NOTE session 1 end=2026-07-16T10:01:00+09:00 offset=00:00:10.000
     }
 
     #[test]
-    fn a_position_belongs_to_the_line_being_spoken() {
+    fn a_position_belongs_to_the_line_that_was_spoken_last() {
         let content = content(TRANSCRIPT);
         let millis = Duration::from_millis;
         assert_eq!(
             [0, 1000, 3200, 3500, 5000].map(|at| content.line_at(millis(at))),
-            [None, Some(1), None, Some(2), None]
+            [Some(1), Some(1), Some(1), Some(2), Some(2)],
+            "before the first line it is that one"
         );
     }
 

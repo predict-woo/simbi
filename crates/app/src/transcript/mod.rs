@@ -14,15 +14,16 @@ use simbi_core::{Changes, NoteFolder};
 pub use content::TranscriptFile;
 use content::{Content, Line, LineKind};
 pub use panel::TranscriptPanel;
+pub use player::Player;
 
 use crate::disk::{self, Disk};
 
 /// The key context of the controls that play the recording.
 pub const PLAYER: &str = "Player";
 
-/// Whoever clicks something that plays the recording has turned to it: from then on the space key
-/// pauses instead of typing, and nothing scrolls back to the cursor.
-pub fn leave_text(window: &mut Window, cx: &mut App) {
+/// Hands the keys to the recording, as soon as someone plays it: the space key pauses instead of
+/// typing, the arrow keys skip, and nothing scrolls back to a cursor in the text.
+pub fn turn_to_recording(window: &mut Window, cx: &mut App) {
     window.blur(cx);
 }
 

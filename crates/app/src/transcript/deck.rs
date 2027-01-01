@@ -22,7 +22,7 @@ use simbi_recording::models::ModelStatus;
 use simbi_recording::recording::RecordingStatus;
 
 use super::player::Player;
-use super::{PLAYER, Transcript, leave_text};
+use super::{PLAYER, Transcript, turn_to_recording};
 use crate::app::Simbi;
 use crate::jobs::{Importer, NoteJobs, Recorder, RecorderState};
 use crate::settings::SourcesButton;
@@ -142,7 +142,7 @@ impl Deck {
         let position = self.scrubbing.unwrap_or(player.position());
         h_flex()
             .key_context(PLAYER)
-            .capture_any_mouse_down(|_, window, cx| leave_text(window, cx))
+            .capture_any_mouse_down(|_, window, cx| turn_to_recording(window, cx))
             .gap_2()
             .child(
                 icon_button("play", icon, name)

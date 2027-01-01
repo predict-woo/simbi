@@ -162,11 +162,29 @@ impl Spoken {
         self.0.to_string().contains(text)
     }
 
+    /// The value of the control called `label`.
+    pub fn number(&self, label: &str) -> f64 {
+        find(&self.0, label).and_then(|control| control["numeric_value"].as_f64()).expect("there is such a control")
+    }
+
+    pub fn is_selected(&self, label: &str) -> bool {
+        find(&self.0, label).is_some_and(|item| item["selected"] == true)
+    }
+
     /// The buttons that a screen reader cannot press. Disabled ones are among them.
     pub fn dead_buttons(&self) -> Vec<String> {
         let mut dead = Vec::new();
         collect_dead_buttons(&self.0, &mut dead);
         dead
+    }
+}
+
+fn find<'a>(value: &'a Value, label: &str) -> Option<&'a Value> {
+    match value {
+        Value::Object(fields) if fields.get("label").is_some_and(|found| found == label) => Some(value),
+        Value::Object(fields) => fields.values().find_map(|value| find(value, label)),
+        Value::Array(values) => values.iter().find_map(|value| find(value, label)),
+        _ => None,
     }
 }
 

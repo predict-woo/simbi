@@ -26,7 +26,7 @@ use crate::app::Simbi;
 use crate::documents::{Document, trouble_banner};
 use crate::jobs::{NoteJobs, Summary, SummaryState};
 use crate::library::Library;
-use crate::transcript::{Transcript, TranscriptPanel, leave_text};
+use crate::transcript::{Transcript, TranscriptPanel, turn_to_recording};
 use crate::ui::Banner;
 
 use files::FileShelf;
@@ -218,7 +218,7 @@ impl NoteView {
         if let EditorEvent::TargetClicked(target) = event
             && let Some(position) = citation::parse(target)
         {
-            leave_text(window, cx);
+            turn_to_recording(window, cx);
             self.panel.update(cx, |panel, cx| panel.go_to(position, cx));
             cx.emit(NoteViewEvent::TranscriptWanted);
         }

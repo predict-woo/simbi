@@ -16,7 +16,7 @@ use simbi_core::transcript::speaker::RenameError;
 use super::deck::Deck;
 use super::list::{ListEvent, TranscriptList};
 use super::player::Player;
-use super::{Transcript, leave_text, trouble};
+use super::{Transcript, trouble, turn_to_recording};
 use crate::app::Simbi;
 use crate::jobs::NoteJobs;
 use crate::ui::{Banner, icon_button};
@@ -95,10 +95,11 @@ impl TranscriptPanel {
 
     fn player_changed(&mut self, cx: &mut Context<Self>) {
         let player = self.player.read(cx);
-        let (can_play, position) = (player.is_available(), player.is_playing().then(|| player.position()));
+        let (can_play, is_playing) = (player.is_available(), player.is_playing());
+        let position = can_play.then(|| player.position());
         self.list.update(cx, |list, cx| {
             list.set_can_play(can_play, cx);
-            list.set_position(position, cx);
+            list.set_position(position, is_playing, cx);
         });
         cx.notify();
     }
@@ -115,14 +116,9 @@ impl TranscriptPanel {
         self.list.update(cx, |list, cx| list.reveal(position, cx));
     }
 
-    /// Plays the recording or pauses it. Returns whether there is one to hear.
-    pub fn play_pause(&mut self, cx: &mut Context<Self>) -> bool {
-        self.player.update(cx, |player, cx| {
-            if player.is_available() {
-                player.toggle(cx);
-            }
-            player.is_available()
-        })
+    /// What plays the recording, while there is one to hear.
+    pub fn player(&self, cx: &App) -> Option<Entity<Player>> {
+        Some(self.player.clone()).filter(|player| player.read(cx).is_available())
     }
 
     /// The moment a timestamp would stand for now: what is being recorded, or else where
@@ -143,7 +139,7 @@ impl TranscriptPanel {
     ) {
         match event {
             ListEvent::Play(position) => {
-                leave_text(window, cx);
+                turn_to_recording(window, cx);
                 self.player.update(cx, |player, cx| player.play_from(*position, cx));
             }
             ListEvent::RenameSpeaker { from, to } => {

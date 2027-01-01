@@ -34,13 +34,16 @@ actions!(
         ToggleTranscript,
         /// Plays the recording of the open note, or pauses it.
         PlayPause,
+        SkipBack,
+        SkipForward,
     ]
 );
 
 pub fn init(cx: &mut App) {
-    // Where the space key has nothing else to do. Text needs it, and so do menus and a button that
-    // was reached with the Tab key.
-    let spare_space_key = format!("{IDLE} || {PLAYER} || {SIDEBAR} && !PopupMenu");
+    // Where a key has nothing else to do. Text needs them all. Menus and a button that was reached
+    // with the Tab key need the space key, and the sidebar folds and unfolds with the arrows.
+    let spare_arrows = format!("{IDLE} || {PLAYER}");
+    let spare_space = format!("{spare_arrows} || {SIDEBAR} && !PopupMenu");
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-,", ShowSettings, None),
@@ -54,7 +57,9 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("alt-cmd-c", ShowChats, None),
         KeyBinding::new("ctrl-cmd-s", ToggleSidebar, None),
         KeyBinding::new("alt-cmd-t", ToggleTranscript, None),
-        KeyBinding::new("space", PlayPause, Some(&spare_space_key)),
+        KeyBinding::new("space", PlayPause, Some(&spare_space)),
+        KeyBinding::new("left", SkipBack, Some(&spare_arrows)),
+        KeyBinding::new("right", SkipForward, Some(&spare_arrows)),
         // Shown next to the menu items. The editor binds the same keys itself.
         KeyBinding::new("alt-cmd-0", TurnInto::Paragraph, Some(EDITOR)),
         KeyBinding::new("alt-cmd-1", TurnInto::Heading(1), Some(EDITOR)),

@@ -1,4 +1,4 @@
-//! The space key types in text. Everywhere else it plays and pauses the recording.
+//! The space key and the arrow keys edit text. Everywhere else they are for the recording.
 
 use gpui_kit::{KeyUpEvent, Keystroke, MouseButton};
 use simbi_audio::webm::write_clip;
@@ -8,15 +8,20 @@ use crate::{library, menus};
 
 const TEXT: &str = "[[00:01]] Dana starts";
 
-/// An open note that begins with a timestamp, and has five silent seconds to listen to.
+const TRANSCRIPT: &str = "WEBVTT\n
+1\n00:00:00.500 --> 00:00:02.000\n<v Dana>Shall we start?\n
+2\n00:00:05.000 --> 00:00:06.000\n<v Mia>Yes.\n";
+
+/// An open note that begins with a timestamp, and has twenty silent seconds to listen to.
 fn desk_with_recording(cx: &mut TestAppContext) -> Desk {
     let desk = Desk::with_notes(&["Standup"], cx);
     cx.update(library::init);
     cx.update(menus::init);
+    cx.update(simbi_editor::init);
     let note = NoteFolder::new(desk.app.path("Standup"));
     fs::write(note.note_file(), TEXT).unwrap();
     fs::write(note.transcript_file(), TRANSCRIPT).unwrap();
-    write_clip(&note.audio_file(), &[0.; 5 * 16_000]).unwrap();
+    write_clip(&note.audio_file(), &[0.; 20 * 16_000]).unwrap();
     desk.open("Standup", cx);
     desk
 }
@@ -61,6 +66,11 @@ impl Desk {
         let spoken = Spoken::in_window(self.window, cx);
         assert!(!spoken.contains("Check the Mac's sound output"), "this needs a Mac with a sound output");
         spoken.contains("\"Pause\"")
+    }
+
+    /// Where in the recording the scrubber is, in whole seconds.
+    fn second(&self, cx: &mut TestAppContext) -> u64 {
+        Spoken::in_window(self.window, cx).number("Position in the recording").round() as u64
     }
 
     fn typed(&self, cx: &mut TestAppContext) -> String {
@@ -110,6 +120,60 @@ fn space_types_in_text_while_the_recording_plays(cx: &mut TestAppContext) {
     desk.press("x", cx);
     assert!(desk.is_playing(cx));
     assert_eq!(desk.typed(cx), format!("{TEXT} x"));
+}
+
+#[gpui_kit::test]
+fn the_arrow_keys_skip_through_the_recording(cx: &mut TestAppContext) {
+    let desk = desk_with_recording(cx);
+    desk.click_text(cx);
+    desk.click_timestamp(cx);
+    desk.press("space", cx);
+    let start = desk.second(cx);
+    desk.press("right", cx);
+    desk.press("right", cx);
+    assert_eq!(desk.second(cx), start + 10);
+    desk.press("left", cx);
+    assert_eq!(desk.second(cx), start + 5);
+    assert!(!desk.is_playing(cx), "it goes on being paused");
+
+    desk.click("slider-bar-container", cx);
+    desk.press("right", cx);
+    assert_eq!(desk.second(cx), 15, "the scrubber was in the middle");
+}
+
+#[gpui_kit::test]
+fn the_line_at_the_playhead_is_marked_in_a_pause_too(cx: &mut TestAppContext) {
+    let desk = desk_with_recording(cx);
+    let marked = |cx: &mut TestAppContext| {
+        let spoken = Spoken::in_window(desk.window, cx);
+        ["Dana, 0:00: Shall we start?", "Mia, 0:05: Yes."].map(|line| spoken.is_selected(line))
+    };
+    assert_eq!(marked(cx), [true, false], "where it would start");
+    desk.click_timestamp(cx);
+    desk.press("space", cx);
+    assert_eq!(marked(cx), [true, false]);
+    desk.press("right", cx);
+    assert_eq!(marked(cx), [false, true]);
+}
+
+#[gpui_kit::test]
+fn the_arrow_keys_move_the_cursor_in_text(cx: &mut TestAppContext) {
+    let desk = desk_with_recording(cx);
+    desk.click_text(cx);
+    desk.press("left", cx);
+    desk.press("x", cx);
+    assert_eq!((desk.second(cx), desk.typed(cx)), (0, "[[00:01]] Dana startxs".to_owned()));
+}
+
+#[gpui_kit::test]
+fn the_list_of_notes_gives_the_arrow_keys_to_what_it_plays(cx: &mut TestAppContext) {
+    let desk = desk_with_recording(cx);
+    desk.press("right", cx);
+    assert_eq!(desk.second(cx), 0, "they fold and unfold folders");
+    desk.press("space", cx);
+    desk.press("space", cx);
+    desk.press("right", cx);
+    assert_eq!(desk.second(cx), 5);
 }
 
 #[gpui_kit::test]
