@@ -1,13 +1,13 @@
 //! quiet.md's design system: shadcn/ui (MIT),
-//! **Nova's colours** — the Neutral theme, fields on a hairline, `accent` under the pointer, `muted`
-//! for what is selected — on **Vega's geometry**: 36pt controls at `rounded-md`, `rounded-md` menus
+//! **Nova's colour roles** (fields on a hairline, `accent` under the pointer, `muted` for what is
+//! selected) in the colours of the app around (`theme::Look`), on **Vega's geometry**: 36pt controls at `rounded-md`, `rounded-md` menus
 //! over `rounded-sm` rows of 32, popovers padded 16, a 40pt table head over 8pt cell padding; all
 //! corners hang off one base radius, `R` (12: controls 10, rows 8, cards 16). Popovers and cards take **affectUI's edge** (MIT, github.com/flohoeller/affectui;
 //! `shadow::popover`, `shadow::frame`): one 0.5pt ring and a soft drop, not shadcn's 1px ring over a
 //! shadow.
 //!
-//! Tokens live here, the components built from them in the submodules. Every token reads
-//! `theme::dark()` when called. shadcn's colours are OKLCH; the hex here is their sRGB.
+//! Tokens live here, the components built from them in the submodules. Every token reads the look when
+//! called.
 
 pub(crate) mod badge;
 mod base;
@@ -62,14 +62,8 @@ impl<T: gpui::Styled> Pointer for T {}
 use crate::theme::{dark, rgbaf};
 use gpui::{BoxShadow, Hsla, point, px, rgb};
 
-pub(crate) use crate::theme::neutral;
-
 pub(crate) fn hex(v: u32) -> Hsla {
     rgb(v).into()
-}
-/// `light` in the light look, `dark` in the dark one.
-fn pick(light: u32, dark_v: u32) -> Hsla {
-    hex(if dark() { dark_v } else { light })
 }
 /// `c / a` in Tailwind: the colour at an opacity.
 pub(crate) fn alpha(mut h: Hsla, a: f32) -> Hsla {
@@ -77,67 +71,68 @@ pub(crate) fn alpha(mut h: Hsla, a: f32) -> Hsla {
     h
 }
 
-/// Semantic colours: shadcn's theme variables (Neutral).
-///
-/// One change for shadcn's dark look: its page is 0.145 and its popovers 0.205, but Quiet's dark
-/// page is lighter (#1c1c1c), so popovers and cards go one step up (0.269) and `accent`, drawn on
-/// them, with them (0.371, shadcn's own dark accent on its site).
+/// Semantic colours: shadcn's theme variables, which follow from the `Look` of the app around.
 pub(crate) mod color {
-    use super::{alpha, hex, neutral::*, pick};
-    use crate::theme::dark;
+    use super::alpha;
+    use crate::theme::{Theme, dark, look};
     use gpui::Hsla;
 
     /// Body text, labels, header names.
     pub(crate) fn foreground() -> Hsla {
-        pick(N950, N50)
+        look().ink
     }
     /// The page under everything: the note's own ground.
     pub(crate) fn background() -> Hsla {
-        crate::theme::Theme::bg_body()
+        look().paper
     }
     pub(crate) fn popover() -> Hsla {
-        pick(N0, N800)
+        look().raised
     }
     pub(crate) fn primary() -> Hsla {
-        pick(N900, N200)
+        look().accent
     }
     pub(crate) fn primary_foreground() -> Hsla {
-        pick(N50, N900)
+        look().on_accent
+    }
+    /// The primary button under the pointer.
+    pub(crate) fn primary_hover() -> Hsla {
+        look().accent_hover
     }
     pub(crate) fn secondary() -> Hsla {
-        pick(N100, N800)
+        look().tint
     }
     pub(crate) fn secondary_foreground() -> Hsla {
-        pick(N900, N50)
+        look().ink
     }
     /// What is selected.
     pub(crate) fn muted() -> Hsla {
-        pick(N100, N800)
+        look().tint
+    }
+    /// `muted/50`: a table row under the pointer.
+    pub(crate) fn muted_half() -> Hsla {
+        alpha(muted(), 0.5)
     }
     /// Captions, icons, row numbers.
     pub(crate) fn muted_foreground() -> Hsla {
-        pick(N500, N400)
+        look().quiet_ink
     }
     /// Placeholders: shadcn's `muted-foreground`.
     pub(crate) fn placeholder() -> Hsla {
         muted_foreground()
     }
-    /// Under the pointer; a ghost button that is on.
+    /// Under the pointer; a ghost button that is on. See-through, so that it shows on every surface.
     pub(crate) fn accent() -> Hsla {
-        pick(N100, N700)
+        Theme::fill_hover_strong()
     }
-    /// A ghost button under the pointer on a raised surface in the dark (white 6%, ours: there
-    /// shadcn's `muted/50` would be the surface itself, and `accent`, #404040, is its "on"); `accent`
-    /// in the light.
+    /// A ghost button under the pointer on a raised surface in the dark, where `accent` is its "on".
     pub(crate) fn accent_hover() -> Hsla {
-        if dark() { alpha(hex(N0), 0.06) } else { accent() }
+        if dark() { alpha(accent(), 0.6) } else { accent() }
     }
     pub(crate) fn accent_foreground() -> Hsla {
-        pick(N900, N50)
+        look().ink
     }
-    /// oklch(0.577 0.245 27.325) / oklch(0.704 0.191 22.216).
     pub(crate) fn destructive() -> Hsla {
-        pick(0xe7000b, 0xff6467)
+        look().danger
     }
     /// A destructive row or button: `destructive/10`, `/20` in the dark.
     pub(crate) fn destructive_soft() -> Hsla {
@@ -148,41 +143,32 @@ pub(crate) mod color {
         alpha(destructive(), if dark() { 0.3 } else { 0.2 })
     }
     pub(crate) fn border() -> Hsla {
-        if dark() { alpha(hex(N0), 0.10) } else { hex(N200) }
+        look().line
     }
     pub(crate) fn input() -> Hsla {
-        if dark() { alpha(hex(N0), 0.15) } else { hex(N200) }
+        look().line
     }
     /// The keyboard's and the selection's mark.
     pub(crate) fn ring() -> Hsla {
-        pick(N400, N500)
-    }
-
-    /// A field's fill: `input/30` in the dark; in the light shadcn's is transparent over a white
-    /// ground, drawn here as that white (GPUI paints a shadow under the box as well as round it,
-    /// so a transparent field with shadow-xs would show it through).
-    pub(crate) fn field() -> Hsla {
-        if dark() { alpha(input(), 0.30) } else { hex(N0) }
-    }
-    /// A field under the pointer: `input/50` in the dark, nothing otherwise.
-    pub(crate) fn field_hover() -> Hsla {
-        if dark() { alpha(input(), 0.50) } else { field() }
-    }
-    /// `muted/50`: a table row under the pointer.
-    pub(crate) fn muted_half() -> Hsla {
-        alpha(muted(), 0.5)
-    }
-    /// `primary/80`: the primary button under the pointer.
-    pub(crate) fn primary_hover() -> Hsla {
-        alpha(primary(), 0.8)
+        look().accent
     }
     /// `ring/50`: the focus halo round a field with the keyboard in it.
     pub(crate) fn focus_ring() -> Hsla {
         alpha(ring(), 0.5)
     }
-    /// An off switch's track: `input`, `input/80` in the dark.
+
+    /// A field's fill. Opaque in the light, where GPUI would paint the shadow under a see-through box
+    /// as well as round it.
+    pub(crate) fn field() -> Hsla {
+        if dark() { alpha(input(), 0.30) } else { look().raised }
+    }
+    /// A field under the pointer: `input/50` in the dark, nothing otherwise.
+    pub(crate) fn field_hover() -> Hsla {
+        if dark() { alpha(input(), 0.50) } else { field() }
+    }
+    /// An off switch's track.
     pub(crate) fn switch_off() -> Hsla {
-        if dark() { alpha(input(), 0.8) } else { input() }
+        look().strong_tint
     }
 }
 
@@ -222,9 +208,8 @@ pub(crate) mod chip {
         of(ALL[i])
     }
     /// The grey option: `secondary` under `muted-foreground`.
-    /// In the light its text a step darker than `muted-foreground` (#737373 read 4.35:1 on `secondary`).
     pub(crate) fn neutral() -> (Hsla, Hsla) {
-        (super::color::secondary(), if dark() { super::color::muted_foreground() } else { hex(0x6b6b6b) })
+        (super::color::secondary(), super::color::muted_foreground())
     }
 }
 

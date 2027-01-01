@@ -10,7 +10,6 @@ use crate::input::{TextField, TextFieldEvent};
 use crate::model::{BlockId, Document, RichText};
 use crate::options::PageOptions;
 use crate::rich_text::layout::LayoutCache;
-use crate::theme;
 use fdl_core::editor::json::JsonFormat;
 use gpui::*;
 use std::cell::{Cell, RefCell};
@@ -391,7 +390,6 @@ impl Editor {
             f.wrap = true;
             f.mono = true;
             f.max_len = Some(10000);
-            f.placeholder_color = theme::ta(0xbb, 0xbf, 0xc4, 1.);
             f
         });
         let focus = cx.focus_handle().tab_stop(true);

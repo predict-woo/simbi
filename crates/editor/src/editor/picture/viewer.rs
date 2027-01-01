@@ -448,7 +448,7 @@ impl Editor {
                 .w(px(sw))
                 .h(px(sh))
                 .rounded(px(8.))
-                .bg(crate::theme::Theme::code_bg())
+                .bg(crate::theme::Theme::card())
                 .child(img(picture).size_full().object_fit(ObjectFit::Fill))
         } else if let Some((path, crop, _, _)) = source.as_ref().filter(|_| lb.rot == 0) {
             let (path, crop) = (path, *crop);
@@ -515,7 +515,7 @@ impl Editor {
                                 .child(spinning("lb-loading", 40., crate::theme::rgbaf(255, 255, 255, 0.6), 1.4))
                                 .into_any_element()
                         })
-                        .with_fallback(move || error_el(fw, fh, None, false, Theme::line_border(), Some(retry.clone())))
+                        .with_fallback(move || error_el(fw, fh, None, false, Theme::line(), Some(retry.clone())))
                         .id(("lb-img", id.0)),
                 )
         } else {

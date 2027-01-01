@@ -150,7 +150,7 @@ impl Editor {
             .size_full()
             .overflow_hidden()
             .rounded(px(crate::design::radius::ROW))
-            .bg(crate::theme::raised(Theme::bg_body()))
+            .bg(Theme::raised())
             .shadow(crate::design::shadow::toast())
             .child(col);
         let (id, at) = d.handle;
@@ -185,7 +185,7 @@ impl R<'_> {
         for (r, c, cell) in t.cells() {
             let (rs, cs) = (cell.rowspan.max(1) as usize, cell.colspan.max(1) as usize);
             let header = r < t.header_rows || (t.header_col && c == 0);
-            let bg = cell.bg.as_ref().and_then(|x| crate::theme::block_bg(&x.0)).or(header.then(Theme::table_header));
+            let bg = cell.bg.as_ref().and_then(|x| crate::theme::block_bg(&x.0)).or(header.then(Theme::card));
             grid = grid.child(
                 div()
                     .row_start(r as i16 + 1)
@@ -199,7 +199,7 @@ impl R<'_> {
                     .when(c == 0, |d| d.border_l_1())
                     .border_r_1()
                     .border_b_1()
-                    .border_color(Theme::line_border())
+                    .border_color(Theme::line())
                     .when_some(bg, |d, c| d.bg(c))
                     .child(self.blocks(&cell.blocks, env, cx)),
             );

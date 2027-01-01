@@ -39,7 +39,6 @@ pub(crate) fn still_text(
         spec,
         align,
         placeholder: None,
-        placeholder_color: None,
         placeholder_dx: 0.,
         selection: None,
         caret: None,

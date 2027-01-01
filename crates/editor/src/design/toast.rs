@@ -108,7 +108,7 @@ impl Toast {
                         .border_1()
                         .border_color(color::border())
                         .cursor_control()
-                        .hover(|d| d.bg(color::muted()))
+                        .hover(|d| d.bg(color::accent()))
                         .child(icon("x", 12., color::foreground()))
                         .on_click(move |_, window, cx| {
                             cx.stop_propagation();

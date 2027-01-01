@@ -8,7 +8,6 @@ use crate::editor::core::Pos;
 use crate::editor::menus;
 use crate::editor::view::{CtxKind, Editor, Menu};
 use crate::model::{BlockId, BlockKind};
-use crate::theme;
 use gpui::*;
 
 pub(super) const MENU_W: f32 = crate::design::menu_w::MD;
@@ -68,19 +67,6 @@ pub(crate) fn kind_icon(k: &BlockKind) -> &'static str {
         BlockKind::Table(_) => "table",
         _ => "file-text",
     }
-}
-
-/// Handle icon tint, same per-family colours as the slash menu.
-pub(crate) fn kind_color(k: &BlockKind) -> Hsla {
-    theme::c(match k {
-        BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. } => menus::INDIGO,
-        BlockKind::Code { .. } => menus::GREEN,
-        BlockKind::Divider | BlockKind::Callout { .. } => menus::ORANGE,
-        BlockKind::Image { .. } => menus::YELLOW,
-        BlockKind::Table(_) => menus::TEAL,
-        BlockKind::Raw { .. } => menus::NEUTRAL,
-        _ => menus::BLUE,
-    })
 }
 
 pub(super) fn row(

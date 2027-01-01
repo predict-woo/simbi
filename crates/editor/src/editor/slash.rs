@@ -1,15 +1,15 @@
 //! The "/" menu: what it offers, how it is walked with the keyboard, and what each item puts in.
 
 use crate::design::menu::{LABEL_H, PAD, ROW_H};
-use crate::design::{MenuItem, MenuLabel, MenuSeparator, Pointer, Popover, TipExt, color, icon};
+use crate::design::{MenuItem, MenuLabel, MenuSeparator, Popover, TipExt, color, icon};
 use crate::editor::core::{Pos, Selection, TITLE};
 use crate::editor::menus;
 use crate::editor::menus::{SLASH_ITEMS, SlashKind};
 use crate::editor::overlays::{MENU_W, at, at_beside, row};
-use crate::editor::toolbar::{picker_height, picker_width, tool};
+use crate::editor::table::size_picker;
+use crate::editor::toolbar::tool;
 use crate::editor::view::{BlockSub, Editor, Menu, Slash, looks_like_url};
 use crate::model::{Block, BlockKind, ColorName, RichText, Table, TableCell};
-use crate::theme::Theme;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
@@ -553,7 +553,7 @@ impl Editor {
         // In the "/" menu → asks for it (`Slash::pick`); button opens its type menu in both.
         let picking = add_panel || self.slash.as_ref().is_some_and(|s| s.pick);
         let has_picker = |k: menus::SlashKind| picking && k == menus::SlashKind::Table;
-        let mut picker_at: Option<(menus::SlashKind, f32)> = None;
+        let mut picker_at: Option<f32> = None;
         let run = |kind: menus::SlashKind| {
             cx.listener(move |e: &mut Editor, _: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
@@ -611,12 +611,12 @@ impl Editor {
             }
             let sub = has_picker(kind);
             if sub && n == selected {
-                picker_at = Some((kind, content_h - PAD));
+                picker_at = Some(content_h - PAD);
             }
             content_h += ROW_H;
             list = list.child(
                 MenuItem::new(("slash", n))
-                    .leading(icon(it.icon, 16., crate::theme::c(it.color)))
+                    .leading(icon(it.icon, 16., color::muted_foreground()))
                     .label(it.label)
                     .submenu(sub)
                     .selected(n == selected)
@@ -656,12 +656,12 @@ impl Editor {
             .child(thumb);
         // The picker hangs 4pt off the menu's side (as submenus do), centred on its row: it goes
         // with the menu, wherever that landed, and is kept inside the window (`design::beside`).
-        let picker = picker_at.map(|(kind, row_top)| {
-            let (picker, ph) = (self.size_picker(kind, cx).into_any_element(), picker_height(kind));
+        let picker = picker_at.map(|row_top| {
+            let picker = self.size_picker(cx).into_any_element();
             let off = -f32::from(self.slash_scroll.offset().y);
             crate::design::beside_in(
                 SLASH_W + lane,
-                row_top - off + ROW_H / 2. - ph / 2.,
+                row_top - off + (ROW_H - size_picker::HEIGHT) / 2.,
                 4.,
                 div().relative().child(picker).child(crate::design::submenu_area()),
             )
@@ -679,92 +679,5 @@ impl Editor {
             at(self.rel(anchor_bottom), Anchor::TopLeft, el)
         });
         Some(())
-    }
-
-    /// The insert-size picker: 9×9 for Table, 1×5 for columns.
-    /// Hovering a cell picks rows × cols; leaving the grid resets to 0 × 0;
-    /// a click inserts unless the pick is within the default counts.
-    fn size_picker(&self, kind: menus::SlashKind, cx: &mut Context<Self>) -> Popover {
-        let table = kind == menus::SlashKind::Table;
-        let (title, rows, cols, def) =
-            if table { ("Insert a rich text table", 9, 9, (0, 0)) } else { ("Choose number of columns", 1, 5, (1, 1)) };
-        let (r, c) = self.size_pick;
-        let disabled = r <= def.0 && c <= def.1;
-        let cell_h = if rows == 1 { 80. } else { 24. };
-        let mut grid = div()
-            .id("size-grid")
-            .mx(px(12.))
-            .mb(px(12.))
-            .cursor_control()
-            .on_hover(cx.listener(|e, hovered: &bool, _, cx| {
-                if !*hovered && e.size_pick != (0, 0) {
-                    e.size_pick = (0, 0);
-                    cx.notify();
-                }
-            }))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |e, _, window, cx| {
-                let (r, c) = e.size_pick;
-                if r > def.0 || c > def.1 {
-                    e.run_slash_sized(kind, Some((r, c)), window, cx);
-                }
-            }));
-        for i in 0..rows {
-            let mut line = div().flex().h(px(cell_h)).when(i > 0, |d| d.mt(px(6.)));
-            for j in 0..cols {
-                let (ri, cj) = (i + 1, j + 1);
-                let (bg, border) = if ri <= def.0 && cj <= def.1 {
-                    (Theme::size_cell_disabled(), Theme::size_cell_disabled())
-                } else if !disabled && ri <= r && cj <= c {
-                    (Theme::size_cell_active(), Theme::size_cell_active())
-                } else {
-                    (Theme::size_cell(), Theme::size_cell_border())
-                };
-                line = line.child(
-                    div()
-                        .id(("size-cell", i * cols + j))
-                        .flex_1()
-                        .h(px(cell_h))
-                        .when(j + 1 < cols, |d| d.mr(px(6.)))
-                        .bg(bg)
-                        .border_2()
-                        .border_color(border)
-                        .when(ri <= def.0 && cj <= def.1, |d| d.cursor(CursorStyle::OperationNotAllowed))
-                        .on_mouse_move(cx.listener(move |e, _: &MouseMoveEvent, _, cx| {
-                            if e.size_pick != (ri, cj) {
-                                e.size_pick = (ri, cj);
-                                cx.notify();
-                            }
-                        })),
-                );
-            }
-            grid = grid.child(line);
-        }
-        let count = if table { format!("{c} x {r}") } else { c.to_string() };
-        Popover::new("size-picker")
-            .w(px(picker_width(cols)))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .my(px(12.))
-                    .px(px(12.))
-                    .h(px(20.))
-                    .flex()
-                    .justify_between()
-                    .text_size(px(12.))
-                    .line_height(px(20.))
-                    .text_color(color::muted_foreground())
-                    .child(title)
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(36.))
-                            .ml(px(8.))
-                            .text_color(color::foreground())
-                            .when(disabled, |d| d.opacity(0.))
-                            .child(count),
-                    ),
-            )
-            .child(grid)
     }
 }

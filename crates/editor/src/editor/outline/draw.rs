@@ -189,7 +189,7 @@ impl Editor {
                             f32::from(window.text_system().shape_line(e.text.clone(), px(size), &runs, None).width)
                         }
                     };
-                    let color = if on { Theme::text() } else { Theme::text_caption() };
+                    let color = if on { Theme::text() } else { Theme::quiet() };
                     let (id, ent, ent2, ent3) = (e.id, entity.clone(), entity.clone(), entity.clone());
                     let group = SharedString::from(format!("cat-row-{ix}"));
                     let row = div()
@@ -216,7 +216,7 @@ impl Editor {
                                                 icon(
                                                     if folded { "triangle-right" } else { "triangle-down" },
                                                     10.,
-                                                    Theme::icon(),
+                                                    Theme::quiet(),
                                                 )
                                                 .hover(|s| s.text_color(Theme::text())),
                                             ),

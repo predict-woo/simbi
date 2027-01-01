@@ -5,6 +5,7 @@ mod drag;
 mod draw;
 mod fill;
 mod rows;
+pub(crate) mod size_picker;
 mod sticky;
 mod toolbar;
 

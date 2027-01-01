@@ -103,7 +103,7 @@ impl R<'_> {
                 .rounded(px(6.))
                 .bg(Theme::bg_body())
                 .border_1()
-                .border_color(Theme::line_border())
+                .border_color(Theme::line())
                 .flex()
                 .items_center()
                 .justify_center()
@@ -115,7 +115,7 @@ impl R<'_> {
         let copy = shown.clone().map(|d| {
             button("diagram-copy", side + 32.)
                 .tip_above("Copy", None)
-                .child(icon("copy", 16., Theme::icon()))
+                .child(icon("copy", 16., Theme::quiet()))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |_, _, _, cx| {
@@ -137,7 +137,7 @@ impl R<'_> {
         let expand = shown.clone().map(|d| {
             button("diagram-expand", side)
                 .tip_above("View larger", None)
-                .child(icon("maximize", 16., Theme::icon()))
+                .child(icon("maximize", 16., Theme::quiet()))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |e, _, window, cx| {
@@ -158,7 +158,7 @@ impl R<'_> {
             div()
                 .id(("code-diagram", id.0))
                 .relative()
-                .when(below, |d| d.mt(px(-4.)).pt(px(12.)).border_t_1().border_color(Theme::line_divider()))
+                .when(below, |d| d.mt(px(-4.)).pt(px(12.)).border_t_1().border_color(Theme::line()))
                 .when(!below, |d| d.pt(px(top)))
                 .pb(px(12.))
                 .px(px(side))
@@ -175,7 +175,7 @@ impl R<'_> {
                         .font_family(theme::MONO_FONT)
                         .text_size(px(12.))
                         .line_height(px(18.))
-                        .text_color(Theme::text_caption())
+                        .text_color(Theme::quiet())
                         .child(n)
                 }))
                 .when(!below && !self.ed.read_only, |d| {
@@ -235,7 +235,7 @@ impl R<'_> {
             size: theme::CODE_SIZE,
             line_height: line,
             weight: FontWeight::NORMAL,
-            color: Theme::text_code(),
+            color: Theme::text(),
             mono: true,
             wrap,
             ..TextSpec::body()
@@ -288,14 +288,13 @@ impl R<'_> {
                 .rounded(px(4.))
                 .text_size(px(14.))
                 .line_height(px(22.))
-                .text_color(Theme::text_caption())
+                .text_color(Theme::quiet())
                 .cursor_control()
                 .hover(|s| s.bg(Theme::fill_hover_strong()))
-                .active(|s| s.bg(crate::theme::adapt(rgba(0x1f232933).into())))
+                .active(|s| s.bg(Theme::fill_pressed()))
         };
         // 1px divider centred in the 17px gap after a toolbar item.
-        let sep =
-            |right: f32| div().absolute().top(px(3.)).right(px(right)).w(px(1.)).h(px(16.)).bg(Theme::line_divider());
+        let sep = |right: f32| div().absolute().top(px(3.)).right(px(right)).w(px(1.)).h(px(16.)).bg(Theme::line());
         let lang_btn = if folded {
             // Folded: the language is a plain label.
             div()
@@ -305,7 +304,7 @@ impl R<'_> {
                 .flex()
                 .items_center()
                 .text_size(px(14.))
-                .text_color(Theme::text_caption())
+                .text_color(Theme::quiet())
                 .child(SharedString::from(lang.to_string()))
                 .child(sep(-8.))
                 .into_any_element()
@@ -315,7 +314,7 @@ impl R<'_> {
                 .gap(px(0.))
                 .text_color(Theme::text())
                 .child(div().px(px(4.)).child(SharedString::from(lang.to_string())))
-                .child(icon("caret-down", 14., Theme::icon()))
+                .child(icon("caret-down", 14., Theme::quiet()))
                 .child(sep(-8.))
                 .child({
                     let m = self.ed.lang_btns.clone();
@@ -377,7 +376,7 @@ impl R<'_> {
                     .items_center()
                     .justify_center()
                     .hover(|s| s.bg(Theme::fill_hover()))
-                    .child(icon(if folded { "code-fold-right" } else { "code-fold-down" }, 12., Theme::icon())),
+                    .child(icon(if folded { "code-fold-right" } else { "code-fold-down" }, 12., Theme::quiet())),
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -391,11 +390,11 @@ impl R<'_> {
                 }),
             );
         let border = if menu_on {
-            Theme::code_hover_ring()
+            Theme::block_ring()
         } else if selected {
-            Theme::primary_500()
+            Theme::primary()
         } else {
-            Theme::line_border()
+            Theme::line()
         };
         div()
             .relative()
@@ -403,11 +402,11 @@ impl R<'_> {
             .rounded(px(theme::CODE_RADIUS))
             .border_1()
             .border_color(border)
-            .when(!menu_on, |d| d.bg(Theme::bg_overlay()))
-            .when(menu_on, |d| d.child(outer_ring(Theme::code_hover_ring())))
+            .when(!menu_on, |d| d.bg(Theme::card()))
+            .when(menu_on, |d| d.child(outer_ring(Theme::block_ring())))
             // Pointer over the block: the 1px primary outline of the resizable box.
             // (A group can't group-hover itself; its own hover is the same thing.)
-            .when(!folded && !menu_on && !selected, |d| d.hover(|s| s.border_color(Theme::primary_500())))
+            .when(!folded && !menu_on && !selected, |d| d.hover(|s| s.border_color(Theme::primary())))
             .child(
                 div()
                     .absolute()
@@ -432,7 +431,7 @@ impl R<'_> {
                             .when(!folded, |d| {
                                 d.child(
                                     header_btn("code-wrap")
-                                        .child(icon("wrap-text", 16., Theme::icon()))
+                                        .child(icon("wrap-text", 16., Theme::quiet()))
                                         .child(if wrap { "Unwrap lines" } else { "Wrap lines" })
                                         .child(sep(-9.))
                                         .on_mouse_down(
@@ -456,7 +455,7 @@ impl R<'_> {
                                         .child(icon(
                                             if show_code { "view-preview" } else { "code" },
                                             16.,
-                                            Theme::icon(),
+                                            Theme::quiet(),
                                         ))
                                         .child(if show_code { "Show diagram" } else { "Hide diagram" })
                                         .child(sep(-9.))
@@ -471,7 +470,7 @@ impl R<'_> {
                             })
                             .child(
                                 header_btn("code-copy")
-                                    .child(icon("copy", 16., Theme::icon()))
+                                    .child(icon("copy", 16., Theme::quiet()))
                                     .child("Copy")
                                     .on_mouse_down(
                                         MouseButton::Left,
@@ -508,7 +507,7 @@ impl R<'_> {
                                     .font_family(theme::CODE_FONT)
                                     .text_size(px(14.))
                                     .line_height(px(line))
-                                    .text_color(Theme::text_caption())
+                                    .text_color(Theme::quiet())
                                     .children(
                                         rows_per_line
                                             .iter()

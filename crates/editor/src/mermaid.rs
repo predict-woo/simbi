@@ -163,10 +163,10 @@ const MONO: &str = "Menlo, \"PingFang SC\", monospace";
 
 pub(crate) fn style() -> Style {
     use crate::theme::Theme;
-    let page = Theme::code_bg();
+    let page = Theme::card();
     let x = |c: Hsla| hex(c, page);
     let accent = Theme::primary();
-    let caption = x(Theme::text_caption());
+    let caption = x(Theme::quiet());
     // Fills (pie slices, mindmap and timeline sections): the callout
     // borders, whose text Pele picks black or white for from the colour
     // itself. Gray's own
@@ -185,7 +185,7 @@ pub(crate) fn style() -> Style {
         hue("purple"),
         hue("red"),
         hue("yellow"),
-        Theme::text_caption().opacity(0.5),
+        Theme::quiet().opacity(0.5),
         mix(hue("blue"), hue("green")),
     ];
     // Everything else in those pastels nearly vanishes: lines (git
@@ -201,7 +201,7 @@ pub(crate) fn style() -> Style {
         strong("purple"),
         strong("red"),
         strong("yellow"),
-        Theme::text_caption(),
+        Theme::quiet(),
         mix(strong("blue"), strong("green")),
     ]
     .map(x);
@@ -213,7 +213,7 @@ pub(crate) fn style() -> Style {
             muted: caption.clone(),
             line: caption,
             surface: x(accent.opacity(0.08)),
-            surface_alt: x(Theme::bg_overlay()),
+            surface_alt: x(Theme::tint()),
             border: x(accent.opacity(0.5)),
             accent: x(accent),
             critical: x(Theme::danger()),

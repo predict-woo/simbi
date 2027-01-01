@@ -167,7 +167,7 @@ impl Editor {
                     .p(px(16.))
                     .text_size(px(13.))
                     .line_height(px(20.))
-                    .text_color(Theme::text_caption())
+                    .text_color(Theme::quiet())
                     .child(ui_text("No results. Try another search term.")),
             );
         }
@@ -181,7 +181,7 @@ impl Editor {
                 .filter(|&a| title.is_char_boundary(a) && title.is_char_boundary(a + q.len()))
             {
                 runs.push((0..at, Theme::text()));
-                runs.push((at..at + q.len(), Theme::primary_500()));
+                runs.push((at..at + q.len(), Theme::primary()));
                 runs.push((at + q.len()..title.len(), Theme::text()));
             } else {
                 runs.push((0..title.len(), Theme::text()));

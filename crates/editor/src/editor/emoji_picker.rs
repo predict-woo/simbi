@@ -281,7 +281,7 @@ impl Editor {
             let s = &secs[current];
             let next = secs.get(current + 1).map_or(f32::INFINITY, |n| n.top);
             let y = (next - off - TITLE_H).min(0.);
-            title_el(s.title, TITLE_H).absolute().top(px(y)).left_0().bg(theme::ta(255, 255, 255, 0.8))
+            title_el(s.title, TITLE_H).absolute().top(px(y)).left_0().bg(Theme::raised().opacity(0.8))
         });
         // the shared scrollbar (shadcn's ScrollArea), square-edged: the area sits inside the picker's padding
         let thumb = self.emoji_bar.render(&self.emoji_scroll);
@@ -419,7 +419,7 @@ fn title_el(t: &'static str, h: f32) -> Div {
         .text_size(px(12.))
         .line_height(px(20.))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(Theme::text_caption())
+        .text_color(Theme::quiet())
         .child(t)
 }
 

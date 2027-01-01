@@ -104,16 +104,16 @@ pub(super) fn error_el(
         .rounded(px(RADIUS))
         .border_1()
         .border_color(border)
-        .bg(Theme::bg_overlay())
+        .bg(Theme::card())
         .px(px(15.))
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
         .overflow_hidden()
-        .text_color(Theme::text_caption())
+        .text_color(Theme::quiet())
         .font_family(crate::theme::UI_FONT)
-        .when(w > 120. && h > 162., |d| d.child(icon("image-broken", 56., Theme::icon()).mb(px(8.))))
+        .when(w > 120. && h > 162., |d| d.child(icon("image-broken", 56., Theme::quiet()).mb(px(8.))))
         .children(body)
         .children(path)
         .into_any_element()
@@ -150,7 +150,7 @@ impl R<'_> {
         } else if hovered {
             crate::theme::ca(0, 0.16)
         } else {
-            Theme::line_border()
+            Theme::line()
         };
         // Whole images round their corners; a crop (or the crop tool) shows square ones.
         let radius = if cropping || g.crop != FULL { 0. } else { RADIUS };
@@ -220,9 +220,9 @@ impl R<'_> {
                             .rounded_full()
                             .bg(gpui::white())
                             .border_1()
-                            .border_color(if active { Theme::primary() } else { crate::theme::ca(0, 0.24) })
+                            .border_color(if active { Theme::primary() } else { crate::theme::rgbaf(0, 0, 0, 0.24) })
                             .shadow(vec![BoxShadow {
-                                color: Theme::shadow(),
+                                color: crate::theme::rgbaf(0, 0, 0, 0.1),
                                 offset: point(px(0.), px(1.)),
                                 blur_radius: px(2.),
                                 spread_radius: px(0.),
@@ -313,7 +313,7 @@ impl R<'_> {
                     .text_size(px(13.))
                     .line_height(px(20.))
                     .font_weight(FontWeight::LIGHT)
-                    .text_color(Theme::caption())
+                    .text_color(Theme::quiet())
                     .child(caption.clone().unwrap_or_default())
                     .into_any_element();
             }

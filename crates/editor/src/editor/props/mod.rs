@@ -8,7 +8,6 @@ mod menus;
 use crate::design::geo;
 use crate::editor::view::Editor;
 use crate::input::{TextField, TextFieldEvent};
-use crate::theme::Theme;
 use fdl_core::props;
 use fdl_core::props::{Kind, Value};
 use gpui::*;
@@ -97,7 +96,6 @@ impl Editor {
             let mut f = TextField::new(placeholder, cx);
             f.size = geo().text;
             f.line_height = row_h() - 8.;
-            f.color = Theme::text();
             if source {
                 f.multiline = true;
                 f.wrap = true;

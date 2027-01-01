@@ -146,7 +146,7 @@ fn caption_spec() -> TextSpec {
     spec.size = 13.;
     spec.line_height = 20.;
     spec.weight = FontWeight::LIGHT;
-    spec.color = Theme::caption();
+    spec.color = Theme::quiet();
     spec.wrap = true;
     spec.doc_font = false;
     spec.caption_math = true;
@@ -161,7 +161,6 @@ fn caption_label(id: BlockId, text: &str) -> RichTextElement {
         spec: caption_spec(),
         align: Align::Center,
         placeholder: None,
-        placeholder_color: None,
         placeholder_dx: 0.,
         selection: None,
         caret: None,
@@ -228,7 +227,7 @@ impl Editor {
                 let mut f = TextField::new(caption_placeholder(kind), cx);
                 // The caption: 13pt in the caption grey (its weight 300 needs
                 // a weight on TextField; the field draws regular).
-                f.color = Theme::caption();
+                f.color = Theme::quiet;
                 f.size = 13.;
                 f.line_height = if kind == CaptionKind::Code { 30. } else { 20. };
                 // Image descriptions and table captions are centred and wrap.
@@ -289,7 +288,7 @@ impl Editor {
                 .text_size(px(13.))
                 .line_height(px(20.))
                 .font_weight(FontWeight::LIGHT)
-                .text_color(Theme::caption())
+                .text_color(Theme::quiet())
                 .text_center()
                 .child(caption_placeholder(kind).to_string())
                 .into_any_element()
@@ -310,7 +309,7 @@ impl Editor {
                     .text_size(px(13.))
                     .line_height(px(20.))
                     .font_weight(FontWeight::LIGHT)
-                    .text_color(Theme::caption())
+                    .text_color(Theme::quiet())
                     .text_center()
                     .child(text.clone())
                     .into_any_element()

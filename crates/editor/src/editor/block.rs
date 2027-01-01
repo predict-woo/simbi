@@ -136,7 +136,6 @@ impl R<'_> {
             spec,
             align,
             placeholder,
-            placeholder_color: None,
             placeholder_dx: 0.,
             selection,
             secondary_ends: self.ed.multi_ends.iter().filter(|p| p.block == id).map(|p| p.offset).collect(),
@@ -250,7 +249,7 @@ impl R<'_> {
                 .h(px(16.))
                 .cursor_control()
                 .child(
-                    icon("triangle-down", 16., Theme::icon())
+                    icon("triangle-down", 16., Theme::quiet())
                         .group_hover("fold-handler", |s| s.text_color(Theme::text()))
                         .with_transformation(Transformation::rotate(radians(
                             if rtl { std::f32::consts::FRAC_PI_2 } else { -std::f32::consts::FRAC_PI_2 } * turn,
@@ -321,10 +320,10 @@ impl R<'_> {
             spec.color = c;
         }
         if let BlockKind::Todo { done: true } = b.kind {
-            spec.color = Theme::todo_done();
+            spec.color = Theme::quiet();
             spec.strike_all = true;
         }
-        footnote_def_style(b, &mut spec, Theme::text_caption());
+        footnote_def_style(b, &mut spec, Theme::quiet());
         spec.variables = self.ed.options.has_variables;
         spec.is_known_target = self.ed.options.is_known_target;
         spec
@@ -375,27 +374,19 @@ impl R<'_> {
                             .bottom_0()
                             .w(px(bar))
                             .rounded(px((bar / 2.).min(1.)))
-                            .bg(Theme::quote_bar()),
+                            .bg(Theme::line()),
                     )
                     .child(self.blocks(
                         &b.children,
-                        Env { color: Some(Theme::text_caption()), quote: true, width: env.width - indent, ..env },
+                        Env { color: Some(Theme::quiet()), quote: true, width: env.width - indent, ..env },
                         cx,
                     ))
                     .into_any_element()
             }
             BlockKind::Callout { emoji, bg, border, text_color, .. } => {
-                // No colour of its own: the base's light orange, or the theme's.
-                let bgc = bg
-                    .as_ref()
-                    .and_then(|c| theme::callout_bg(&c.0))
-                    .or_else(|| theme::callout_bg("light-orange"))
-                    .unwrap_or(theme::c(0xfff5eb));
-                let bc = border
-                    .as_ref()
-                    .and_then(|c| theme::callout_border(&c.0))
-                    .or_else(|| theme::callout_border("orange"))
-                    .unwrap_or(theme::c(0xfed4a4));
+                // No colour of its own: a quiet card.
+                let bgc = bg.as_ref().and_then(|c| theme::callout_bg(&c.0)).unwrap_or_else(Theme::card);
+                let bc = border.as_ref().and_then(|c| theme::callout_border(&c.0)).unwrap_or_else(Theme::line);
                 let tc = text_color.as_ref().and_then(|c| theme::text_color(&c.0)).or(env.color);
                 let id = b.id;
                 let rtl = block_rtl(b);
@@ -413,14 +404,14 @@ impl R<'_> {
                     .rounded(px(theme::CALLOUT_RADIUS))
                     .border_1()
                     .border_color(if menu_on {
-                        Theme::code_hover_ring()
+                        Theme::block_ring()
                     } else if selected {
-                        Theme::primary_500()
+                        Theme::primary()
                     } else {
                         bc
                     })
                     .when(!menu_on && !selected, |d| d.bg(bgc))
-                    .when(menu_on, |d| d.child(outer_ring(Theme::code_hover_ring())))
+                    .when(menu_on, |d| d.child(outer_ring(Theme::block_ring())))
                     .child(
                         div()
                             .id(("callout-emoji", id.0))
@@ -461,7 +452,7 @@ impl R<'_> {
                     ))
                     .into_any_element()
             }
-            BlockKind::Divider => divider(25., Theme::line_divider()),
+            BlockKind::Divider => divider(25., Theme::line()),
             BlockKind::Image { .. } => self.image(b, env, cx),
             BlockKind::Table(t) if self.ghost => self.ghost_table(b, t, env.width, cx),
             BlockKind::Table(t) => self.table(b, t, env.root, env.width, cx),
@@ -469,10 +460,10 @@ impl R<'_> {
                 .px(px(12.))
                 .py(px(8.))
                 .rounded(px(8.))
-                .bg(Theme::bg_overlay())
+                .bg(Theme::card())
                 .text_size(px(14.))
                 .line_height(px(22.))
-                .text_color(Theme::text_caption())
+                .text_color(Theme::quiet())
                 .child(kept_as_is(kind))
                 .into_any_element(),
         };
@@ -530,7 +521,7 @@ impl R<'_> {
                         .size_full()
                         .rounded(px(4.))
                         .border_2()
-                        .border_color(Theme::primary_500()),
+                        .border_color(Theme::primary()),
                 )
             })
             // A table draws its own selection (tinted bars and cells).
@@ -556,10 +547,8 @@ impl R<'_> {
             b.align
         };
         let mut el = self.text_el(b.id, &b.text, spec, align, placeholder);
-        // A doc whose only block is empty shows the "first-line placeholder"
-        // instead: #8f959e (measured) and 2px in from the content edge.
+        // A doc whose only block is empty shows its hint 2px in from the content edge.
         if matches!(b.kind, BlockKind::Text) && self.only_empty_block(b) {
-            el.placeholder_color = Some(Theme::text_placeholder());
             el.placeholder_dx = 2.;
         }
         let BlockKind::Heading { .. } = b.kind else {
@@ -607,7 +596,7 @@ impl R<'_> {
             // Drawn rather than typeset so the dot size (5.5) and its centring
             // on the line don't depend on how the font's bullet glyph renders.
             BlockKind::Bullet => {
-                let c = Theme::list_marker();
+                let c = Theme::quiet();
                 let dot = div().size(px(5.5)).flex_none();
                 let dot = match env.depth % 3 {
                     0 => dot.rounded_full().bg(c),
@@ -642,13 +631,13 @@ impl R<'_> {
                 .whitespace_nowrap()
                 .font_family(crate::theme::NUMERAL_FONT)
                 .text_size(px(spec.size))
-                .text_color(Theme::list_marker())
+                .text_color(Theme::quiet())
                 .child(core::ordered_marker(core::ordered_number(siblings, idx), env.depth))
                 .into_any_element(),
             _ => {
                 let done = matches!(b.kind, BlockKind::Todo { done: true });
                 let box_size = theme::TASK_SIZE;
-                let check = Theme::primary_500();
+                let check = Theme::primary();
                 div()
                     .id(("todo", id.0))
                     .size(px(box_size))
@@ -656,9 +645,9 @@ impl R<'_> {
                     .when(rtl, |d| d.ml(px(8.)))
                     .rounded(px(theme::TASK_RADIUS))
                     .border_1()
-                    .border_color(Theme::task_border())
+                    .border_color(Theme::quiet())
                     .hover(|s| s.border_color(Theme::primary()))
-                    .bg(crate::theme::raised(Theme::bg_body()))
+                    .bg(Theme::raised())
                     .flex()
                     .items_center()
                     .justify_center()

@@ -7,7 +7,7 @@ use gpui_kit::assets::AllAssets;
 use gpui_kit::component::{ActiveTheme as _, Theme};
 use gpui_kit::{App, AssetSource, Entity, Result, SharedString};
 use simbi_core::{Settings, WritingSettings, cache_folder};
-use simbi_editor::Preferences;
+use simbi_editor::{Look, Preferences};
 
 use crate::settings::SettingsStore;
 
@@ -38,7 +38,22 @@ pub fn init(cx: &mut App) {
 
 fn follow_theme(cx: &mut App) {
     let theme = cx.theme();
-    simbi_editor::set_look(theme.is_dark(), theme.background);
+    simbi_editor::set_look(Look {
+        is_dark: theme.is_dark(),
+        paper: theme.background,
+        raised: theme.popover,
+        ink: theme.foreground,
+        quiet_ink: theme.muted_foreground,
+        line: theme.border,
+        tint: theme.muted,
+        strong_tint: theme.secondary_active,
+        accent: theme.primary,
+        accent_hover: theme.primary_hover,
+        on_accent: theme.primary_foreground,
+        selection: theme.selection,
+        danger: theme.danger,
+        advice: theme.success,
+    });
 }
 
 /// From now on the editors do what the settings say.

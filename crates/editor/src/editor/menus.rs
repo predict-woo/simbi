@@ -26,8 +26,6 @@ pub(crate) struct SlashItem {
     pub(crate) kind: SlashKind,
     pub(crate) label: &'static str,
     pub(crate) icon: &'static str,
-    /// Slash-menu icons are tinted per block family.
-    pub(crate) color: u32,
     pub(crate) group: usize,
     pub(crate) keywords: &'static [&'static str],
 }
@@ -40,21 +38,12 @@ pub(crate) struct SlashGroup {
 pub(crate) const GRID_COLS: usize = 6;
 pub(crate) const GROUPS: [SlashGroup; 2] = [SlashGroup { title: "Basic" }, SlashGroup { title: "Common" }];
 
-pub(crate) const BLUE: u32 = 0x336df4;
-pub(crate) const INDIGO: u32 = 0x5b65f5;
-pub(crate) const GREEN: u32 = 0x35bd4b;
-pub(crate) const ORANGE: u32 = 0xff811a;
-pub(crate) const YELLOW: u32 = 0xffc60a;
-pub(crate) const TEAL: u32 = 0x2dbeab;
-pub(crate) const NEUTRAL: u32 = 0x2b2f36;
-
 pub(crate) const SLASH_ITEMS: &[SlashItem] = &[
-    SlashItem { kind: SlashKind::Text, label: "Text", icon: "type", color: BLUE, group: 0, keywords: &[] },
+    SlashItem { kind: SlashKind::Text, label: "Text", icon: "type", group: 0, keywords: &[] },
     SlashItem {
         kind: SlashKind::Heading(1),
         label: "Heading 1",
         icon: "heading-1",
-        color: BLUE,
         group: 0,
         keywords: &["heading1", "header1", "h1"],
     },
@@ -62,7 +51,6 @@ pub(crate) const SLASH_ITEMS: &[SlashItem] = &[
         kind: SlashKind::Heading(2),
         label: "Heading 2",
         icon: "heading-2",
-        color: BLUE,
         group: 0,
         keywords: &["heading2", "header2", "h2"],
     },
@@ -70,7 +58,6 @@ pub(crate) const SLASH_ITEMS: &[SlashItem] = &[
         kind: SlashKind::Heading(3),
         label: "Heading 3",
         icon: "heading-3",
-        color: BLUE,
         group: 0,
         keywords: &["heading3", "header3", "h3"],
     },
@@ -78,7 +65,6 @@ pub(crate) const SLASH_ITEMS: &[SlashItem] = &[
         kind: SlashKind::Heading(4),
         label: "Heading 4",
         icon: "heading-4",
-        color: BLUE,
         group: 0,
         keywords: &["heading4", "header4", "h4"],
     },
@@ -86,7 +72,6 @@ pub(crate) const SLASH_ITEMS: &[SlashItem] = &[
         kind: SlashKind::Heading(5),
         label: "Heading 5",
         icon: "heading-5",
-        color: BLUE,
         group: 0,
         keywords: &["heading5", "header5", "h5"],
     },
@@ -94,7 +79,6 @@ pub(crate) const SLASH_ITEMS: &[SlashItem] = &[
         kind: SlashKind::Ordered,
         label: "Numbered list",
         icon: "list-ordered",
-        color: INDIGO,
         group: 0,
         keywords: &["numbered", "ordered", "list"],
     },
@@ -102,68 +86,30 @@ pub(crate) const SLASH_ITEMS: &[SlashItem] = &[
         kind: SlashKind::Bullet,
         label: "Bulleted list",
         icon: "list",
-        color: INDIGO,
         group: 0,
         keywords: &["bullet", "unordered", "list"],
     },
-    SlashItem { kind: SlashKind::Todo, label: "Task", icon: "todo", color: INDIGO, group: 0, keywords: &["todo"] },
-    SlashItem {
-        kind: SlashKind::Code,
-        label: "Code block",
-        icon: "braces",
-        color: GREEN,
-        group: 0,
-        keywords: &["code"],
-    },
-    SlashItem { kind: SlashKind::Quote, label: "Quote", icon: "quote", color: BLUE, group: 0, keywords: &["cite"] },
-    SlashItem {
-        kind: SlashKind::Callout,
-        label: "Callout",
-        icon: "callout",
-        color: ORANGE,
-        group: 0,
-        keywords: &["highlight"],
-    },
-    SlashItem {
-        kind: SlashKind::Divider,
-        label: "Divider",
-        icon: "divider",
-        color: ORANGE,
-        group: 0,
-        keywords: &["line"],
-    },
-    SlashItem {
-        kind: SlashKind::Link,
-        label: "Link",
-        icon: "link",
-        color: BLUE,
-        group: 0,
-        keywords: &["url", "hyperlink"],
-    },
+    SlashItem { kind: SlashKind::Todo, label: "Task", icon: "todo", group: 0, keywords: &["todo"] },
+    SlashItem { kind: SlashKind::Code, label: "Code block", icon: "braces", group: 0, keywords: &["code"] },
+    SlashItem { kind: SlashKind::Quote, label: "Quote", icon: "quote", group: 0, keywords: &["cite"] },
+    SlashItem { kind: SlashKind::Callout, label: "Callout", icon: "callout", group: 0, keywords: &["highlight"] },
+    SlashItem { kind: SlashKind::Divider, label: "Divider", icon: "divider", group: 0, keywords: &["line"] },
+    SlashItem { kind: SlashKind::Link, label: "Link", icon: "link", group: 0, keywords: &["url", "hyperlink"] },
     SlashItem {
         kind: SlashKind::Timestamp,
         label: "Timestamp",
         icon: "clock",
-        color: BLUE,
         group: 1,
         keywords: &["time", "moment", "now", "recording"],
     },
-    SlashItem { kind: SlashKind::Todo, label: "Task", icon: "todo", color: INDIGO, group: 1, keywords: &["todo"] },
-    SlashItem { kind: SlashKind::Image, label: "Image", icon: "image", color: YELLOW, group: 1, keywords: &[] },
-    SlashItem { kind: SlashKind::Table, label: "Table", icon: "table", color: TEAL, group: 1, keywords: &[] },
-    SlashItem {
-        kind: SlashKind::Callout,
-        label: "Callout",
-        icon: "callout",
-        color: ORANGE,
-        group: 1,
-        keywords: &["highlight"],
-    },
+    SlashItem { kind: SlashKind::Todo, label: "Task", icon: "todo", group: 1, keywords: &["todo"] },
+    SlashItem { kind: SlashKind::Image, label: "Image", icon: "image", group: 1, keywords: &[] },
+    SlashItem { kind: SlashKind::Table, label: "Table", icon: "table", group: 1, keywords: &[] },
+    SlashItem { kind: SlashKind::Callout, label: "Callout", icon: "callout", group: 1, keywords: &["highlight"] },
     SlashItem {
         kind: SlashKind::Formula,
         label: "Equation",
         icon: "sigma",
-        color: NEUTRAL,
         group: 1,
         keywords: &["latex", "formula", "math"],
     },

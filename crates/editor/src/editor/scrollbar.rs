@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::time::Duration;
 use std::time::Instant;
 
-// The shared look (`design::scroll`, shadcn's ScrollArea): a 7pt `border` thumb 1pt in, shown while
+// The shared look (`design::scroll`, shadcn's ScrollArea): a 7pt quiet thumb 1pt in, shown while
 // the pointer is on the bar, while the page scrolls and while held, fading out after.
 use crate::design::scroll::{HELD, HOVER, PAD as INSET, THUMB as W, WINDOW_R, ends_for, thumb_tone};
 const MIN_H: f32 = 32.;

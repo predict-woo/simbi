@@ -105,7 +105,7 @@ pub(super) fn eq_geom(ix: usize, src: &str, place: &EqPlace, eqno: u32, window: 
         // padding 3px 8px; the error text has margin-left 4 after the icon.
         let error = parsed.is_some();
         let (label, tc) =
-            if error { ("Invalid equation", Theme::text()) } else { ("Add LaTeX equation", Theme::text_caption()) };
+            if error { ("Invalid equation", Theme::text()) } else { ("Add LaTeX equation", Theme::quiet()) };
         let font = Font {
             family: theme::UI_FONT.into(),
             features: FontFeatures::default(),

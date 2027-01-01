@@ -1,55 +1,18 @@
-//! The dark look, worked out from the light one.
+//! The colours that belong to what is written (coloured text, callouts, code) in the dark look.
 //!
-//! Every colour is designed for the light look. In the dark `adapt` mirrors its lightness: the white
-//! page turns dark gray, near-black text near-white, tints dark tints, while vivid colours (the
-//! accent, coloured text) keep their hue and stay readable. Text highlights have dark colours of
-//! their own (`dark_mark`).
+//! They are designed for the light look. In the dark `adapt` mirrors their lightness: pale tints turn
+//! into dark tints, while vivid colours keep their hue and stay readable. Text highlights have dark
+//! colours of their own (`dark_mark`).
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{PoisonError, RwLock};
 
 use gpui::{Hsla, Rgba};
 
-static DARK: AtomicBool = AtomicBool::new(false);
-static GENERATION: AtomicU64 = AtomicU64::new(0);
-/// What the page lies on, if the app around says so.
-static PAPER: RwLock<Option<Hsla>> = RwLock::new(None);
+use super::look::{dark, look};
 
 thread_local! {
-    /// The look a `with_dark` block draws in, whatever the window shows.
-    static SCHEME: Cell<Option<bool>> = const { Cell::new(None) };
     static ADAPTED: RefCell<HashMap<[u32; 4], Hsla>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn dark() -> bool {
-    SCHEME.with(Cell::get).unwrap_or_else(|| DARK.load(Ordering::Relaxed))
-}
-
-pub(crate) fn set_look(is_dark: bool, paper: Hsla) {
-    let old_paper = PAPER.write().unwrap_or_else(PoisonError::into_inner).replace(paper);
-    if DARK.swap(is_dark, Ordering::Relaxed) != is_dark || old_paper != Some(paper) {
-        GENERATION.fetch_add(1, Ordering::Relaxed);
-    }
-}
-
-pub(super) fn paper() -> Option<Hsla> {
-    *PAPER.read().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Draws in one look whatever the window shows, for tests that compare the two.
-#[cfg(test)]
-pub(crate) fn with_dark<R>(on: bool, draw: impl FnOnce() -> R) -> R {
-    let before = SCHEME.with(|s| s.replace(Some(on)));
-    let drawn = draw();
-    SCHEME.with(|s| s.set(before));
-    drawn
-}
-
-/// Changes with the look, so that what was drawn in the old one is drawn again.
-pub(crate) fn generation() -> u64 {
-    GENERATION.load(Ordering::Relaxed)
 }
 
 /// The colour to draw for light-look colour `c`: itself, or in dark mode its dark counterpart.
@@ -61,8 +24,8 @@ pub(crate) fn adapt(c: Hsla) -> Hsla {
     ADAPTED.with(|known| *known.borrow_mut().entry(key).or_insert_with(|| to_dark(c)))
 }
 
-/// Lightness mirrored in OKLab: white → L 0.23 (the page, #1c1c1c), the
-/// text (L 0.25) → L 0.91, black → white. Chroma and hue are kept; vivid
+/// Lightness mirrored in OKLab: white → L 0.23 (about the page), near-black
+/// (L 0.25) → L 0.91, black → white. Chroma and hue are kept; vivid
 /// colours (chroma ≥ 0.14) keep their own lightness within 0.62–0.86, pale
 /// ones follow the mirror, with a smooth blend between.
 fn to_dark(c: Hsla) -> Hsla {
@@ -92,7 +55,7 @@ pub(crate) fn lift(c: Hsla, min: f32) -> Hsla {
     if !dark() {
         return c;
     }
-    let pc = Rgba::from(adapt(gpui::white()));
+    let pc = Rgba::from(look().paper);
     let page = luminance(pc.into());
     // a translucent colour (Obsidian's faint greys) reads as what it makes over the page
     let Rgba { r, g, b, a } = Rgba::from(c);
@@ -148,7 +111,7 @@ type Tint = (u8, u8, u8, f32);
 
 /// Feishu's dark text highlights: `--ccmtoken-doc-highlightcolor-{hue}-{soft,solid}` under
 /// `html[data-theme="dark"]`, one vivid colour per hue
-/// at the light row's and the strong row's opacity, laid over the page (#1a1a1a there, #1c1c1c here),
+/// at the light row's and the strong row's opacity, laid over the page,
 /// with the page's ink kept on top. (hue, light row, strong row), each (r, g, b, opacity). Grey has a
 /// fainter third step, `neutral-light`, which the Feishu look's light grey uses (`dark_mark("gray-faint")`).
 const DARK_MARKS: [(&str, Tint, Tint); 8] = [
@@ -166,7 +129,7 @@ const DARK_MARKS: [(&str, Tint, Tint); 8] = [
 pub(crate) fn dark_mark(hue: &str, strong: bool) -> Option<Hsla> {
     let &(_, l, s) = DARK_MARKS.iter().find(|m| m.0 == hue)?;
     let (r, g, b, a) = if strong { s } else { l };
-    let Rgba { r: pr, g: pg, b: pb, .. } = Rgba::from(adapt(gpui::white()));
+    let Rgba { r: pr, g: pg, b: pb, .. } = Rgba::from(look().paper);
     let m = |v: u8, p: f32| p + (v as f32 / 255. - p) * a;
     Some(Rgba { r: m(r, pr), g: m(g, pg), b: m(b, pb), a: 1. }.into())
 }

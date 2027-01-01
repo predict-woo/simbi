@@ -25,7 +25,6 @@ pub(crate) struct RichTextElement {
     pub(crate) spec: TextSpec,
     pub(crate) align: Align,
     pub(crate) placeholder: Option<SharedString>,
-    pub(crate) placeholder_color: Option<Hsla>,
     /// Horizontal nudge for the placeholder glyphs only (caret stays put).
     pub(crate) placeholder_dx: f32,
     pub(crate) selection: Option<Range<usize>>,
@@ -118,7 +117,7 @@ impl Element for RichTextElement {
             match &self.placeholder {
                 Some(ph) => {
                     let mut spec = self.spec.clone();
-                    spec.color = self.placeholder_color.unwrap_or(Theme::block_placeholder());
+                    spec.color = Theme::placeholder();
                     let rt = RichText::plain(ph.to_string());
                     let runs = build_runs(&rt, &spec, None, None);
                     (ph.clone(), runs)
@@ -426,14 +425,7 @@ impl Element for RichTextElement {
                         point(r.left() - px(pad), r.top() + inset),
                         point(r.right() + px(pad), r.bottom() - inset),
                     );
-                    window.paint_quad(quad(
-                        r,
-                        px(radius),
-                        Theme::bg_overlay(),
-                        px(1.),
-                        Theme::line_border(),
-                        BorderStyle::Solid,
-                    ));
+                    window.paint_quad(quad(r, px(radius), Theme::tint(), px(1.), Theme::line(), BorderStyle::Solid));
                 }
             }
         }
@@ -584,11 +576,11 @@ impl Element for RichTextElement {
             let bg = if selected {
                 Some(Theme::block_selected())
             } else if pressed {
-                Some(if ph { theme::c(0xc9cacb) } else { Theme::fill_pressed() })
+                Some(Theme::fill_pressed())
             } else if hovered {
-                Some(if ph { theme::c(0xdedfe0) } else { Theme::fill_hover_strong() })
+                Some(Theme::fill_hover_strong())
             } else if ph {
-                Some(theme::c(0xf7f7f7))
+                Some(Theme::tint())
             } else {
                 None
             };

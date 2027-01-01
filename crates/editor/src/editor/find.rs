@@ -253,17 +253,6 @@ impl Editor {
 
     pub(super) fn find_box(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let f = self.find.as_ref()?;
-        // Both fields outlive the popover and can belong to a previously hidden tab.
-        let ink = crate::theme::Theme::text();
-        let hint = crate::theme::Theme::text_placeholder();
-        for field in [&self.find_field, &self.replace_field] {
-            if field.read(cx).color != ink || field.read(cx).placeholder_color != hint {
-                field.update(cx, |input, _| {
-                    input.color = ink;
-                    input.placeholder_color = hint;
-                });
-            }
-        }
         let n = f.matches.len();
         let more = if f.capped { "+" } else { "" };
         let counter = match f.current {
@@ -283,7 +272,7 @@ impl Editor {
                 .items_center()
                 .cursor_control()
                 .text_size(px(15.))
-                .text_color(if active { crate::design::color::foreground() } else { Theme::text_caption() })
+                .text_color(if active { crate::design::color::foreground() } else { Theme::quiet() })
                 .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
                 .when(!active, |d| d.hover(|s| s.text_color(Theme::text())))
                 .child(label)
@@ -318,7 +307,7 @@ impl Editor {
                     .gap(px(8.))
                     .child(field.clone())
                     .children(suffix.map(|s| {
-                        let color = if invalid { Theme::danger() } else { Theme::text_caption() };
+                        let color = if invalid { Theme::danger() } else { Theme::quiet() };
                         div().flex_none().text_size(px(12.)).line_height(px(20.)).text_color(color).child(s)
                     }))
                     .children(toggle)
@@ -410,7 +399,7 @@ impl Editor {
                     .flex()
                     .gap(px(24.))
                     .border_b_1()
-                    .border_color(Theme::line_divider())
+                    .border_color(Theme::line())
                     .child(tab("find-tab", "Find", !replace, false))
                     .child(tab("replace-tab", "Replace", replace, true))
                     .child(

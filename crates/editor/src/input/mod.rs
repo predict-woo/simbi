@@ -96,8 +96,8 @@ pub(crate) struct TextField {
     id: BlockId,
     pub(crate) size: f32,
     pub(crate) line_height: f32,
-    pub(crate) placeholder_color: Hsla,
-    pub(crate) color: Hsla,
+    /// Asked for at each drawing: a field outlives a change of the look.
+    pub(crate) color: fn() -> Hsla,
     pub(crate) align: Align,
     /// Wrap long text onto more lines instead of scrolling it.
     pub(crate) wrap: bool,
@@ -148,8 +148,7 @@ impl TextField {
             // macOS's control text: 13pt.
             size: 13.,
             line_height: 20.,
-            placeholder_color: Theme::text_placeholder(),
-            color: Theme::text(),
+            color: Theme::text,
             align: Align::Left,
             wrap: false,
             multiline: false,
@@ -331,7 +330,7 @@ impl Render for TextField {
         spec.doc_font = false;
         spec.size = self.size;
         spec.line_height = self.line_height;
-        spec.color = self.color;
+        spec.color = (self.color)();
         spec.wrap = self.wrap;
         spec.mono = self.mono;
         spec.font = self.font;
@@ -341,7 +340,6 @@ impl Render for TextField {
             spec,
             align: self.align,
             placeholder: Some(self.placeholder.clone()),
-            placeholder_color: Some(self.placeholder_color),
             placeholder_dx: 0.,
             selection: (focused && !self.sel.is_empty()).then(|| self.sel.clone()),
             caret: Some(self.cursor()),
@@ -415,7 +413,7 @@ impl Render for TextField {
             .on_mouse_move(cx.listener(Self::on_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_up))
-            .text_color(self.color)
+            .text_color((self.color)())
             .child(el)
             .child(
                 canvas(

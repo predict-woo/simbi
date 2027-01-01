@@ -134,7 +134,7 @@ pub(super) fn fill_knob(table: BlockId, filled: Option<Filled>, cx: &mut Context
                     .shadow(crate::design::shadow::popover())
                     .cursor_pointer()
                     .hover(|s| s.bg(Theme::fill_hover()))
-                    .child(crate::design::icon("copy", 13., Theme::icon()))
+                    .child(crate::design::icon("copy", 13., Theme::quiet()))
                     .tip("Fill options", None)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|e, _, _, cx| {

@@ -1,12 +1,12 @@
 //! shadcn's ScrollArea scrollbar (Radix `type="hover"`), for any `overflow_y_scroll` box that tracks a
-//! `ScrollHandle`: a trackless `border`-coloured thumb, 7 wide (the bar's `w-2.5` less its `p-px` and
+//! `ScrollHandle`: a trackless, quiet thumb, 7 wide (the bar's `w-2.5` less its `p-px` and
 //! clear `border-l`), 1 in from every edge; it shows while the pointer is over the box, while it
 //! scrolls and while it is dragged, and fades out `HIDE` after (Radix's `scrollHideDelay`). The fade
 //! is ours: shadcn switches it. Two rules shadcn's overlay doesn't keep: the thumb never lies over anything that takes the pointer, so a box that overflows makes
 //! room for it on the right (`ScrollBar::room`, `room`), whether it shows or not; and inside a rounded
 //! surface it runs only along the straight part of the edge, the corner and `PAD` clear of either
 //! end (`ends_for`). The pages' own scrollbar (the editor's virtualized list) takes the same look from
-//! `THUMB`, `PAD`, `thumb_color` and `Fade`.
+//! `THUMB`, `PAD`, `thumb_tone` and `Fade`.
 //!
 //! GPUI Kit's scrollbar (`gpui_base::Scrollbar`) paints a `ScrollBar`'s thumb and drags it; everything above is still ours, handed to it each frame
 //! (`KitBar`): the tone as its colour, the lane as its viewport (`KitHandle`).
@@ -103,36 +103,15 @@ pub(crate) fn unsettled(f: impl FnOnce()) -> bool {
     UNSETTLED.with(|u| u.replace(prev))
 }
 
-/// The thumb under the pointer: half way from `border` to `ring`.
+/// The thumb under the pointer, and held for a drag: that until the button goes up, wherever the pointer
+/// is.
 pub(crate) const HOVER: f32 = 0.5;
-/// The thumb held for a drag: `ring`, kept until the button goes up wherever the pointer is.
 pub(crate) const HELD: f32 = 1.;
 
 /// The thumb's colour at `tone` (0 rest, `HOVER`, `HELD`) and `alpha`: hover and a drag darken it, as a
-/// browser's thumb does (the user's call; shadcn's stays `bg-border`): `border` at rest toward `ring`
-/// in the light, the foreground from 10% to 35% in the dark.
+/// browser's thumb does.
 pub(crate) fn thumb_tone(tone: f32, alpha: f32) -> Hsla {
-    // dark: `border` is white at 10%, and mixing toward an opaque `ring` reaches it half way once laid on
-    // the surface, so the steps are the foreground at 10% (border), 22% and 35% instead
-    if super::dark() {
-        return super::alpha(color::foreground(), (0.10 + 0.25 * tone.clamp(0., 1.)) * alpha);
-    }
-    let (a, b): (Rgba, Rgba) = (color::border().into(), color::ring().into());
-    let t = tone.clamp(0., 1.);
-    let c: Hsla =
-        Rgba { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: a.a + (b.a - a.a) * t }
-            .into();
-    super::alpha(c, alpha)
-}
-
-/// `thumb_tone` for a thumb over a picture (the first-run pages' film) rather than a surface: opaque,
-/// as the tone looks laid on the page (`color::background`), so a dark thumb is as plain on a bright
-/// frame as on the dark page (white at 10% on the film all but vanished).
-pub(crate) fn solid_tone(tone: f32, alpha: f32) -> Hsla {
-    let c: Rgba = thumb_tone(tone, 1.).into();
-    let g: Rgba = color::background().into();
-    let mix = |a: f32, b: f32| a * c.a + b * (1. - c.a);
-    super::alpha(Rgba { r: mix(c.r, g.r), g: mix(c.g, g.g), b: mix(c.b, g.b), a: 1. }.into(), alpha)
+    super::alpha(color::muted_foreground(), (0.4 + 0.4 * tone.clamp(0., 1.)) * alpha)
 }
 
 /// Draws the window again after `wait` (a paint can't ask for the next one: `refresh` is ignored
@@ -255,8 +234,6 @@ pub(crate) struct ScrollBar {
     wide: Cell<bool>,
     /// The popover whose box this is, to remember `wide` by when it closes (`ROOMY`).
     memo: std::cell::RefCell<Option<ElementId>>,
-    /// Over a picture, not a surface: the thumb is opaque (`solid_tone`).
-    solid: Cell<bool>,
     /// When the box was first seen to overflow.
     shown: Cell<Option<Instant>>,
     /// GPUI Kit's lane for the thumb (`KitBar`), and whether Kit holds the thumb for a drag.
@@ -370,7 +347,7 @@ impl gpui_base::ScrollbarHandle for KitHandle {
 }
 
 /// A `ScrollBar` drawn: GPUI Kit's scrollbar paints the thumb and drags it; ours decides when it
-/// shows and in what tone (`Fade`, `Tone`, `solid_tone`), where it runs (`ends_for`), the room it
+/// shows and in what tone (`Fade`, `Tone`), where it runs (`ends_for`), the room it
 /// takes, and a press on the track, which jumps there and then follows the pointer (Kit's only jumps).
 #[derive(IntoElement)]
 struct KitBar {
@@ -405,7 +382,7 @@ impl RenderOnce for KitBar {
             window,
             cx,
         );
-        let ink = if sb.solid.get() { solid_tone(tone, a) } else { thumb_tone(tone, a) };
+        let ink = thumb_tone(tone, a);
         let kit = wide.then(|| {
             let h = KitHandle { list: list.clone(), lane: lane.clone(), held: sb.held.clone() };
             let thumb = move |t: gpui_base::ScrollbarThumbStyle| {

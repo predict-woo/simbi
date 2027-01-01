@@ -67,18 +67,6 @@ pub(super) fn toolbar_items(room: f32) -> (Vec<(Tool, f32)>, Vec<Tool>) {
     }
 }
 
-/// Size picker: 24px cells 6 apart in 12px insets, inside a 1px box with 12px
-/// margins, capped at `max-width: 312px` (cells then shrink).
-pub(super) fn picker_width(cols: usize) -> f32 {
-    (12. + cols as f32 * 24. + (cols - 1) as f32 * 6. + 12.).min(312.)
-}
-
-/// Header 12 + 20 + 12, the grid (no box round it), 12 below.
-pub(super) fn picker_height(kind: menus::SlashKind) -> f32 {
-    let rows = if kind == menus::SlashKind::Table { 9. * 24. + 8. * 6. } else { 80. };
-    44. + rows + 12.
-}
-
 /// A 24pt tool with an 18pt editor glyph: the menus' icon grids (the
 /// toolbars use design::toolbar). The glyph is `foreground` (shadcn's
 /// ghost and Toggle glyphs take the text's colour); on shows only in the

@@ -36,11 +36,12 @@ pub use layout::Layout;
 pub use options::{CurrentMoment, LinkTargets, PageOptions};
 pub use page::{MarkdownPage, PageEvent};
 pub use prefs::{Preferences, set_preferences};
+pub use theme::Look;
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use gpui::{App, Hsla, Pixels, px};
+use gpui::{App, Pixels, px};
 
 /// Where the editor keeps what it can get again: pictures from the web, the emoji used last.
 static CACHE: OnceLock<PathBuf> = OnceLock::new();
@@ -61,10 +62,9 @@ pub fn init(cache: PathBuf, cx: &mut App) {
     crate::editor::picture::viewer::bind_keys(cx);
 }
 
-/// Draws every page in the light or the dark look from the next frame on, on `paper`, the color of
-/// what is around it.
-pub fn set_look(is_dark: bool, paper: Hsla) {
-    theme::set_look(is_dark, paper);
+/// Draws every page in this look from the next frame on.
+pub fn set_look(look: Look) {
+    theme::set_look(look);
 }
 
 /// The widest the text of a page gets.

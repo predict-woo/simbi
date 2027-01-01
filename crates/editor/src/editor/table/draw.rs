@@ -50,7 +50,7 @@ pub(super) fn grip(cols: bool, on: bool, group: SharedString, id: (&'static str,
             .flex()
             .gap(px(2.))
             .when(!cols, |d| d.flex_col())
-            .children((0..n).map(|_| div().size(px(2.)).rounded_full().bg(Theme::text_placeholder())))
+            .children((0..n).map(|_| div().size(px(2.)).rounded_full().bg(Theme::placeholder())))
     };
     let (w, h) = if cols { (20., 12.) } else { (12., 20.) };
     let card = div()
@@ -65,7 +65,7 @@ pub(super) fn grip(cols: bool, on: bool, group: SharedString, id: (&'static str,
         .rounded(px(3.))
         .bg(Theme::bg_body())
         .border_1()
-        .border_color(Theme::table_line())
+        .border_color(Theme::line())
         .cursor(CursorStyle::OpenHand)
         .child(dots(3))
         .child(dots(3))
@@ -240,7 +240,7 @@ impl R<'_> {
             let bg = if selected && danger {
                 Some(Theme::danger_cell())
             } else {
-                cell.bg.as_ref().and_then(|x| crate::theme::block_bg(&x.0)).or(header.then(Theme::table_header))
+                cell.bg.as_ref().and_then(|x| crate::theme::block_bg(&x.0)).or(header.then(Theme::card))
             };
             let table_r = 0.;
             // Wrap off and not being typed in: the whole text on hover once the ellipsis cut it
@@ -292,7 +292,7 @@ impl R<'_> {
                 .when(c == 0, |d| d.border_l_1())
                 .border_r_1()
                 .border_b_1()
-                .border_color(Theme::table_line())
+                .border_color(Theme::line())
                 .when(r == 0 && c == 0, |d| d.rounded_tl(px(table_r)))
                 .when(r == 0 && c + cs >= n, |d| d.rounded_tr(px(table_r)))
                 .when(r + rs >= t.rows.len() && c == 0, |d| d.rounded_bl(px(table_r)))
@@ -304,7 +304,7 @@ impl R<'_> {
                 })
                 // Wrap off: one row a line, cut with an ellipsis; the cell being typed in wraps, so all of it can be edited
                 .child(self.blocks(&cell.blocks, Env { width: w - 17., nowrap, ..env }, cx))
-                .when(selected && !danger, |d| d.child(div().absolute().inset_0().bg(Theme::selection())))
+                .when(selected && !danger, |d| d.child(div().absolute().inset_0().bg(Theme::block_selected())))
                 .when_some(filling.filter(|g| g.contains(r, c)), |d, g| {
                     d.child(
                         div()
@@ -370,7 +370,7 @@ impl R<'_> {
             div()
                 .absolute()
                 .rounded_full()
-                .bg(Theme::primary_500())
+                .bg(Theme::primary())
                 .flex()
                 .items_center()
                 .justify_center()
@@ -383,11 +383,11 @@ impl R<'_> {
             if whole {
                 Theme::table_bar_selected()
             } else if on && danger {
-                Theme::danger_bar()
+                Theme::danger()
             } else if on {
                 Theme::primary()
             } else {
-                Theme::handle_active()
+                Theme::tint()
             }
         };
 
@@ -516,7 +516,7 @@ impl R<'_> {
                                 2.,
                                 below,
                             )
-                            .bg(Theme::primary_500()),
+                            .bg(Theme::primary()),
                         );
                     }
                 }
@@ -587,7 +587,7 @@ impl R<'_> {
                     .top(px(BAR + 1.))
                     .bottom_0()
                     .w(px(2.))
-                    .bg(Theme::primary_500()),
+                    .bg(Theme::primary()),
             );
         }
 
@@ -619,9 +619,9 @@ impl R<'_> {
                             .ml(px(5.))
                             .w(px(2.))
                             .h_full()
-                            .when(resizing == Some(c), |d| d.bg(Theme::primary_500()))
+                            .when(resizing == Some(c), |d| d.bg(Theme::primary()))
                             .when(ed.tables.drag.is_none() && !ed.dragging && insert.is_none(), |d| {
-                                d.group_hover(group, |s| s.bg(Theme::primary_500()))
+                                d.group_hover(group, |s| s.bg(Theme::primary()))
                             }),
                     )
                     .on_mouse_down(
@@ -646,7 +646,7 @@ impl R<'_> {
 
         // Where moving lines would go: a 2px line from the bar's outer edge.
         if let Some((cols, Some(d))) = moving {
-            let line = div().absolute().bg(Theme::primary_500());
+            let line = div().absolute().bg(Theme::primary());
             if cols {
                 let wrap = div().absolute().inset_0().child(line.left(d.off).top_0().bottom_0().w(px(2.)));
                 grid = grid.child(StickyClip { child: wrap.into_any_element(), st: st.clone(), top_inset: 0. });
@@ -701,15 +701,13 @@ impl R<'_> {
                 };
                 if t.left() < b.left() - px(0.5) {
                     window.paint_quad(fill(Bounds::new(point(b.left() + px(1.), top), size(px(10.), h)), shade(90.)));
-                    window.paint_quad(fill(Bounds::new(point(b.left(), top), size(px(1.), h)), Theme::table_line()));
+                    window.paint_quad(fill(Bounds::new(point(b.left(), top), size(px(1.), h)), Theme::line()));
                 }
                 if t.right() > b.right() + px(0.5) {
                     window
                         .paint_quad(fill(Bounds::new(point(b.right() - px(11.), top), size(px(10.), h)), shade(270.)));
-                    window.paint_quad(fill(
-                        Bounds::new(point(b.right() - px(1.), top), size(px(1.), h)),
-                        Theme::table_line(),
-                    ));
+                    window
+                        .paint_quad(fill(Bounds::new(point(b.right() - px(1.), top), size(px(1.), h)), Theme::line()));
                 }
             },
         );

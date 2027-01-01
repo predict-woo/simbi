@@ -2,9 +2,10 @@
 
 use crate::design::icon;
 use crate::editor::core::Pos;
-use crate::editor::overlays::{Probe, at, kind_color, kind_icon};
+use crate::editor::overlays::{Probe, at, kind_icon};
 use crate::editor::view::{Editor, Menu};
 use crate::model::{BlockId, BlockKind};
+use crate::theme::Theme;
 use gpui::*;
 
 /// Table handle: 44.5 left of the grid, centred on the column-dot row 16.5 above it.
@@ -91,7 +92,7 @@ impl Editor {
         let active =
             matches!(&self.menu, Some(Menu::Block { block, .. }) | Some(Menu::Add { block, .. }) if *block == id);
         // design::toolbar::block_handle: an outline ButtonGroup
-        let glyph = (!add).then(|| icon(kind_icon(&kind), 12., kind_color(&kind)));
+        let glyph = (!add).then(|| icon(kind_icon(&kind), 12., Theme::quiet()));
         let el = crate::design::toolbar::block_handle(id.0, glyph, w, active).relative().on_mouse_down(
             MouseButton::Left,
             cx.listener(move |e, ev: &MouseDownEvent, window, cx| {
@@ -109,7 +110,7 @@ impl Editor {
     /// that grabbed it (the closed hand stays over its open-hand segments).
     pub(super) fn handle_face(&self, id: BlockId) -> Option<AnyElement> {
         let kind = self.core.kind_of(id)?;
-        let glyph = icon(kind_icon(kind), 12., kind_color(kind));
+        let glyph = icon(kind_icon(kind), 12., Theme::quiet());
         let face = crate::design::toolbar::block_handle(id.0, Some(glyph), 42., false);
         Some(
             div()

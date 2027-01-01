@@ -3,11 +3,14 @@
 use gpui::{Hsla, Rgba, rgb};
 
 mod dark;
+mod look;
 mod size;
 
+pub(crate) use dark::{adapt, lift, on_mark};
+pub use look::Look;
 #[cfg(test)]
-pub(crate) use dark::with_dark;
-pub(crate) use dark::{adapt, dark, generation, lift, on_mark, set_look};
+pub(crate) use look::with_dark;
+pub(crate) use look::{dark, generation, look, set_look};
 pub(crate) use size::*;
 
 /// Menus, controls and labels.
@@ -20,53 +23,6 @@ pub(crate) const CODE_FONT: &str = "Menlo";
 pub(crate) const MONO_FONT: &str = ".AppleSystemUIFontMonospaced";
 /// List numbers and bullets.
 pub(crate) const NUMERAL_FONT: &str = "Helvetica Neue";
-
-/// The neutral ramp (Tailwind's neutral, which shadcn's Neutral theme is built from).
-pub(crate) mod neutral {
-    pub(crate) const N0: u32 = 0xffffff;
-    /// oklch(0.985 0 0)
-    pub(crate) const N50: u32 = 0xfafafa;
-    /// oklch(0.97 0 0)
-    pub(crate) const N100: u32 = 0xf5f5f5;
-    /// oklch(0.922 0 0)
-    pub(crate) const N200: u32 = 0xe5e5e5;
-    /// oklch(0.708 0 0)
-    pub(crate) const N400: u32 = 0xa1a1a1;
-    /// oklch(0.556 0 0)
-    pub(crate) const N500: u32 = 0x737373;
-    /// oklch(0.371 0 0)
-    pub(crate) const N700: u32 = 0x404040;
-    /// oklch(0.269 0 0)
-    pub(crate) const N800: u32 = 0x262626;
-    /// oklch(0.205 0 0)
-    pub(crate) const N900: u32 = 0x171717;
-    /// oklch(0.145 0 0)
-    pub(crate) const N950: u32 = 0x0a0a0a;
-}
-
-/// The greys, blues and reds a page is drawn in.
-mod ink {
-    pub(super) const N0: u32 = 0xffffff;
-    pub(super) const N50: u32 = 0xf5f6f7;
-    pub(super) const N100: u32 = 0xf2f3f5;
-    pub(super) const N200: u32 = 0xeff0f1;
-    pub(super) const N300: u32 = 0xdee0e3;
-    pub(super) const N400: u32 = 0xbbbfc4;
-    pub(super) const N500: u32 = 0x8f959e;
-    pub(super) const N600: u32 = 0x646a73;
-    pub(super) const N800: u32 = 0x2b2f36;
-    pub(super) const N900: u32 = 0x1f2329;
-    pub(super) const B100: u32 = 0xe0e9ff;
-    pub(super) const B200: u32 = 0xc2d4ff;
-    pub(super) const B300: u32 = 0x94b4ff;
-    pub(super) const B500: u32 = 0x336df4;
-    pub(super) const B600: u32 = 0x1456f0;
-    pub(super) const B700: u32 = 0x245bdb;
-    pub(super) const R50: u32 = 0xfef0f0;
-    pub(super) const R350: u32 = 0xff7570;
-    pub(super) const R400: u32 = 0xf54a45;
-    pub(super) const G500: u32 = 0x34c724;
-}
 
 /// `hex` as the look draws it.
 pub(crate) fn c(hex: u32) -> Hsla {
@@ -88,168 +44,119 @@ pub(crate) fn ta(r: u8, g: u8, b: u8, a: f32) -> Hsla {
     adapt(rgbaf(r, g, b, a))
 }
 
-/// A surface above the page (menus, dialogs, buttons): `light` in the light look; in the dark one a
-/// step lighter than the page, as raised surfaces are.
-pub(crate) fn raised(light: Hsla) -> Hsla {
-    if dark() { rgbaf(0x2c, 0x2c, 0x2e, 1.) } else { light }
-}
-
-/// What the page's colours are for.
+/// What the page's colours are for. They all follow from the `Look` of the app around.
 pub(crate) struct Theme;
 
 impl Theme {
     pub(crate) fn text() -> Hsla {
-        c(ink::N900)
+        look().ink
     }
-    pub(crate) fn text_caption() -> Hsla {
-        c(ink::N600)
+    /// Captions, icons, bullets, what is done.
+    pub(crate) fn quiet() -> Hsla {
+        look().quiet_ink
     }
-    pub(crate) fn text_placeholder() -> Hsla {
-        c(ink::N500)
-    }
-    /// The hint in an empty block.
-    pub(crate) fn block_placeholder() -> Hsla {
-        c(ink::N400)
-    }
-    pub(crate) fn text_code() -> Hsla {
-        c(ink::N800)
-    }
-    /// Captions under pictures and code.
-    pub(crate) fn caption() -> Hsla {
-        c(0x7e8287)
-    }
-    /// Done to-do text.
-    pub(crate) fn todo_done() -> Hsla {
-        ta(100, 106, 115, 0.7)
-    }
-    pub(crate) fn icon() -> Hsla {
-        if dark() { Self::text_code() } else { rgb(0x191919).into() }
+    /// The hint in an empty block or field.
+    pub(crate) fn placeholder() -> Hsla {
+        look().quiet_ink.opacity(0.7)
     }
 
     pub(crate) fn link() -> Hsla {
-        lift(c(ink::B500), 4.5)
+        look().accent
     }
     pub(crate) fn link_hover() -> Hsla {
-        lift(c(ink::B700), 4.5)
+        look().accent_hover
     }
+    /// What is chosen or turned on, and where something will land.
     pub(crate) fn primary() -> Hsla {
-        c(ink::B600)
-    }
-    pub(crate) fn primary_500() -> Hsla {
-        c(ink::B500)
-    }
-    /// Bullets and list numbers.
-    pub(crate) fn list_marker() -> Hsla {
-        lift(Self::primary(), 3.)
-    }
-    pub(crate) fn task_border() -> Hsla {
-        lift(Self::text(), 3.)
+        look().accent
     }
 
     /// The page itself.
     pub(crate) fn bg_body() -> Hsla {
-        dark::paper().unwrap_or_else(|| c(ink::N0))
+        look().paper
     }
-    /// Code blocks, inline code and quiet cards.
-    pub(crate) fn bg_overlay() -> Hsla {
-        c(ink::N50)
+    /// What lies above the page: menus, cards that are dragged.
+    pub(crate) fn raised() -> Hsla {
+        look().raised
     }
-    pub(crate) fn code_bg() -> Hsla {
-        c(0xfbfbfb)
+    /// Inline code and other small things on the page.
+    pub(crate) fn tint() -> Hsla {
+        look().tint
     }
-    pub(crate) fn line_divider() -> Hsla {
-        ta(31, 35, 41, 0.15)
+    /// Code blocks, diagrams and table headers. They are larger than what has a `tint`, so softer.
+    /// Opaque, as a diagram's own colours are worked out against it.
+    pub(crate) fn card() -> Hsla {
+        Self::on_paper(look().tint, 0.6)
     }
-    pub(crate) fn line_border() -> Hsla {
-        c(ink::N300)
-    }
-    pub(crate) fn quote_bar() -> Hsla {
-        c(ink::N400)
-    }
-    pub(crate) fn shadow() -> Hsla {
-        ta(31, 35, 41, 0.10)
+    /// Borders, dividers, the bar of a quote, the lines of a table.
+    pub(crate) fn line() -> Hsla {
+        look().line
     }
 
     pub(crate) fn fill_hover() -> Hsla {
-        ta(31, 35, 41, 0.08)
+        look().ink.opacity(0.07)
     }
     pub(crate) fn fill_hover_strong() -> Hsla {
-        ta(31, 35, 41, 0.10)
+        look().ink.opacity(0.10)
     }
     pub(crate) fn fill_pressed() -> Hsla {
-        ta(31, 35, 41, 0.12)
+        look().ink.opacity(0.14)
     }
     pub(crate) fn caret() -> Hsla {
-        c(ink::N900)
+        look().accent
     }
     pub(crate) fn selection() -> Hsla {
-        ta(20, 86, 240, 0.18)
+        look().selection
     }
     /// A block whose handle menu is open, a selected table's cells.
     pub(crate) fn block_hover() -> Hsla {
-        ta(20, 86, 240, 0.10)
+        look().selection.opacity(0.3)
     }
+    /// Over a selected block or cell, and its text.
     pub(crate) fn block_selected() -> Hsla {
-        ta(20, 86, 240, 0.18)
+        look().selection.opacity(0.5)
     }
     /// Ring of a code block or callout whose handle menu is open.
-    pub(crate) fn code_hover_ring() -> Hsla {
-        c(ink::B200)
-    }
-    /// The block handle under the pointer or with its menu open.
-    pub(crate) fn handle_active() -> Hsla {
-        c(ink::N200)
+    pub(crate) fn block_ring() -> Hsla {
+        look().accent.opacity(0.4)
     }
     /// The space a dragged block would drop into.
     pub(crate) fn drop_slot() -> Hsla {
-        ca(0, 0.08)
+        look().ink.opacity(0.08)
     }
 
-    /// The squares a new table's size is picked with: plain, their frame, picked, and the default size.
-    pub(crate) fn size_cell() -> Hsla {
-        c(ink::N100)
-    }
-    pub(crate) fn size_cell_border() -> Hsla {
-        c(ink::N200)
-    }
-    pub(crate) fn size_cell_active() -> Hsla {
-        c(ink::B300)
-    }
-    pub(crate) fn size_cell_disabled() -> Hsla {
-        c(ink::B100)
+    /// The squares a new table's size is picked with.
+    pub(crate) fn size_cell_picked() -> Hsla {
+        Self::on_paper(look().accent, 0.55)
     }
 
-    pub(crate) fn table_header() -> Hsla {
-        c(ink::N100)
-    }
-    pub(crate) fn table_line() -> Hsla {
-        ca(0, 0.09)
-    }
-    /// The bars along a table's rows and columns, under the pointer and selected.
+    /// The bars along a table's rows and columns: under the pointer, and with the whole table selected.
     pub(crate) fn table_bar_hover() -> Hsla {
-        c(ink::N300)
+        look().strong_tint
     }
     pub(crate) fn table_bar_selected() -> Hsla {
-        c(0xc5d3fb)
+        Self::on_paper(look().accent, 0.35)
     }
 
-    /// What a click would delete: its bar, its cells, its label.
-    pub(crate) fn danger_bar() -> Hsla {
-        c(ink::R350)
+    /// What is wrong, and what a click would delete.
+    pub(crate) fn danger() -> Hsla {
+        look().danger
     }
     pub(crate) fn danger_cell() -> Hsla {
-        c(ink::R50)
-    }
-    pub(crate) fn danger() -> Hsla {
-        c(ink::R400)
+        Self::on_paper(look().danger, 0.1)
     }
 
-    /// The wavy lines under a misspelled word and a grammar issue, as macOS draws them.
+    /// The wavy lines under a misspelled word and a grammar issue.
     pub(crate) fn spelling() -> Hsla {
-        c(ink::R400)
+        look().danger
     }
     pub(crate) fn grammar() -> Hsla {
-        c(ink::G500)
+        look().advice
+    }
+
+    /// `color` at that opacity over the page, opaque.
+    fn on_paper(color: Hsla, opacity: f32) -> Hsla {
+        look().paper.blend(color.opacity(opacity))
     }
 }
 
