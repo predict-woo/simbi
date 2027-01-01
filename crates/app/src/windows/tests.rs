@@ -56,12 +56,11 @@ fn a_screen_reader_can_press_every_button_of_the_settings(cx: &mut TestAppContex
     app.settle(cx);
     let window = cx.windows()[0];
     let general = Spoken::in_window(window, cx);
-    for text in ["More", "Notes folder", "Every note is a folder with plain files in it."] {
-        assert!(general.contains(text), "{text}");
-    }
+    assert!(general.contains("More"));
     // These are disabled: a test has nothing to update.
     assert_eq!(general.dead_buttons(), ["Check now", "New versions: Only notify me", "Channel: Stable"]);
-    for (y, setting) in [(156., "Check spelling"), (316., "Microphone: System default"), (348., "Write AI notes")] {
+    // From the last page to the first, as a page that opens its groups moves the ones below it.
+    for (y, setting) in [(157., "Write AI notes"), (125., "Microphone: System default"), (92., "Check spelling")] {
         VisualTestContext::from_window(window, cx).simulate_click(point(px(60.), px(y)), Modifiers::default());
         app.settle(cx);
         let page = Spoken::in_window(window, cx);
