@@ -18,7 +18,7 @@ use gpui_kit::{
 use super::Editor;
 use crate::{
     source::variable_ranges,
-    spelling::{Checker, Findings, carried_over},
+    spelling::{Checker, Findings, carried_over, is_part_of_name},
 };
 
 /// How long to wait with a check while someone types.
@@ -105,7 +105,7 @@ impl Editor {
         Some(checker.as_ref()?.check(&blocks.get(&id)?.text))
     }
 
-    /// Code, addresses and variables aren't written in any language.
+    /// Code, names, addresses and variables aren't written in any language.
     fn is_prose(&self, id: BlockId, range: &Range<usize>) -> bool {
         let Some(rich) = self.core.text_of(id) else { return false };
         let overlaps = |other: &Range<usize>| other.start < range.end && range.start < other.end;
@@ -113,7 +113,7 @@ impl Editor {
             .spans()
             .any(|(span, marks)| (marks.code || marks.inline.is_some() || marks.link.is_some()) && overlaps(&span));
         let in_variable = self.options.has_variables && variable_ranges(&rich.text).iter().any(overlaps);
-        !special && !in_variable
+        !special && !in_variable && !is_part_of_name(&rich.text, range)
     }
 
     /// Puts the caret where the menu is asked for, unless that is in the selection.

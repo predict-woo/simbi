@@ -35,6 +35,15 @@ pub(crate) fn carried_over(mistakes: &[Range<usize>], old: &str, new: &str) -> V
     mistakes.iter().filter_map(moved).filter(is_whole).collect()
 }
 
+/// Whether `word` belongs to the name of a file or something else that isn't prose, like
+/// `note.md`, `src/main` or `user_id`.
+pub(crate) fn is_part_of_name(text: &str, word: &Range<usize>) -> bool {
+    let before = text[..word.start].rsplit(char::is_whitespace).next().unwrap_or_default();
+    let after = text[word.end..].split(char::is_whitespace).next().unwrap_or_default();
+    let whole = &text[word.start - before.len()..word.end + after.len()];
+    whole.trim_matches(|c: char| !c.is_alphanumeric()).contains(['.', '/', '\\', '_', '@'])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -63,6 +72,20 @@ mod tests {
             ("", vec![]),
         ] {
             assert_eq!(words(new, &carried_over(&mistakes, old, new)), left, "{new}");
+        }
+    }
+
+    #[test]
+    fn names_are_told_from_words() {
+        let is_name = |text: &str, word: &str| {
+            let start = text.find(word).unwrap();
+            is_part_of_name(text, &(start..start + word.len()))
+        };
+        for name in ["see note.md, please", "(src/mdd/x)", "a\u{a0}my_mdd", "me@mdd"] {
+            assert!(is_name(name, "md"), "{name}");
+        }
+        for prose in ["teh", "So teh.", "(teh)", "\u{201e}teh\u{201c}, he said", "well-teh", "teh\nnote.md", "teh..."] {
+            assert!(!is_name(prose, "teh"), "{prose}");
         }
     }
 }
