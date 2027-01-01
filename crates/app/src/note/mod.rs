@@ -281,6 +281,7 @@ impl NoteView {
             }));
         let can_start_over = page == Page::AiNotes && !jobs.is_listening(cx);
         let row = h_flex()
+            .flex_wrap()
             .gap_2()
             .child(pages)
             .when(can_start_over, |row| row.child(self.summary_button("Write again", true, cx).ghost()));

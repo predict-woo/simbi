@@ -1,6 +1,8 @@
 use std::fs;
+use std::ops::Range;
 
-use gpui_kit::{AnyWindowHandle, ClipboardItem, Modifiers, TestAppContext, VisualTestContext, point};
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, ClipboardItem, Modifiers, Pixels, TestAppContext, VisualTestContext, point};
 
 use super::*;
 use crate::menus::CloseWindow;
@@ -46,6 +48,29 @@ impl Desk {
     fn click_text(&self, cx: &mut TestAppContext) {
         let mut window = VisualTestContext::from_window(self.window, cx);
         window.simulate_click(point(px(520.), px(400.)), Modifiers::default());
+    }
+
+    fn resize(&self, width: Pixels, cx: &mut TestAppContext) {
+        VisualTestContext::from_window(self.window, cx).simulate_resize(size(width, px(600.)));
+        self.app.settle(cx);
+    }
+
+    /// Where the lines on both sides of the paper are, after checking that what is on the paper and
+    /// in the transcript is all there.
+    fn paper(&self, cx: &mut TestAppContext) -> Range<Pixels> {
+        let look = |window: &mut Window, cx: &mut App| {
+            window.render_frame(cx);
+            let divider = |index: usize| window.find(("resizable-handle", index)).bounds().center().x;
+            let paper = divider(0)..divider(1);
+            for button in ["attach", "write-summary"] {
+                let place = window.find(button).bounds();
+                assert!(paper.start < place.left() && place.right() < paper.end, "{button} is not on the paper");
+            }
+            let (transcript, width) = (window.find("sources").bounds(), window.viewport_size().width);
+            assert!(transcript.right() < width, "the transcript goes on to {}", transcript.right());
+            paper
+        };
+        self.window.update(cx, |_, window, cx| look(window, cx)).unwrap()
     }
 
     fn text(&self, note: &str) -> String {
@@ -156,6 +181,34 @@ fn a_title_takes_effect_when_the_user_clicks_into_the_text(cx: &mut TestAppConte
     desk.click_text(cx);
     desk.app.settle(cx);
     assert!(desk.app.path("Standup").exists());
+}
+
+#[gpui_kit::test]
+fn the_side_columns_make_room_for_the_paper_in_a_small_window(cx: &mut TestAppContext) {
+    let desk = Desk::with_notes(&["Standup"], cx);
+    fs::write(NoteFolder::new(desk.app.path("Standup")).summary_file(), "Summary").unwrap();
+    desk.resize(px(1180.), cx);
+    desk.open("Standup", cx);
+    let usual = desk.paper(cx);
+    desk.resize(px(720.), cx);
+    desk.paper(cx);
+    desk.resize(px(1180.), cx);
+    assert_eq!(desk.paper(cx), usual);
+}
+
+#[gpui_kit::test]
+fn the_paper_cannot_be_squeezed_by_dragging_its_neighbors(cx: &mut TestAppContext) {
+    let desk = Desk::with_notes(&["Standup"], cx);
+    fs::write(NoteFolder::new(desk.app.path("Standup")).summary_file(), "Summary").unwrap();
+    desk.resize(px(900.), cx);
+    desk.open("Standup", cx);
+    let paper = desk.paper(cx);
+    for (from, to) in [(paper.end, paper.start), (paper.start, paper.end)] {
+        let at = |x| point(x, px(300.));
+        desk.window.update(cx, |_, window, cx| window.drag(at(from), at(to), cx)).unwrap();
+        desk.app.settle(cx);
+        desk.paper(cx);
+    }
 }
 
 #[gpui_kit::test]

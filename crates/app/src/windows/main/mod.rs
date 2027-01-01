@@ -2,6 +2,7 @@
 //! transcript on the right.
 
 mod account;
+mod columns;
 mod empty;
 mod footer;
 #[cfg(test)]
@@ -15,11 +16,12 @@ use gpui_kit::component::{ActiveTheme as _, TitleBar, WindowExt as _, h_flex, v_
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, Task, Window, div, px, size,
+    Pixels, Render, Styled as _, Subscription, Task, Window, div, px, size,
 };
 use simbi_core::NoteFolder;
 use simbi_core::tree::NodeKind;
 
+use columns::{PAPER_MIN, SIDEBAR_WIDTH, SideColumns, TRANSCRIPT_WIDTH, WINDOW_MIN};
 use footer::Footer;
 
 use crate::app::Simbi;
@@ -32,7 +34,7 @@ use crate::windows::{Shape, Subject, frame, placement, show, show_chats};
 
 /// Brings the main window to the front, and opens it if it was closed.
 pub fn show_main(cx: &mut App) {
-    let min_size = size(px(720.), px(460.));
+    let min_size = size(WINDOW_MIN, px(460.));
     let place = placement::load(&Simbi::global(cx).defaults, min_size, cx);
     let shape = Shape { place, ..Shape::new("Simbi", size(px(1180.), px(760.)), min_size) };
     show(Subject::Main, shape, cx, |window, cx| cx.new(|cx| MainWindow::new(window, cx)));
@@ -208,6 +210,13 @@ impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let transcript = self.note.as_ref().map(|note| note.read(cx).panel().clone());
         let is_transcript_shown = self.is_transcript_shown && transcript.is_some();
+        // The widths the user gave the columns. They have them again once there is room.
+        let sidebar_width = self.columns.read(cx).sizes().first().copied().unwrap_or(SIDEBAR_WIDTH);
+        let sides = SideColumns::in_window(
+            window.viewport_size().width,
+            self.is_sidebar_shown.then_some(sidebar_width),
+            is_transcript_shown,
+        );
         let columns = h_resizable("columns")
             .with_state(&self.columns)
             // The paper's own edge separates the columns. A line shows only where it can be moved.
@@ -217,8 +226,8 @@ impl Render for MainWindow {
             }))
             .child(
                 resizable_panel()
-                    .size(px(232.))
-                    .size_range(px(180.)..px(400.))
+                    .size(SIDEBAR_WIDTH)
+                    .size_range(sides.sidebar)
                     .fixed()
                     .visible(self.is_sidebar_shown)
                     .child(
@@ -228,11 +237,11 @@ impl Render for MainWindow {
                             .child(self.footer.clone()),
                     ),
             )
-            .child(resizable_panel().child(self.render_paper(cx)))
+            .child(resizable_panel().size_range(PAPER_MIN..Pixels::MAX).child(self.render_paper(cx)))
             .child(
                 resizable_panel()
-                    .size(px(360.))
-                    .size_range(px(280.)..px(640.))
+                    .size(TRANSCRIPT_WIDTH)
+                    .size_range(sides.transcript)
                     .fixed()
                     .visible(is_transcript_shown)
                     .children(transcript),
