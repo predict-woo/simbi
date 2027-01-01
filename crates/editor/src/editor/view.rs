@@ -29,6 +29,8 @@ pub(crate) enum EditorEvent {
     Save,
     /// A link that is not for the browser was clicked: what it says, as written.
     FollowLink(String),
+    /// Files were dropped or pasted that the text can't show.
+    OtherFiles(Vec<PathBuf>),
 }
 
 /// Open slash menu: `trigger` is the byte offset of `/` (or `、`), `start`
@@ -336,8 +338,6 @@ pub(crate) struct Editor {
     pub(crate) read_only: bool,
     /// The document as it stays while the page is read only.
     pub(super) unchanged: Option<Document>,
-    /// The note's name: the outline's first line.
-    pub(crate) name: SharedString,
     /// the reading place: where to put the page once this document's rows are laid out
     /// (item index, offset in item). Applied by the next render, then dropped.
     pub(crate) restore_top: Option<(usize, f32)>,
@@ -589,7 +589,6 @@ impl Editor {
             size_pick: (0, 0),
             read_only: false,
             unchanged: None,
-            name: SharedString::default(),
             restore_top: None,
             vim: Default::default(),
             spell: Default::default(),

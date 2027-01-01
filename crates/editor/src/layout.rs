@@ -4,7 +4,7 @@ use fdl_core::markdown::{
     apply_code_captions, apply_folds, apply_table_nowrap, apply_table_widths, apply_wraps, code_captions, folds,
     table_nowrap, table_widths, wraps,
 };
-use fdl_core::model::Document;
+use fdl_core::model::{Block, BlockKind, Document, Table};
 use serde::{Deserialize, Serialize};
 
 /// The widths someone gave to columns, what they folded and the like. An app keeps it beside the
@@ -40,5 +40,17 @@ impl Layout {
         apply_folds(blocks, &self.folded_blocks);
         apply_wraps(blocks, &self.wrapped_code);
         apply_code_captions(blocks, &self.code_names);
+        document.for_each_block_mut(fill_the_page);
+    }
+}
+
+/// A new table is as wide as the page until someone sizes a column, and its columns all have the
+/// default width. The engine takes widths it is given for ones that someone chose.
+fn fill_the_page(block: &mut Block) {
+    if let BlockKind::Table(table) = &mut block.kind
+        && table.markdown_widths.as_deref().is_some_and(<[f32]>::is_empty)
+        && table.col_widths.iter().all(|width| *width == Table::DEFAULT_WIDTH)
+    {
+        table.markdown_widths = None;
     }
 }

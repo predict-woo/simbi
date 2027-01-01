@@ -27,6 +27,8 @@ pub enum PageEvent {
     FileClicked(PathBuf),
     /// A link into another app was clicked. It may come from anyone, so ask before following it.
     AppLinkClicked(String),
+    /// Files other than pictures were dropped on the page or pasted into it.
+    FilesAdded(Vec<PathBuf>),
 }
 
 pub struct MarkdownPage {
@@ -61,6 +63,7 @@ impl MarkdownPage {
                 }
             }
             EditorEvent::Save => cx.emit(PageEvent::Save),
+            EditorEvent::OtherFiles(files) => cx.emit(PageEvent::FilesAdded(files.clone())),
             EditorEvent::FollowLink(link) => cx.emit(match note_target(link) {
                 Some(target) => PageEvent::TargetClicked(target.to_owned().into()),
                 None if app_scheme(link).is_some() => PageEvent::AppLinkClicked(link.clone()),
@@ -99,12 +102,6 @@ impl MarkdownPage {
     /// A page that may not be changed can still be read, searched and copied from.
     pub fn set_read_only(&mut self, on: bool, cx: &mut Context<Self>) {
         self.editor.update(cx, |editor, cx| editor.set_read_only(on, cx));
-    }
-
-    /// The outline's first line, which leads back to the top.
-    pub fn set_name(&mut self, name: impl Into<SharedString>, cx: &mut Context<Self>) {
-        let name = name.into();
-        self.editor.update(cx, |editor, cx| editor.set_name(name, cx));
     }
 }
 

@@ -1,5 +1,7 @@
 //! The files attached to the note, in a shelf below its text.
 
+use std::path::PathBuf;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
@@ -47,14 +49,19 @@ impl FileShelf {
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await {
                 // The note may be closed by now.
-                _ = this.update(cx, |this, cx| this.files.update(cx, |files, cx| files.add(paths, cx)));
+                _ = this.update(cx, |this, cx| this.attach(paths, cx));
             }
         })
         .detach();
     }
 
     fn drop_files(&mut self, dropped: &ExternalPaths, _: &mut Window, cx: &mut Context<Self>) {
-        self.files.update(cx, |files, cx| files.add(dropped.paths().to_vec(), cx));
+        self.attach(dropped.paths().to_vec(), cx);
+    }
+
+    /// Copies the files at `paths` into the note.
+    pub fn attach(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.files.update(cx, |files, cx| files.add(paths, cx));
     }
 
     fn menu(note: &NoteFolder, files: &Entity<Files>, file: &AttachedFile, menu: PopupMenu, cx: &App) -> PopupMenu {

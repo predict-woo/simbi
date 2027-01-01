@@ -107,7 +107,10 @@ impl Document {
             cx.subscribe(&editor, |this, _, event, cx| match event {
                 PageEvent::Changed => this.edited(cx),
                 PageEvent::Save => this.save(cx),
-                PageEvent::TargetClicked(_) | PageEvent::FileClicked(_) | PageEvent::AppLinkClicked(_) => {}
+                PageEvent::TargetClicked(_)
+                | PageEvent::FileClicked(_)
+                | PageEvent::AppLinkClicked(_)
+                | PageEvent::FilesAdded(_) => {}
             }),
             cx.subscribe(disk, |this, _, changes: &Changes, cx| {
                 if changes.affect(&this.path) {

@@ -246,7 +246,7 @@ impl Editor {
         } else if let Some(files) = file_refs.filter(|f| {
             rich_target && !f.is_empty() && !f.iter().all(|p| crate::pictures::store::is_local_image_file(p))
         }) {
-            // Files besides pictures (a PDF copied in the Finder): in as a drop puts them, the pictures first and the rest as attachments after them.
+            // Files besides pictures (a PDF copied in the Finder): in as a drop puts them.
             let (files, target) = (files.to_vec(), self.caret_drop());
             self.slash = None;
             if over_blocks {

@@ -76,7 +76,7 @@ pub const PAGE_INSET: Pixels = px(editor::outline::PAGE_INSET);
 pub mod actions {
     pub use crate::editor::keymap::{
         Bold, CopyMarkdown, Find, FindAndReplace, FindNext, FindPrevious, InlineCode, InsertDivider, InsertTable,
-        Italic, Link, PastePlain, Strike, TurnBullet, TurnCode, TurnH1, TurnH2, TurnH3, TurnOrdered, TurnQuote,
-        TurnText, TurnTodo, Underline,
+        Italic, Link, PastePlain, SpaceCjk, Strike, TurnBullet, TurnCode, TurnH1, TurnH2, TurnH3, TurnOrdered,
+        TurnQuote, TurnText, TurnTodo, Underline,
     };
 }

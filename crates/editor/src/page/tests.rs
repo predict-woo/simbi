@@ -1,6 +1,7 @@
 //! The page as a person uses it: keys and clicks in, Markdown out.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
@@ -670,4 +671,37 @@ fn what_markdown_cannot_say_about_the_look_is_kept_beside_it(cx: &mut TestAppCon
     let edited = text.replace("text", "other text");
     again.page.update(cx, |page, cx| page.set_markdown(&edited, cx));
     is_as_left(&again, cx);
+}
+
+#[gpui::test]
+fn a_new_table_still_fills_the_page_the_next_time(cx: &mut TestAppContext) {
+    let widths = |page: &Page, cx: &mut TestAppContext| {
+        let mut widths = Vec::new();
+        page.with_editor(cx, |editor, _, _| {
+            let tables = editor.core.doc.blocks.iter().filter_map(|block| match &block.kind {
+                BlockKind::Table(table) => Some(table.widths_in(600.)),
+                _ => None,
+            });
+            widths = tables.collect();
+        });
+        widths
+    };
+    let page = Page::open("", cx);
+    page.type_text("/table", cx);
+    page.press("enter", cx);
+    assert_eq!(widths(&page, cx), [[200.; 3]]);
+    let options = PageOptions { layout: page.layout(cx), ..PageOptions::default() };
+    let again = Page::open_with(&page.markdown(cx), options, cx);
+    assert_eq!(widths(&again, cx), [[200.; 3]]);
+}
+
+#[gpui::test]
+fn a_file_that_is_no_picture_is_left_to_the_app(cx: &mut TestAppContext) {
+    let page = Page::open("one\n", cx);
+    let files = vec![PathBuf::from("/tmp/The plan.pdf")];
+    page.with_editor(cx, |editor, window, cx| {
+        editor.drop_files(&gpui::ExternalPaths(files.clone().into()), window, cx)
+    });
+    assert_eq!(*page.events.borrow(), [PageEvent::FilesAdded(files)]);
+    assert_eq!(page.markdown(cx), "one\n");
 }

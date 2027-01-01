@@ -2,7 +2,7 @@
 
 use crate::editor::core::{DropPlace, EditKind, Pos, Selection, TITLE};
 use crate::editor::picture::local_file;
-use crate::editor::view::Editor;
+use crate::editor::view::{Editor, EditorEvent};
 use crate::model::{Align, Block, BlockId, BlockKind, RichText};
 use crate::pictures::store::{
     BAD_DIMS, BAD_FORMAT, MAX_BYTES, TOO_BIG, is_local_image_file, is_svg_ext, store_image_in, takes,
@@ -70,12 +70,7 @@ impl Editor {
     /// Dragged files over the page: the drop line follows the pointer.
     pub(crate) fn file_drag_move(&mut self, ev: &DragMoveEvent<ExternalPaths>, _: &mut Window, cx: &mut Context<Self>) {
         let p = ev.event.position;
-        self.file_drag_over(p, ev.bounds.contains(&p), cx);
-    }
-
-    /// `file_drag_move` at `p`, `inside` the page.
-    pub(crate) fn file_drag_over(&mut self, p: Point<Pixels>, inside: bool, cx: &mut Context<Self>) {
-        let d = inside.then(|| self.file_drop_at(p)).flatten();
+        let d = ev.bounds.contains(&p).then(|| self.file_drop_at(p)).flatten();
         if d != self.img.file_drop {
             self.img.file_drop = d;
             cx.notify();
@@ -99,15 +94,11 @@ impl Editor {
         )
     }
 
+    /// Files let go over the page, where the last `file_drag_move` put the drop line.
     pub(crate) fn drop_files(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
-        self.drop_file_paths(paths.paths(), window, cx)
-    }
-
-    /// `drop_files` of these paths, where the last `file_drag_over` put the drop.
-    pub(crate) fn drop_file_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         let drop = self.img.file_drop.take();
         let target = drop.map(|(t, p, _)| (t, p)).or_else(|| self.caret_drop());
-        self.insert_files(paths, target, window, cx);
+        self.insert_files(paths.paths(), target, window, cx);
     }
 
     /// Where files go without a drop line: after the caret's block (before the first, from the title).
@@ -120,7 +111,8 @@ impl Editor {
         }
     }
 
-    /// Pictures dropped or pasted, at `target`.
+    /// Files dropped or pasted: the pictures at `target`. The others have no place in Markdown, so
+    /// the app gets them.
     pub(crate) fn insert_files(
         &mut self,
         paths: &[PathBuf],
@@ -129,13 +121,16 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let dir = self.files_dir();
-        let pics = paths.iter().filter(|p| {
+        let (pics, others): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(|p| {
             let ext = p.extension().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase();
             takes(&ext)
         });
+        if !others.is_empty() {
+            cx.emit(EditorEvent::OtherFiles(others));
+        }
         let mut blocks = vec![];
         let mut err = None;
-        for p in pics {
+        for p in &pics {
             match image_block_from_file_in(&dir, p) {
                 Ok(b) => blocks.push(b),
                 Err(e) => err = Some(e),

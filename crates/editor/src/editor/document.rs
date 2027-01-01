@@ -75,12 +75,6 @@ impl Editor {
         cx.notify();
     }
 
-    pub(crate) fn set_name(&mut self, name: gpui::SharedString, cx: &mut Context<Self>) {
-        self.name = name;
-        self.cat_generation = None;
-        cx.notify();
-    }
-
     /// The first row on screen and how far into it the page is scrolled; `None` at the very top. One
     /// not drawn yet is still where it is to be put.
     pub(crate) fn scroll_top(&self) -> Option<(usize, f32)> {

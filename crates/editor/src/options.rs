@@ -16,7 +16,7 @@ pub type LinkTargets = Rc<dyn Fn(&App) -> Vec<LinkTarget>>;
 /// What a page is for.
 #[derive(Clone)]
 pub struct PageOptions {
-    /// What VoiceOver calls the page.
+    /// What VoiceOver calls the page, and the first line of its outline.
     pub label: SharedString,
     /// What [`MarkdownPage::layout`](crate::MarkdownPage::layout) returned the last time.
     pub layout: Layout,

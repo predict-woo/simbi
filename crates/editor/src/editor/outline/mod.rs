@@ -195,7 +195,7 @@ impl Editor {
         if hs.len() + 1 == es.len() {
             es[1..].iter_mut().zip(hs).for_each(|(e, h)| e.item = h.3)
         } else {
-            *es = entries(&self.core.doc, &self.name);
+            *es = entries(&self.core.doc, &self.options.label);
             self.cat_width.0 = None
         }
     }
@@ -224,7 +224,7 @@ impl Editor {
                     }
                 }
                 _ => {
-                    self.cat_entries = Rc::new(entries(&self.core.doc, &self.name));
+                    self.cat_entries = Rc::new(entries(&self.core.doc, &self.options.label));
                     self.cat_width.0 = None
                 }
             }

@@ -682,7 +682,10 @@ impl R<'_> {
             |_, _, _| (),
             move |b, _, window, _| {
                 let Some(t) = cells_at.get() else { return };
-                let (top, bottom) = (t.top().max(b.top()), t.bottom().min(b.bottom()));
+                // Only as much as shows: on a quad thousands of points tall the gradient comes out flat.
+                let page = window.content_mask().bounds;
+                let (top, bottom) =
+                    (t.top().max(b.top()).max(page.top()), t.bottom().min(b.bottom()).min(page.bottom()));
                 if bottom <= top {
                     return;
                 }

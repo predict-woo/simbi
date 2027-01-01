@@ -156,6 +156,8 @@ fn menus() -> Vec<Menu> {
             separator(),
             MenuItem::action("Insert Table", editor::InsertTable),
             MenuItem::action("Insert Divider", editor::InsertDivider),
+            separator(),
+            MenuItem::action("Space Out Chinese and Latin Text", editor::SpaceCjk),
         ]),
         // AppKit adds the item for full screen.
         Menu::new("View").items([

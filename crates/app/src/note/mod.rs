@@ -106,8 +106,8 @@ impl NoteView {
         let files = cx.new(|cx| FileShelf::new(note.clone(), jobs.read(cx).files().clone(), cx));
         let subscriptions = vec![
             cx.subscribe_in(&title, window, Self::title_changed),
-            cx.subscribe_in(&my_notes.read(cx).editor().clone(), window, Self::follow_link),
-            cx.subscribe_in(&ai_notes.read(cx).editor().clone(), window, Self::follow_link),
+            cx.subscribe_in(&my_notes.read(cx).editor().clone(), window, Self::page_event),
+            cx.subscribe_in(&ai_notes.read(cx).editor().clone(), window, Self::page_event),
             cx.observe(&my_notes, |_, _, cx| cx.notify()),
             cx.observe(&ai_notes, |_, _, cx| cx.notify()),
             cx.observe(&transcript, |_, _, cx| cx.notify()),
@@ -219,13 +219,7 @@ impl NoteView {
         }
     }
 
-    fn follow_link(
-        &mut self,
-        _: &Entity<MarkdownPage>,
-        event: &PageEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn page_event(&mut self, _: &Entity<MarkdownPage>, event: &PageEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             PageEvent::Changed | PageEvent::Save => {}
             PageEvent::TargetClicked(target) => match citation::parse(target) {
@@ -237,6 +231,9 @@ impl NoteView {
                 None => links::open_named(target, window, cx),
             },
             PageEvent::FileClicked(path) => links::open_file(path, window, cx),
+            PageEvent::FilesAdded(files) => {
+                self.files.update(cx, |shelf, cx| shelf.attach(files.clone(), cx));
+            }
             PageEvent::AppLinkClicked(link) => links::ask_to_open(link.clone(), window, cx),
         }
     }
