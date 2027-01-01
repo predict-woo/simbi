@@ -92,10 +92,12 @@ async fn two_users_never_share_a_model() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_model_that_failed_is_replaced() {
-    let (pool, _) = pool(0);
+async fn a_model_that_failed_is_replaced_before_anyone_asks() {
+    let (pool, loads) = pool(0);
     pool.check_out().await.unwrap().1.discard();
-    assert_eq!(number(&pool).await, 2);
+    sleep(Duration::from_secs(11)).await;
+    let (_, speakers) = timeout(Duration::from_millis(1), pool.check_out()).await.unwrap().unwrap();
+    assert_eq!((speakers.number, loads.load(Ordering::Relaxed)), (2, 2));
 }
 
 #[tokio::test(start_paused = true)]

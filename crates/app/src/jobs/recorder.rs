@@ -1,6 +1,7 @@
 //! Recording into the note, from the Record button to the last sound on disk.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui_kit::{AsyncApp, Context, EventEmitter, SharedString, Task, WeakEntity};
 use simbi_audio::{Devices, Microphone, Sources};
@@ -171,9 +172,12 @@ struct Start {
 
 impl Start {
     async fn run(self) -> anyhow::Result<Recording> {
+        let asked = Instant::now();
         let models = self.sound.models.check_out();
         let devices: Arc<dyn Devices> = self.sound.devices(self.sources.microphone.is_some()).await?;
-        Ok(Recording::start(&self.transcription, self.sources, devices, models, self.fixer).await?)
+        let recording = Recording::start(&self.transcription, self.sources, devices, models, self.fixer).await?;
+        tracing::info!("recording started {} ms after it was asked for", asked.elapsed().as_millis());
+        Ok(recording)
     }
 }
 

@@ -5,6 +5,7 @@ use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::Instant;
 
 use super::{ModelStatus, SpeechModelError};
 
@@ -71,7 +72,16 @@ impl<L: Loader> Pool<L> {
         let progress = Progress(Arc::new(status_sender));
         let (returns, returned) = mpsc::unbounded_channel();
         let loader = Arc::new(loader);
-        let task = Task { loader, progress, returns, voice: None, idle: None, waiting: VecDeque::new(), loading: None };
+        let task = Task {
+            loader,
+            progress,
+            returns,
+            voice: None,
+            idle: None,
+            waiting: VecDeque::new(),
+            loading: None,
+            started: Instant::now(),
+        };
         tokio::spawn(task.run(received, returned));
         Self { commands, status }
     }
@@ -100,20 +110,21 @@ type Loaded<L> = Result<(<L as Loader>::Voice, <L as Loader>::Speakers), SpeechM
 struct Task<L: Loader> {
     loader: Arc<L>,
     progress: Progress,
-    returns: mpsc::UnboundedSender<L::Speakers>,
+    returns: mpsc::UnboundedSender<Option<L::Speakers>>,
     voice: Option<L::Voice>,
     /// At most one: a second one is only needed while a recording and an import run at
     /// the same time.
     idle: Option<L::Speakers>,
     waiting: VecDeque<oneshot::Sender<Answer<L>>>,
     loading: Option<tokio::task::JoinHandle<Loaded<L>>>,
+    started: Instant,
 }
 
 impl<L: Loader> Task<L> {
     async fn run(
         mut self,
         mut commands: mpsc::UnboundedReceiver<Command<L>>,
-        mut returned: mpsc::UnboundedReceiver<L::Speakers>,
+        mut returned: mpsc::UnboundedReceiver<Option<L::Speakers>>,
     ) {
         loop {
             self.serve();
@@ -124,10 +135,15 @@ impl<L: Loader> Task<L> {
                     Some(Command::CheckOut(answer)) => self.waiting.push_back(answer),
                     None => return,
                 },
-                Some(mut speakers) = returned.recv() => {
-                    L::reset(&mut speakers);
-                    self.idle.get_or_insert(speakers);
-                }
+                Some(returned) = returned.recv() => match returned {
+                    Some(mut speakers) => {
+                        L::reset(&mut speakers);
+                        self.idle.get_or_insert(speakers);
+                    }
+                    // The next recording shouldn't have to wait for another one.
+                    None if self.idle.is_none() => self.load(),
+                    None => {}
+                },
                 loaded = finished(&mut self.loading) => {
                     self.loading = None;
                     self.finish_loading(loaded);
@@ -153,6 +169,7 @@ impl<L: Loader> Task<L> {
     fn load(&mut self) {
         if self.loading.is_none() {
             self.progress.report(ModelStatus::STARTING);
+            self.started = Instant::now();
             let (loader, progress) = (self.loader.clone(), self.progress.clone());
             self.loading = Some(tokio::spawn(async move { loader.load(&progress).await }));
         }
@@ -161,6 +178,7 @@ impl<L: Loader> Task<L> {
     fn finish_loading(&mut self, loaded: Loaded<L>) {
         match loaded {
             Ok((voice, speakers)) => {
+                tracing::info!("loading the speech models took {:.1} s", self.started.elapsed().as_secs_f64());
                 self.voice = Some(voice);
                 self.idle.get_or_insert(speakers);
                 self.progress.report(ModelStatus::Ready);
@@ -187,9 +205,9 @@ async fn finished<T>(
 
 /// A model out of the pool. Dropping it gives it back.
 pub(crate) struct Borrowed<T> {
-    /// `None` once it is given back or discarded.
+    /// `None` once it is discarded.
     value: Option<T>,
-    owner: mpsc::UnboundedSender<T>,
+    owner: mpsc::UnboundedSender<Option<T>>,
 }
 
 impl<T> Borrowed<T> {
@@ -216,10 +234,8 @@ impl<T> DerefMut for Borrowed<T> {
 
 impl<T> Drop for Borrowed<T> {
     fn drop(&mut self) {
-        if let Some(value) = self.value.take() {
-            // The pool may be gone when the app quits.
-            _ = self.owner.send(value);
-        }
+        // The pool may be gone when the app quits.
+        _ = self.owner.send(self.value.take());
     }
 }
 
