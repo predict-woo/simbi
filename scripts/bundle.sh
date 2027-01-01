@@ -17,6 +17,7 @@ if [ "${1:-}" = --release ]; then
     NAME=Simbi
     IDENTIFIER=app.getsimbi.mac
     PROFILE=release
+    command -v cargo-about >/dev/null || { echo "a release needs: cargo install --locked cargo-about" >&2; exit 1; }
 else
     VERSION=0.0.0-dev
     # Its own identifier keeps its settings and its permissions apart from the installed app's.
