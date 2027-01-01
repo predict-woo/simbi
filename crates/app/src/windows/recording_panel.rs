@@ -15,7 +15,7 @@ use gpui_kit::{
     WindowKind, WindowOptions, div, point, px, size, text, transparent_black,
 };
 use simbi_core::NoteFolder;
-use simbi_menu_bar::{Anchor, Look, Panel, SHRINKING};
+use simbi_menu_bar::{Anchor, Look, Margin, Panel, SHRINKING};
 
 use super::show_main;
 use crate::app::Simbi;
@@ -33,9 +33,10 @@ pub const RECORDING_PANEL: &str = "RecordingPanel";
 const SIZE: Size<Pixels> = size(px(340.), px(440.));
 /// As round as the glass of the Mac's own panels.
 const RADIUS: Pixels = px(28.);
-/// How much larger the window is on each side. The light around the glass needs some space.
+/// How much larger the window is at the sides and below. The light around the glass needs some space.
 const MARGIN: Pixels = px(24.);
-/// Between the menu bar and the panel.
+/// Between the menu bar and the panel, which is also all that the window has above it: over the menu
+/// bar it would take the clicks meant for the item.
 const GAP: Pixels = px(6.);
 /// Between the panel and the sides of the display.
 const EDGE: Pixels = px(8.);
@@ -115,8 +116,8 @@ fn place(anchor: Anchor, screen: Pixels) -> (Bounds<Pixels>, Pixels) {
     let (item, below) = (px(anchor.x as f32), px(anchor.y as f32));
     let furthest = (screen - EDGE - SIZE.width).max(EDGE);
     let left = (item - SIZE.width / 2.).clamp(EDGE, furthest) - MARGIN;
-    let window = SIZE + size(MARGIN * 2., MARGIN * 2.);
-    (Bounds::new(point(left, below + GAP - MARGIN), window), item - left)
+    let window = SIZE + size(MARGIN * 2., GAP + MARGIN);
+    (Bounds::new(point(left, below), window), item - left)
 }
 
 impl RecordingPanel {
@@ -157,7 +158,7 @@ impl RecordingPanel {
             return;
         }
         self.window = Some(window.window_handle());
-        self.sheet = Panel::new(window, MARGIN.into(), RADIUS.into(), origin.into());
+        self.sheet = Panel::new(window, Margin { top: GAP.into(), rest: MARGIN.into() }, RADIUS.into(), origin.into());
         self.follow_theme(cx);
         window.focus(&self.focus, cx);
         self._subscriptions.extend([
@@ -291,10 +292,13 @@ impl Render for RecordingPanel {
             .on_action(cx.listener(|this, _: &CloseWindow, _, cx| this.close(cx)))
             .size_full()
             .p(MARGIN)
+            .pt(GAP)
             .text_color(theme.foreground)
             .child(
                 v_flex()
                     .size_full()
+                    // Nobody sees that the window goes on there.
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close(cx)))
                     .child(header)
                     .children(troubles)
                     .child(line())

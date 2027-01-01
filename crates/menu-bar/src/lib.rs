@@ -11,5 +11,5 @@ mod target;
 
 pub use item::{Anchor, Entry, Event, StatusItem};
 pub use motion::SHRINKING;
-pub use panel::{Look, Panel};
+pub use panel::{Look, Margin, Panel};
 pub use picture::Picture;

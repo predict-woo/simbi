@@ -37,12 +37,18 @@ pub struct Look {
     pub tint: [f64; 4],
 }
 
+/// What the sheet leaves free at the edges of the window, where the glass casts its light.
+#[derive(Clone, Copy, Debug)]
+pub struct Margin {
+    pub top: f64,
+    pub rest: f64,
+}
+
 impl Panel {
-    /// The sheet leaves `margin` free at the window's edges, where the glass casts its light.
     /// `origin` is how far from the left edge of the window the panel comes out of the menu bar.
     ///
     /// `None` if this isn't a window of this Mac.
-    pub fn new(window: &impl HasWindowHandle, margin: f64, radius: f64, origin: f64) -> Option<Self> {
+    pub fn new(window: &impl HasWindowHandle, margin: Margin, radius: f64, origin: f64) -> Option<Self> {
         let main_thread = MainThreadMarker::new()?;
         let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else { return None };
         // SAFETY: the handle has a pointer to a view, which lives at least as long as the borrow
@@ -55,8 +61,8 @@ impl Panel {
         let NSRect { origin: corner, size } = content.bounds();
         let sheet = Sheet::new(radius, main_thread);
         sheet.view().setFrame(NSRect::new(
-            NSPoint::new(corner.x + margin, corner.y + margin),
-            NSSize::new(size.width - 2. * margin, size.height - 2. * margin),
+            NSPoint::new(corner.x + margin.rest, corner.y + if content.isFlipped() { margin.top } else { margin.rest }),
+            NSSize::new(size.width - 2. * margin.rest, size.height - margin.top - margin.rest),
         ));
         sheet.view().setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
@@ -65,7 +71,7 @@ impl Panel {
         // Only layers that were there in an earlier frame can move.
         content.setWantsLayer(true);
         content.layer()?.setOpacity(0.);
-        let top = if content.isFlipped() { margin } else { size.height - margin };
+        let top = if content.isFlipped() { margin.top } else { size.height - margin.top };
         Some(Self { content, sheet, origin: CGPoint::new(origin, top) })
     }
 

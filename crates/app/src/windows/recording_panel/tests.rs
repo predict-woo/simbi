@@ -1,7 +1,7 @@
 use std::fs;
 use std::time::Duration;
 
-use gpui_kit::{TestAppContext, VisualTestContext};
+use gpui_kit::{Modifiers, TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::menus;
@@ -27,13 +27,25 @@ fn the_panel_is_under_the_item_and_stays_on_the_display() {
     let screen = px(1512.);
     let left_of = |x| {
         let (window, origin) = place(Anchor { display: 1, x, y: 33. }, screen);
-        assert_eq!(window.top() + MARGIN, px(39.));
+        assert_eq!(window.top(), px(33.), "nothing of it covers the menu bar, where a click closes the panel");
         assert_eq!(window.left() + origin, px(x as f32), "it grows out of the item");
         f32::from(window.left() + MARGIN)
     };
     assert_eq!(left_of(900.), 900. - 170.);
     assert_eq!(left_of(1500.), 1512. - 340. - 8.);
     assert_eq!(left_of(20.), 8.);
+}
+
+#[gpui_kit::test]
+fn a_click_next_to_the_panel_closes_it_and_one_on_it_does_not(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    let (panel, window) = open(&app, cx);
+    let click = |x, y| {
+        VisualTestContext::from_window(window, cx).simulate_click(point(x, y), Modifiers::none());
+        panel.read_with(cx, |panel, _| panel.is_closed)
+    };
+    assert!(!click(MARGIN + SIZE.width / 2., GAP + SIZE.height / 2.));
+    assert!(click(MARGIN / 2., GAP + SIZE.height / 2.), "on its invisible edge");
 }
 
 #[gpui_kit::test]
