@@ -8,7 +8,7 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, ClipboardItem, Context, Entity, FontWeight, IntoElement, ParentElement as _,
-    PathPromptOptions, Render, Styled as _, Subscription, Window, div,
+    PathPromptOptions, Render, Styled as _, Subscription, Window, div, text,
 };
 use simbi_core::NoteFolder;
 use simbi_core::transcript::speaker::RenameError;
@@ -180,7 +180,7 @@ impl Render for TranscriptPanel {
             .h_8()
             .px_3()
             .gap_1()
-            .child(div().flex_1().text_sm().font_weight(FontWeight::SEMIBOLD).child("Transcript"))
+            .child(div().flex_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(text!("Transcript")))
             .when(has_speech, |header| {
                 header.child(
                     icon_button("copy-transcript", IconName::Copy, "Copy transcript")
@@ -199,11 +199,11 @@ impl Render for TranscriptPanel {
             .gap_1()
             .text_sm()
             .text_center()
-            .child("Nothing recorded yet")
+            .child(text!("Nothing recorded yet"))
             .child(
                 div()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Record a conversation and Simbi writes down who said what."),
+                    .child(text!("Record a conversation and Simbi writes down who said what.")),
             )
             .when(can_import, |empty| {
                 empty.child(import.mt_2().on_click(cx.listener(|this, _, window, cx| this.choose_import(window, cx))))

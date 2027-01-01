@@ -30,6 +30,8 @@ struct Palette {
     tint: Hsla,
     hover: Hsla,
     pressed: Hsla,
+    /// The chosen one of several in a row. It stands out from `tint`.
+    chosen: Hsla,
     accent: Hsla,
     accent_hover: Hsla,
     accent_pressed: Hsla,
@@ -55,6 +57,7 @@ impl Palette {
             tint: oklch(0.93, 0.009, MOSS),
             hover: oklch(0.925, 0.011, MOSS),
             pressed: oklch(0.89, 0.014, MOSS),
+            chosen: oklch(0.995, 0.002, MOSS),
             accent: oklch(0.47, 0.09, MOSS),
             accent_hover: oklch(0.43, 0.085, MOSS),
             accent_pressed: oklch(0.39, 0.078, MOSS),
@@ -80,6 +83,7 @@ impl Palette {
             tint: oklch(0.275, 0.009, MOSS),
             hover: oklch(0.29, 0.011, MOSS),
             pressed: oklch(0.33, 0.014, MOSS),
+            chosen: oklch(0.37, 0.014, MOSS),
             accent: oklch(0.79, 0.14, MOSS),
             accent_hover: oklch(0.83, 0.14, MOSS),
             accent_pressed: oklch(0.74, 0.13, MOSS),
@@ -143,6 +147,9 @@ impl Palette {
         colors.title_bar = hex(self.desk);
         colors.title_bar_border = hex(self.line);
         colors.tab_bar_segmented = hex(self.tint);
+        colors.tab_active = hex(self.chosen);
+        colors.tab_active_foreground = hex(self.ink);
+        colors.tab_foreground = hex(self.quiet_ink);
         colors.scrollbar = hex(self.paper.opacity(0.));
         colors.scrollbar_thumb = hex(self.quiet_ink.opacity(0.4));
         colors.scrollbar_thumb_hover = hex(self.quiet_ink.opacity(0.6));

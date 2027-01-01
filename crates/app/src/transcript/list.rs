@@ -12,7 +12,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FollowMode, InteractiveElement as _,
-    IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Render, SharedString,
+    IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, list, px, rems,
 };
 use jiff::tz::TimeZone;
@@ -157,19 +157,26 @@ impl TranscriptList {
                 self.render_speech(index, &line, speaker, slot, text, continues, cx)
             }
             LineKind::Silence => {
-                let seconds = (line.end - line.start).as_secs_f32().round();
+                let text = format!("{} s of silence", (line.end - line.start).as_secs_f32().round());
                 div()
+                    .id(("line", index))
+                    .role(Role::ListItem)
+                    .aria_label(text.clone())
                     .w_full()
                     .py_1()
                     .text_xs()
                     .text_center()
                     .text_color(cx.theme().muted_foreground)
-                    .child(format!("{seconds} s of silence"))
+                    .child(text)
                     .into_any_element()
             }
             LineKind::Session { number, at } => {
                 let rule = || div().flex_1().h_px().bg(cx.theme().border);
+                let text = format!("Session {number} · {}", day_and_time(at));
                 h_flex()
+                    .id(("line", index))
+                    .role(Role::ListItem)
+                    .aria_label(text.clone())
                     .w_full()
                     .py_2()
                     .px_2()
@@ -177,7 +184,7 @@ impl TranscriptList {
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(rule())
-                    .child(format!("Session {number} · {}", day_and_time(at)))
+                    .child(text)
                     .child(rule())
                     .into_any_element()
             }
@@ -195,6 +202,7 @@ impl TranscriptList {
         continues: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let spoken = format!("{speaker}, {}: {text}", citation::render(line.start));
         let speaker = self.render_speaker(index, speaker, slot, cx).into_any_element();
         let theme = cx.theme();
         let start = line.start;
@@ -204,6 +212,8 @@ impl TranscriptList {
         let copied = text.clone();
         v_flex()
             .id(("line", index))
+            .role(Role::ListItem)
+            .aria_label(spoken)
             .w_full()
             .px_2()
             .py_1p5()
@@ -286,6 +296,9 @@ impl TranscriptList {
 impl Render for TranscriptList {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .id("transcript")
+            .role(Role::List)
+            .aria_label("Transcript")
             .size_full()
             .child(list(self.list.clone(), cx.processor(Self::render_line)).size_full().px_2())
             .vertical_scrollbar(&self.list)

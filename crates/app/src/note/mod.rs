@@ -15,7 +15,7 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div, text,
 };
 use simbi_core::NoteFolder;
 use simbi_core::transcript::citation;
@@ -77,8 +77,9 @@ impl NoteView {
         let jobs = jobs.update(cx, |jobs, cx| jobs.of(&note, cx));
 
         let title = cx.new(|cx| TitleField::new(note.name().as_str().to_owned().into(), window, cx));
-        let mut document = |path: PathBuf, text, placeholder: &'static str| {
+        let mut document = |path: PathBuf, text, label: &'static str, placeholder: &'static str| {
             let options = EditorOptions {
+                label: label.into(),
                 folder: note.path().to_owned(),
                 placeholder: placeholder.into(),
                 is_known_target: |target| citation::parse(target).is_some(),
@@ -86,8 +87,8 @@ impl NoteView {
             };
             cx.new(|cx| Document::new(path, text, options, &disk, window, cx))
         };
-        let my_notes = document(note.note_file(), my_notes, "Write anything");
-        let ai_notes = document(note.summary_file(), ai_notes, "");
+        let my_notes = document(note.note_file(), my_notes, "My notes", "Write anything");
+        let ai_notes = document(note.summary_file(), ai_notes, "AI notes", "");
         let files = cx.new(|cx| FileShelf::new(note.clone(), jobs.read(cx).files().clone(), cx));
         let transcript = cx.new(|cx| Transcript::new(note.clone(), transcript, &disk, cx));
         let panel = cx.new(|cx| TranscriptPanel::new(&note, transcript.clone(), jobs.clone(), window, cx));
@@ -332,11 +333,11 @@ impl NoteView {
                 .gap_2()
                 .text_sm()
                 .child(Spinner::new())
-                .child("Writing your AI notes")
+                .child(text!("Writing your AI notes"))
                 .child(
                     div()
                         .text_color(cx.theme().muted_foreground)
-                        .child("They are made from the transcript and your own notes."),
+                        .child(text!("They are made from the transcript and your own notes.")),
                 )
                 .into_any_element();
         }

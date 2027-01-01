@@ -3,8 +3,8 @@
 use gpui_kit::component::input::{Escape, InputEvent, Textarea, TextareaState};
 use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, relative,
+    App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, relative,
 };
 
 /// How far a long title grows before it scrolls.
@@ -39,17 +39,19 @@ impl TitleField {
                 .placeholder("Title")
                 .default_value(title.clone())
         });
-        let subscription = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+        let subscription = cx.subscribe_in(&input, window, |this, input, event, window, cx| match event {
             InputEvent::PressEnter { .. } => {
                 this.commit(window, cx);
                 cx.emit(TitleEvent::Left);
             }
-            InputEvent::Blur => this.commit(window, cx),
+            // It also comes when another app is brought to the front. The title keeps the
+            // focus then, and the user goes on typing when they are back.
+            InputEvent::Blur if !input.focus_handle(cx).is_focused(window) => this.commit(window, cx),
             InputEvent::Change => {
                 let typed = Some(this.typed(cx)).filter(|typed| *typed != this.title);
                 cx.emit(TitleEvent::Typed(typed));
             }
-            InputEvent::Focus => {}
+            InputEvent::Blur | InputEvent::Focus => {}
         });
         Self { title, input, _subscription: subscription }
     }

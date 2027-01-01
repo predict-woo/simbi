@@ -42,6 +42,7 @@ impl TextFile {
         let ShownText { path, title, hint } = shown;
         let options = EditorOptions {
             folder: path.parent().map(Into::into).unwrap_or_default(),
+            label: title.clone(),
             placeholder: "Write anything".into(),
             ..EditorOptions::default()
         };

@@ -11,8 +11,9 @@ use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Task, Window, div, px, size,
+    App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px,
+    size, text,
 };
 use simbi_audio::Permission;
 use simbi_codex::{SetupState, suggested_choice};
@@ -272,6 +273,9 @@ fn render_step(step: Step, is_last: bool, cx: &App) -> impl IntoElement {
         }
     };
     h_flex()
+        .id(step.title)
+        .role(Role::Group)
+        .aria_label(format!("{}. {}", step.title, step.text))
         .px_4()
         .py_3()
         .gap_3()
@@ -333,8 +337,8 @@ impl Render for Setup {
                         .items_center()
                         .gap_1()
                         .pt_2()
-                        .child(div().text_2xl().font_weight(FontWeight::BOLD).child("Welcome to Simbi"))
-                        .child(div().text_color(theme.muted_foreground).child(TAGLINE)),
+                        .child(div().text_2xl().font_weight(FontWeight::BOLD).child(text!("Welcome to Simbi")))
+                        .child(div().text_color(theme.muted_foreground).child(text!(TAGLINE))),
                 )
                 .child(list)
                 .children(self.failure.clone().map(Banner::new))

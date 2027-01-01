@@ -27,6 +27,27 @@ impl Render for Editor {
         let text = div()
             .id("markdown-editor")
             .test_support()
+            .role(Role::MultilineTextInput)
+            .aria_label(self.options.label.clone())
+            .aria_placeholder(self.options.placeholder.clone())
+            .a11y_synthetic_children({
+                let (text, selection, is_read_only) = (self.spoken_text(window), self.core.sel, self.read_only);
+                move |builder| {
+                    if let Some(text) = text {
+                        text.push(selection, builder);
+                    }
+                    if is_read_only {
+                        builder.parent_node().set_read_only();
+                    }
+                }
+            })
+            .on_a11y_action(AccessibleAction::SetTextSelection, {
+                let editor = cx.weak_entity();
+                move |data, _, cx| {
+                    // Nothing to select in an editor that is gone.
+                    _ = editor.update(cx, |this, cx| this.select_spoken(data, cx));
+                }
+            })
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
             .size_full()

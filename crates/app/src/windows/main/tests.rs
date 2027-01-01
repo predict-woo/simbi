@@ -18,8 +18,19 @@ impl Desk {
         app.add_notes(notes, cx);
         cx.update(show_main);
         app.settle(cx);
-        let window = cx.windows()[0];
-        Self { app, window }
+        let desk = Self { app, window: cx.windows()[0] };
+        desk.bring_to_front(cx);
+        desk
+    }
+
+    fn bring_to_front(&self, cx: &mut TestAppContext) {
+        self.window.update(cx, |_, window, _| window.activate_window()).unwrap();
+        cx.run_until_parked();
+    }
+
+    /// Another app comes to the front.
+    fn leave(&self, cx: &mut TestAppContext) {
+        VisualTestContext::from_window(self.window, cx).deactivate_window();
     }
 
     fn select(&self, note: &str, cx: &mut TestAppContext) {
@@ -118,6 +129,45 @@ fn a_title_that_is_being_typed_counts_however_the_note_is_left(cx: &mut TestAppC
     cx.dispatch_action(desk.window, CloseWindow);
     desk.app.settle(cx);
     assert!(desk.app.path("Retro").exists());
+}
+
+#[gpui_kit::test]
+fn a_title_can_be_finished_after_a_look_at_another_app(cx: &mut TestAppContext) {
+    let desk = Desk::with_notes(&[], cx);
+    desk.app.simbi.library.update(cx, |library, cx| library.create_note(None, cx));
+    desk.app.settle(cx);
+    desk.leave(cx);
+    desk.bring_to_front(cx);
+    cx.simulate_input(desk.window, "Stand");
+    desk.leave(cx);
+    desk.bring_to_front(cx);
+    cx.simulate_input(desk.window, "up");
+    cx.simulate_keystrokes(desk.window, "enter");
+    desk.app.settle(cx);
+    assert!(desk.app.path("Standup").exists());
+}
+
+#[gpui_kit::test]
+fn a_title_takes_effect_when_the_user_clicks_into_the_text(cx: &mut TestAppContext) {
+    let desk = Desk::with_notes(&[], cx);
+    desk.app.simbi.library.update(cx, |library, cx| library.create_note(None, cx));
+    desk.app.settle(cx);
+    cx.simulate_input(desk.window, "Standup");
+    desk.click_text(cx);
+    desk.app.settle(cx);
+    assert!(desk.app.path("Standup").exists());
+}
+
+#[gpui_kit::test]
+fn a_screen_reader_finds_the_notes_and_what_is_open(cx: &mut TestAppContext) {
+    let desk = Desk::with_notes(&["Standup", "Weekly"], cx);
+    desk.open("Weekly", cx);
+    let mut window = VisualTestContext::from_window(desk.window, cx);
+    window.simulate_accessibility_activation();
+    let tree = window.update(|window, _| window.debug_a11y_tree_json()).expect("there is a tree");
+    for expected in ["Standup", "TreeItem", "My notes", "MultilineTextInput", "Nothing recorded yet"] {
+        assert!(tree.contains(expected), "{expected} is missing in {tree}");
+    }
 }
 
 #[gpui_kit::test]

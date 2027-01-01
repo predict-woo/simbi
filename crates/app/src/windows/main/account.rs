@@ -6,7 +6,7 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, Context, Div, FontWeight, IntoElement, ParentElement as _, Render, Styled as _, Task, Window, div,
-    px,
+    px, text,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -128,9 +128,11 @@ fn titled(plan: &str) -> String {
 impl Render for AccountPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match &self.state {
-            State::Loading { .. } => h_flex().gap_2().child(Spinner::new()).child("Asking Codex…").into_any_element(),
+            State::Loading { .. } => {
+                h_flex().gap_2().child(Spinner::new()).child(text!("Asking Codex…")).into_any_element()
+            }
             State::Loaded(status) => self.render_status(&status.clone(), cx),
-            State::Failed => div().child("Codex doesn't answer. Try again in a moment.").into_any_element(),
+            State::Failed => div().child(text!("Codex doesn't answer. Try again in a moment.")).into_any_element(),
         };
         div().w(px(260.)).text_sm().child(content)
     }

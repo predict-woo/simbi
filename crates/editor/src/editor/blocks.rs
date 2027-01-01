@@ -140,6 +140,7 @@ impl Editor {
                 .child(
                     Checkbox::new(("task", id.0))
                         .checked(*done)
+                        .accessibility_label(self.text_of(id).to_owned())
                         .disabled(self.read_only)
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_task(id, cx))),
                 )

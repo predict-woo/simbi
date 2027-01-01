@@ -5,7 +5,7 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Task, Window, div, px, size,
+    SharedString, Styled as _, Subscription, Task, Window, div, px, size, text,
 };
 use simbi_codex::{TerminalLaunch, ThreadHold};
 use simbi_core::NoteFolder;
@@ -91,7 +91,7 @@ impl ThreadView {
                 .size_full()
                 .items_center()
                 .justify_center()
-                .child(h_flex().gap_2().text_sm().child(Spinner::new()).child("Connecting to Codex…"))
+                .child(h_flex().gap_2().text_sm().child(Spinner::new()).child(text!("Connecting to Codex…")))
                 .into_any_element(),
             State::Shown { terminal, .. } => terminal.clone().into_any_element(),
             State::Failed => div()

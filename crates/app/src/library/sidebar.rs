@@ -14,8 +14,8 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight,
-    InteractiveElement as _, IntoElement, KeyBinding, MouseButton, ParentElement as _, Render, ScrollStrategy,
-    StatefulInteractiveElement as _, Styled as _, Subscription, UniformListScrollHandle, Window, actions, div, rems,
+    InteractiveElement as _, IntoElement, KeyBinding, MouseButton, ParentElement as _, Render, Role, ScrollStrategy,
+    StatefulInteractiveElement, Styled as _, Subscription, UniformListScrollHandle, Window, actions, div, rems,
     uniform_list,
 };
 use simbi_core::tree::FileId;
@@ -230,12 +230,11 @@ impl Sidebar {
         let row = &self.rows[index];
         let is_open = self.library.read(cx).open_path() == Some(row.path.as_path());
         let has_cursor = self.cursor.as_deref() == Some(row.path.as_path()) && self.focus.is_focused(window);
-        let is_folder = matches!(row.kind, RowKind::Folder { .. });
-        let icon = match row.kind {
-            RowKind::Folder { is_unfolded: true } => Some(IconName::ChevronDown),
-            RowKind::Folder { is_unfolded: false } => Some(IconName::ChevronRight),
-            RowKind::Note => None,
-            RowKind::File => Some(IconName::Paperclip),
+        let (icon, is_unfolded) = match row.kind {
+            RowKind::Folder { is_unfolded: true } => (Some(IconName::ChevronDown), Some(true)),
+            RowKind::Folder { is_unfolded: false } => (Some(IconName::ChevronRight), Some(false)),
+            RowKind::Note => (None, None),
+            RowKind::File => (Some(IconName::Paperclip), None),
         };
         let name = match &self.renaming {
             Some(renaming) if renaming.path == row.path => div()
@@ -259,6 +258,12 @@ impl Sidebar {
 
         h_flex()
             .id(("row", index))
+            .role(Role::TreeItem)
+            .aria_label(row.name.clone())
+            .aria_level(row.depth + 1)
+            .aria_selected(is_open)
+            .when(has_cursor, StatefulInteractiveElement::aria_active_descendant)
+            .when_some(is_unfolded, StatefulInteractiveElement::aria_expanded)
             .relative()
             .w_full()
             .h_7()
@@ -279,7 +284,7 @@ impl Sidebar {
                     } else {
                         theme.sidebar_foreground
                     })
-                    .when(is_folder, |item| item.font_weight(FontWeight::MEDIUM))
+                    .when(is_unfolded.is_some(), |item| item.font_weight(FontWeight::MEDIUM))
                     .when(!is_open, |item| item.hover(|item| item.bg(hover)))
                     .when(is_open, |item| item.bg(theme.sidebar_accent).text_color(theme.sidebar_accent_foreground))
                     .when(has_cursor && !is_open, |item| item.border_color(theme.ring))
@@ -323,6 +328,8 @@ impl Render for Sidebar {
             .pb_4();
         v_flex()
             .id("sidebar-list")
+            .role(Role::Tree)
+            .aria_label("Notes")
             .size_full()
             .track_focus(&self.focus)
             .key_context(KEY_CONTEXT)

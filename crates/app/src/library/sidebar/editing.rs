@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{AppContext as _, Context, Entity, Subscription, Window};
+use gpui_kit::{AppContext as _, Context, Entity, Focusable as _, Subscription, Window};
 
 use super::{Rename, Sidebar, Trash};
 use crate::library::rows::{Row, RowKind};
@@ -44,13 +44,14 @@ impl Sidebar {
             input.focus(window, cx);
             input.select_all(window, cx);
         });
-        let subscription = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+        let subscription = cx.subscribe_in(&input, window, |this, input, event, window, cx| match event {
             InputEvent::PressEnter { .. } => {
                 this.finish_renaming(cx);
                 window.focus(&this.focus, cx);
             }
-            InputEvent::Blur => this.finish_renaming(cx),
-            InputEvent::Change | InputEvent::Focus => {}
+            // The name keeps the focus when another app is brought to the front.
+            InputEvent::Blur if !input.focus_handle(cx).is_focused(window) => this.finish_renaming(cx),
+            InputEvent::Blur | InputEvent::Change | InputEvent::Focus => {}
         });
         self.renaming = Some(Renaming { path, name: input, _subscription: subscription });
         cx.notify();

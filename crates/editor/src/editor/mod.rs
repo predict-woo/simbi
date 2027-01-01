@@ -13,6 +13,7 @@ mod pointer;
 mod popup;
 mod render;
 mod spelling;
+mod spoken;
 mod table;
 mod toolbar;
 mod typing;
@@ -39,6 +40,7 @@ use form::Form;
 use insert_menu::InsertMenu;
 use pointer::Drag;
 use spelling::Spelling;
+use spoken::SpokenText;
 
 /// How far past the visible part lines are laid out, so that the caret always
 /// has a neighbor to move to.
@@ -46,6 +48,8 @@ const OVERDRAW: Pixels = px(600.);
 
 /// What an editor is for.
 pub struct EditorOptions {
+    /// What VoiceOver calls the editor.
+    pub label: SharedString,
     /// The folder of the file, which relative image paths start from.
     pub folder: PathBuf,
     /// Shown while there is no text.
@@ -59,6 +63,7 @@ pub struct EditorOptions {
 impl Default for EditorOptions {
     fn default() -> Self {
         Self {
+            label: "Text".into(),
             folder: PathBuf::new(),
             placeholder: "Write your note…".into(),
             is_known_target: |_| false,
@@ -92,6 +97,7 @@ pub struct Editor {
     highlights: HighlightCache,
     equations: EquationCache,
     spelling: Spelling,
+    spoken: Option<Rc<SpokenText>>,
 
     /// The caret is at the end of a wrapped row, not at the start of the next.
     caret_at_row_end: bool,
@@ -141,6 +147,7 @@ impl Editor {
             highlights: HighlightCache::default(),
             equations: EquationCache::default(),
             spelling: Spelling::new(),
+            spoken: None,
             caret_at_row_end: false,
             goal_x: None,
             composing: None,

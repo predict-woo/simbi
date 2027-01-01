@@ -6,7 +6,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, Div, FontWeight, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, rems,
+    AnyElement, App, Div, FontWeight, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, rems, text,
 };
 use simbi_codex::SetupState;
 use simbi_core::tree::NodeKind;
@@ -43,8 +43,8 @@ fn page(icon: IconName, title: impl Into<SharedString>, text: impl Into<SharedSt
         .px_6()
         .text_center()
         .child(div().pb_2().child(Icon::new(icon).large().text_color(theme.muted_foreground)))
-        .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(title.into()))
-        .child(div().max_w(rems(26.)).text_sm().text_color(theme.muted_foreground).child(text.into()))
+        .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(text!(title)))
+        .child(div().max_w(rems(26.)).text_sm().text_color(theme.muted_foreground).child(text!(text)))
 }
 
 fn welcome(cx: &App) -> AnyElement {
@@ -64,7 +64,7 @@ fn welcome(cx: &App) -> AnyElement {
     let connect =
         Button::new("connect").primary().label(label).on_click(move |_, _, cx| codex.read(cx).continue_setup(cx));
     page(IconName::AudioLines, "Welcome to Simbi", TAGLINE, cx)
-        .child(div().pt_4().text_sm().child(hint))
+        .child(div().pt_4().text_sm().child(text!(hint)))
         .child(h_flex().pt_2().gap_2().child(connect).child(new_note.outline()))
         .into_any_element()
 }

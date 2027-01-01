@@ -3,7 +3,10 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
-use gpui_kit::{App, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div, rems};
+use gpui_kit::{
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, rems,
+};
 
 use super::icon_button;
 
@@ -42,6 +45,9 @@ impl RenderOnce for Banner {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         h_flex()
+            .id(ElementId::Name(self.message.clone()))
+            .role(Role::Alert)
+            .aria_label(self.message.clone())
             .w_full()
             .flex_shrink_0()
             .items_start()

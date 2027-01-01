@@ -12,7 +12,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, FontWeight, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Window, div, relative,
+    SharedString, Styled as _, Subscription, Window, div, relative, text,
 };
 use simbi_codex::FixerStatus;
 use simbi_core::transcript::{citation, speaker};
@@ -199,7 +199,7 @@ impl Deck {
         (left > 0).then(|| {
             let text =
                 if status.hold.is_some() { format!("{left} waiting") } else { format!("Transcribing, {left} left") };
-            div().truncate().text_xs().text_color(cx.theme().muted_foreground).child(text).into_any_element()
+            div().truncate().text_xs().text_color(cx.theme().muted_foreground).child(text!(text)).into_any_element()
         })
     }
 
@@ -256,7 +256,7 @@ impl Deck {
                             row.child(fixer_button(self.jobs.read(cx).note().clone()))
                         }),
                 )
-                .child(div().text_xs().text_color(theme.muted_foreground).child(step.text))
+                .child(div().text_xs().text_color(theme.muted_foreground).child(text!(step.text)))
                 .children(step.fraction.map(|fraction| Progress::new("import").value(fraction * 100.).h_1()))
                 .into_any_element(),
         )
@@ -302,7 +302,7 @@ fn time(position: Duration) -> Div {
 }
 
 fn working(text: impl Into<SharedString>) -> Div {
-    h_flex().gap_2().text_sm().child(Spinner::new().small()).child(div().flex_1().min_w_0().child(text.into()))
+    h_flex().gap_2().text_sm().child(Spinner::new().small()).child(div().flex_1().min_w_0().child(text!(text)))
 }
 
 fn preparation(models: &ModelStatus) -> String {

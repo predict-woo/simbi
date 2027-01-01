@@ -3,8 +3,8 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Entity, EntityInputHandler as _, Focusable as _, TestAppContext, Window,
-    component::Root, point, px, size, test::TestWindowExt as _,
+    AnyWindowHandle, App, AppContext as _, Entity, EntityInputHandler as _, Focusable as _, TestAppContext,
+    VisualTestContext, Window, component::Root, point, px, size, test::TestWindowExt as _,
 };
 use simbi_editor::{Editor, EditorEvent, EditorOptions};
 
@@ -355,4 +355,17 @@ fn a_space_at_the_end_of_a_line_is_not_written_into_the_file(cx: &mut TestAppCon
     page.press("cmd-down", cx);
     page.type_text(" two", cx);
     assert_eq!(page.markdown(cx), "one two\n");
+}
+
+#[gpui_kit::test]
+fn a_screen_reader_gets_the_whole_text(cx: &mut TestAppContext) {
+    let page = Page::open("# Plan\n\n- [ ] Call Sam\n\n![A map](map.png)\n", cx);
+    VisualTestContext::from_window(page.window, cx).simulate_accessibility_activation();
+    page.type_text("My ", cx);
+    page.draw(cx);
+    let mut tree = String::new();
+    page.with_window(cx, |window, _| tree = window.debug_a11y_tree_json().expect("there is a tree"));
+    for text in ["My Plan\\n", "Call Sam\\n", "A map"] {
+        assert!(tree.contains(text), "{text} is missing in {tree}");
+    }
 }
