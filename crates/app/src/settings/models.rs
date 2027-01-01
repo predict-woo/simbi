@@ -3,11 +3,12 @@
 use std::rc::Rc;
 
 use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Sizable as _, h_flex};
-use gpui_kit::{App, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window};
+use gpui_kit::{App, IntoElement, ParentElement as _, RenderOnce, Styled as _, Window};
 use simbi_codex::{Model, efforts_for};
 use simbi_core::{AgentRole, ModelChoice};
+
+use crate::ui::choice_menu;
 
 /// What Codex picks by itself.
 const DEFAULT: &str = "Default";
@@ -65,23 +66,11 @@ fn menu(
     offered: Vec<String>,
     on_pick: impl Fn(Option<String>, &mut App) + 'static,
 ) -> impl IntoElement {
-    let label: SharedString = chosen.clone().unwrap_or_else(|| DEFAULT.into()).into();
     let choices = choices(chosen.as_deref(), offered);
-    let on_pick = Rc::new(on_pick);
-    Button::new((kind, role as usize))
-        .outline()
-        .small()
-        .label(label)
-        .dropdown_caret(true)
-        .accessibility_label(format!("{}: {kind}", role.title()))
-        .dropdown_menu(move |menu: PopupMenu, _, _| {
-            choices.iter().cloned().fold(menu.scrollable(true), |menu, choice| {
-                let label = choice.clone().unwrap_or_else(|| DEFAULT.into());
-                let on_pick = on_pick.clone();
-                let item = PopupMenuItem::new(label).checked(choice == chosen);
-                menu.item(item.on_click(move |_, _, cx| on_pick(choice.clone(), cx)))
-            })
-        })
+    let button = Button::new((kind, role as usize)).outline().small();
+    let name = format!("{}, {kind}", role.title());
+    let title = |choice: &Option<String>| choice.clone().unwrap_or_else(|| DEFAULT.into()).into();
+    choice_menu(button, name, chosen, choices, title, on_pick)
 }
 
 /// What a menu offers. A saved choice stays in it even if Codex no longer has it, or can't be

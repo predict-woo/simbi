@@ -11,6 +11,7 @@ use simbi_core::{AgentRole, Instructions, Settings, write_atomically};
 
 use crate::app::Simbi;
 use crate::settings::{ModelPicker, change};
+use crate::ui::OpensPopup as _;
 use crate::windows::{ShownText, show_text};
 
 pub fn page(cx: &App) -> SettingPage {
@@ -69,6 +70,7 @@ fn instructions_item(instructions: Instructions) -> SettingItem {
             .small()
             .icon(Icon::new(IconName::Ellipsis))
             .accessibility_label("More")
+            .opens_popup()
             .dropdown_menu(move |menu, _, _| {
                 menu.item(PopupMenuItem::new("Reveal in Finder").on_click(move |_, _, cx| {
                     restore_missing(instructions, cx);

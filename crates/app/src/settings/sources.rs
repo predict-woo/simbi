@@ -9,6 +9,7 @@ use simbi_audio::InputDevice;
 use simbi_core::Settings;
 
 use crate::app::Simbi;
+use crate::ui::OpensPopup as _;
 
 /// The user's choice of microphone, as `settings.json` stores it in two values.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,6 +108,7 @@ impl RenderOnce for SourcesButton {
                 IconName::Volume2,
                 IconName::VolumeX,
             )))
+            .opens_popup()
             .dropdown_menu_with_anchor(Anchor::BottomRight, |menu, _, cx| {
                 let settings = Simbi::global(cx).settings.read(cx).current();
                 let (microphone, system_audio) = (settings.mic_enabled, settings.system_audio_enabled);

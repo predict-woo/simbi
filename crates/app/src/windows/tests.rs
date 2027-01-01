@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
-use gpui_kit::TestAppContext;
+use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, point, px};
 
 use super::*;
-use crate::testing::TestApp;
+use crate::testing::{Spoken, TestApp};
 
 #[gpui_kit::test]
 fn a_window_that_is_open_comes_to_the_front_instead_of_opening_twice(cx: &mut TestAppContext) {
@@ -47,4 +47,23 @@ fn a_file_keeps_its_window_when_the_note_is_renamed(cx: &mut TestAppContext) {
     app.settle(cx);
     show(app.path("Weekly/note.md"), cx);
     assert_eq!(cx.windows().len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_screen_reader_can_press_every_button_of_the_settings(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    cx.update(show_settings);
+    app.settle(cx);
+    let window = cx.windows()[0];
+    let general = Spoken::in_window(window, cx);
+    assert!(general.contains("More"));
+    // These are disabled: a test has nothing to update.
+    assert_eq!(general.dead_buttons(), ["Check now", "New versions: Only notify me", "Channel: Stable"]);
+    for (y, setting) in [(92., "Microphone: System default"), (125., "Write AI notes")] {
+        VisualTestContext::from_window(window, cx).simulate_click(point(px(60.), px(y)), Modifiers::default());
+        app.settle(cx);
+        let page = Spoken::in_window(window, cx);
+        assert!(page.contains(setting), "{setting} is missing");
+        assert_eq!(page.dead_buttons(), Vec::<String>::new());
+    }
 }

@@ -4,7 +4,7 @@ use gpui_kit::{AnyWindowHandle, ClipboardItem, Modifiers, TestAppContext, Visual
 
 use super::*;
 use crate::menus::CloseWindow;
-use crate::testing::TestApp;
+use crate::testing::{Spoken, TestApp};
 
 /// The app with its main window, used the way a user does.
 struct Desk {
@@ -162,12 +162,20 @@ fn a_title_takes_effect_when_the_user_clicks_into_the_text(cx: &mut TestAppConte
 fn a_screen_reader_finds_the_notes_and_what_is_open(cx: &mut TestAppContext) {
     let desk = Desk::with_notes(&["Standup", "Weekly"], cx);
     desk.open("Weekly", cx);
-    let mut window = VisualTestContext::from_window(desk.window, cx);
-    window.simulate_accessibility_activation();
-    let tree = window.update(|window, _| window.debug_a11y_tree_json()).expect("there is a tree");
+    let spoken = Spoken::in_window(desk.window, cx);
     for expected in ["Standup", "TreeItem", "My notes", "MultilineTextInput", "Nothing recorded yet"] {
-        assert!(tree.contains(expected), "{expected} is missing in {tree}");
+        assert!(spoken.contains(expected), "{expected} is missing");
     }
+}
+
+#[gpui_kit::test]
+fn a_screen_reader_can_press_every_button(cx: &mut TestAppContext) {
+    let desk = Desk::with_notes(&["Standup"], cx);
+    fs::write(NoteFolder::new(desk.app.path("Standup")).transcript_file(), TRANSCRIPT).unwrap();
+    desk.open("Standup", cx);
+    let spoken = Spoken::in_window(desk.window, cx);
+    assert!(spoken.contains("Rename Dana"));
+    assert_eq!(spoken.dead_buttons(), Vec::<String>::new());
 }
 
 #[gpui_kit::test]

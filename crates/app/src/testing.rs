@@ -7,7 +7,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::{AppContext as _, TestAppContext};
+use gpui_kit::{AnyWindowHandle, AppContext as _, TestAppContext, VisualTestContext};
+use serde_json::Value;
 use simbi_audio::{Clip, ClipDevices, Pace, SAMPLE_RATE};
 use simbi_codex::testing::FakeServer;
 use simbi_codex::{Installation, TranscriptionError};
@@ -124,6 +125,7 @@ impl TestApp {
         self.add_notes(&[path], cx);
         NoteFolder::new(self.path(path))
     }
+
     /// Everything that could not be done from here on.
     pub fn failures(&self, cx: &mut TestAppContext) -> Rc<RefCell<Vec<Failure>>> {
         let failures = Rc::<RefCell<Vec<_>>>::default();
@@ -142,5 +144,40 @@ impl TestApp {
     /// Waits the way the app does when it quits: nothing happens on the main thread meanwhile.
     pub fn block_on<T>(&self, future: impl Future<Output = T>) -> T {
         self.runtime.block_on(future)
+    }
+}
+
+/// What a screen reader finds in a window.
+pub struct Spoken(Value);
+
+impl Spoken {
+    pub fn in_window(window: AnyWindowHandle, cx: &mut TestAppContext) -> Self {
+        let mut window = VisualTestContext::from_window(window, cx);
+        window.simulate_accessibility_activation();
+        let tree = window.update(|window, _| window.debug_a11y_tree_json()).expect("a screen reader is listening");
+        Self(serde_json::from_str(&tree).unwrap())
+    }
+
+    pub fn contains(&self, text: &str) -> bool {
+        self.0.to_string().contains(text)
+    }
+
+    /// The buttons that a screen reader cannot press. Disabled ones are among them.
+    pub fn dead_buttons(&self) -> Vec<String> {
+        let mut dead = Vec::new();
+        collect_dead_buttons(&self.0, &mut dead);
+        dead
+    }
+}
+
+fn collect_dead_buttons(value: &Value, dead: &mut Vec<String>) {
+    let can_be_pressed = value["on_action"].as_array().is_some_and(|actions| actions.contains(&"Click".into()));
+    if value["role"] == "Button" && !can_be_pressed {
+        dead.push(value["label"].as_str().unwrap_or("without a name").to_owned());
+    }
+    match value {
+        Value::Array(values) => values.iter().for_each(|value| collect_dead_buttons(value, dead)),
+        Value::Object(fields) => fields.values().for_each(|value| collect_dead_buttons(value, dead)),
+        _ => {}
     }
 }

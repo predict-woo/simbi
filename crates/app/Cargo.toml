@@ -26,6 +26,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true
 simbi-codex = { workspace = true, features = ["testing"] }
 simbi-recording = { workspace = true, features = ["testing"] }
 tempfile.workspace = true

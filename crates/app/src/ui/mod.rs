@@ -2,11 +2,13 @@
 
 mod banner;
 mod folder;
+mod popup;
 mod speaker;
 mod system_settings;
 
 pub use banner::Banner;
 pub use folder::{abbreviated, pick_folder};
+pub use popup::{OpensPopup, choice_menu};
 pub use speaker::SpeakerName;
 pub use system_settings::SystemSettings;
 

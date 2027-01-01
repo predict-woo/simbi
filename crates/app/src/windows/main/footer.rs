@@ -16,7 +16,7 @@ use simbi_core::updates::UpdateNotice;
 use super::account::AccountPanel;
 use crate::app::Simbi;
 use crate::menus::ShowSettings;
-use crate::ui::icon_button;
+use crate::ui::{OpensPopup as _, icon_button};
 use crate::updates::Updates;
 
 pub struct Footer {
@@ -54,7 +54,7 @@ impl Footer {
                 let account = self.account.clone();
                 return Popover::new("account")
                     .anchor(Anchor::BottomLeft)
-                    .trigger(button(theme.success, "Codex"))
+                    .trigger(button(theme.success, "Codex").opens_popup())
                     .open(account.is_some())
                     .on_open_change(cx.listener(|this, is_open: &bool, _, cx| {
                         this.account = is_open.then(|| cx.new(AccountPanel::new));

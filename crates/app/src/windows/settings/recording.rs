@@ -9,15 +9,19 @@ use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem, Sett
 
 use crate::app::Simbi;
 use crate::settings::{change, microphone_items, microphone_name};
+use crate::ui::OpensPopup as _;
 
 pub fn page(cx: &App) -> SettingPage {
     let settings = Simbi::global(cx).settings.read(cx).current();
     let microphone = SettingField::render(|_, _, cx| {
+        let name = microphone_name(cx);
         Button::new("microphone")
             .outline()
             .small()
-            .label(microphone_name(cx))
+            .accessibility_label(format!("Microphone: {name}"))
+            .label(name)
             .dropdown_caret(true)
+            .opens_popup()
             .dropdown_menu(|menu, _, cx| microphone_items(menu, cx))
     });
     let system_audio = SettingField::switch(

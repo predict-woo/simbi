@@ -21,7 +21,7 @@ use simbi_core::transcript::citation;
 
 use super::{Content, Line, LineKind, Transcript};
 use crate::theme::speaker_color;
-use crate::ui::SpeakerName;
+use crate::ui::{OpensPopup as _, SpeakerName};
 
 /// How long a cited line stays marked.
 const MARK_TIME: Duration = Duration::from_millis(1500);
@@ -265,6 +265,7 @@ impl TranscriptList {
                     .xsmall()
                     .px_0()
                     .accessibility_label(format!("Rename {speaker}"))
+                    .opens_popup()
                     .child(SpeakerName::new(speaker.clone(), slot)),
             )
             .on_open_change(cx.listener(move |this, is_open: &bool, window, cx| {

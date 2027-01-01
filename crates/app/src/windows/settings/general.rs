@@ -12,7 +12,7 @@ use simbi_core::updates::{UpdateChannel, UpdateMode};
 use simbi_core::{Home, relaunch_after_quit};
 
 use crate::app::Simbi;
-use crate::ui::{abbreviated, pick_folder};
+use crate::ui::{OpensPopup as _, abbreviated, choice_menu, pick_folder};
 use crate::updates::{Updates, app_name};
 
 pub fn page(cx: &App) -> SettingPage {
@@ -37,24 +37,34 @@ fn updates(cx: &App) -> SettingGroup {
             .on_click(move |_, _, cx| updates.update(cx, Updates::check))
     });
     let version = SettingItem::new(app_name(), check).description(updates.summary());
-    let mode = SettingField::dropdown(
-        UpdateMode::ALL.map(|mode| (mode.title().into(), mode.title().into())).to_vec(),
-        |cx| Simbi::global(cx).updates.read(cx).mode().title().into(),
-        |title, cx| {
-            if let Some(mode) = UpdateMode::ALL.into_iter().find(|mode| title == mode.title()) {
+    let mode = SettingField::render(move |_, _, cx| {
+        let button = Button::new("mode").outline().small().disabled(is_off);
+        let chosen = Simbi::global(cx).updates.read(cx).mode();
+        choice_menu(
+            button,
+            "New versions",
+            chosen,
+            UpdateMode::ALL.to_vec(),
+            |mode| mode.title().into(),
+            |mode, cx| {
                 Simbi::global(cx).updates.clone().update(cx, |updates, cx| updates.set_mode(mode, cx));
-            }
-        },
-    );
-    let channel = SettingField::dropdown(
-        UpdateChannel::ALL.map(|channel| (channel.title().into(), channel.title().into())).to_vec(),
-        |cx| Simbi::global(cx).updates.read(cx).channel().title().into(),
-        |title, cx| {
-            if let Some(channel) = UpdateChannel::ALL.into_iter().find(|channel| title == channel.title()) {
+            },
+        )
+    });
+    let channel = SettingField::render(move |_, _, cx| {
+        let button = Button::new("channel").outline().small().disabled(is_off);
+        let chosen = Simbi::global(cx).updates.read(cx).channel();
+        choice_menu(
+            button,
+            "Channel",
+            chosen,
+            UpdateChannel::ALL.to_vec(),
+            |channel| channel.title().into(),
+            |channel, cx| {
                 Simbi::global(cx).updates.clone().update(cx, |updates, cx| updates.set_channel(channel, cx));
-            }
-        },
-    );
+            },
+        )
+    });
     SettingGroup::new().title("Updates").items([
         version,
         SettingItem::new("New versions", mode).disabled(is_off),
@@ -71,6 +81,7 @@ fn folder_field() -> SettingField<gpui_kit::SharedString> {
             .small()
             .icon(Icon::new(IconName::Ellipsis))
             .accessibility_label("More")
+            .opens_popup()
             .dropdown_menu(|menu, _, cx| folder_items(menu, cx));
         let change = Button::new("change").outline().small().label("Change…").on_click(|_, window, cx| {
             let current = Simbi::global(cx).home.root().to_owned();
