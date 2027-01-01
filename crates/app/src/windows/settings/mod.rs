@@ -1,5 +1,6 @@
 //! The settings. They are the controls for `settings.json`, which can also be edited by hand.
 
+mod appearance;
 mod codex;
 mod general;
 mod recording;
@@ -59,6 +60,7 @@ impl Render for SettingsWindow {
             .searchable(false)
             .sidebar_width(px(170.))
             .page(general::page(cx))
+            .page(appearance::page())
             .page(writing::page())
             .page(recording::page(cx))
             .page(codex::page(cx));

@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, point, px};
+use simbi_core::{ColorTheme, Settings};
 
 use super::*;
 use crate::testing::{Spoken, TestApp};
@@ -60,11 +61,40 @@ fn a_screen_reader_can_press_every_button_of_the_settings(cx: &mut TestAppContex
     // These are disabled: a test has nothing to update.
     assert_eq!(general.dead_buttons(), ["Check now", "New versions: Only notify me", "Channel: Stable"]);
     // From the last page to the first, as a page that opens its groups moves the ones below it.
-    for (y, setting) in [(157., "Write AI notes"), (125., "Microphone: System default"), (92., "Check spelling")] {
+    for (y, setting) in
+        [(189., "Write AI notes"), (157., "Microphone: System default"), (125., "Check spelling"), (92., "Ocean")]
+    {
         VisualTestContext::from_window(window, cx).simulate_click(point(px(60.), px(y)), Modifiers::default());
         app.settle(cx);
         let page = Spoken::in_window(window, cx);
         assert!(page.contains(setting), "{setting} is missing");
         assert_eq!(page.dead_buttons(), Vec::<String>::new());
     }
+}
+
+#[gpui_kit::test]
+fn the_theme_picked_in_the_settings_colors_the_app_and_stays(cx: &mut TestAppContext) {
+    let app = TestApp::start(cx);
+    cx.update(show_settings);
+    app.settle(cx);
+    let window = cx.windows()[0];
+    let accent = |cx: &mut TestAppContext| cx.update(|cx| cx.theme().primary);
+    let moss = accent(cx);
+
+    VisualTestContext::from_window(window, cx).simulate_click(point(px(60.), px(92.)), Modifiers::default());
+    app.settle(cx);
+    assert!(Spoken::in_window(window, cx).is_selected("Moss"));
+    // To the chosen card, and one further.
+    window.update(cx, |_, window, cx| window.focus_next(cx)).unwrap();
+    VisualTestContext::from_window(window, cx).simulate_keystrokes("right");
+    app.settle(cx);
+
+    assert!(Spoken::in_window(window, cx).is_selected("Pine"));
+    assert_ne!(accent(cx), moss);
+    assert_eq!(Settings::current(&app.simbi.home).color_theme, ColorTheme::Pine);
+
+    // By hand, or from another Mac.
+    Settings::update(&app.simbi.home, |settings| settings.color_theme = ColorTheme::Moss).unwrap();
+    app.disk_changed(cx);
+    assert_eq!(accent(cx), moss);
 }

@@ -12,7 +12,7 @@ use crate::library::Library;
 use crate::settings::SettingsStore;
 use crate::sound::{Input, Microphones, Sound};
 use crate::updates::Updates;
-use crate::writing;
+use crate::{theme, writing};
 
 /// What works before there is a notes folder. The setup of a new Simbi has to do with this.
 #[derive(Clone)]
@@ -72,6 +72,7 @@ impl Simbi {
         let Foundation { flags, defaults, codex, sound } = foundation;
         let disk = cx.new(|_| Disk::default());
         let settings = cx.new(|cx| SettingsStore::new(home.clone(), &disk, cx));
+        theme::follow_settings(&settings, cx);
         writing::follow_settings(&settings, cx);
         let context = JobContext {
             agents: Agents::new(codex.read(cx).server().clone(), home.clone()),

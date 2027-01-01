@@ -2,13 +2,14 @@ use std::ops::{Index, IndexMut};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{FileError, Home, Instructions, json};
+use crate::{ColorTheme, FileError, Home, Instructions, json};
 
 /// The app-wide settings, `.simbi/settings.json` in the notes folder. A missing key
 /// means its default, so files from older versions keep working.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "Stored", into = "Stored")]
 pub struct Settings {
+    pub color_theme: ColorTheme,
     pub transcript_fixer_enabled: bool,
     pub ai_notes_enabled: bool,
     pub note_title_enabled: bool,
@@ -139,6 +140,7 @@ impl IndexMut<AgentRole> for ModelChoices {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            color_theme: ColorTheme::default(),
             transcript_fixer_enabled: true,
             ai_notes_enabled: true,
             note_title_enabled: true,
@@ -181,6 +183,7 @@ impl Settings {
 #[derive(Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Stored {
+    color_theme: ColorTheme,
     transcript_fixer_enabled: bool,
     ai_notes_enabled: bool,
     note_title_enabled: bool,
@@ -217,6 +220,7 @@ impl From<Settings> for Stored {
     fn from(settings: Settings) -> Self {
         let ModelChoices { fixer, converter, summary, title } = settings.models;
         Self {
+            color_theme: settings.color_theme,
             transcript_fixer_enabled: settings.transcript_fixer_enabled,
             ai_notes_enabled: settings.ai_notes_enabled,
             note_title_enabled: settings.note_title_enabled,
@@ -243,6 +247,7 @@ impl From<Stored> for Settings {
         let system_audio_enabled =
             stored.system_audio_enabled.unwrap_or_else(|| stored.audio_source.as_deref() != Some("mic"));
         Self {
+            color_theme: stored.color_theme,
             transcript_fixer_enabled: stored.transcript_fixer_enabled,
             ai_notes_enabled: stored.ai_notes_enabled,
             note_title_enabled: stored.note_title_enabled,
@@ -324,8 +329,10 @@ mod tests {
         assert_eq!(parse(stored), settings);
         let written = String::from_utf8(json::to_vec(&settings).unwrap()).unwrap();
         let (before_writing, _) = written.split_once(",\n  \"writing\": {").unwrap();
-        let expected =
-            stored.replace(" : ", ": ").replace("  \"systemAudio", "  \"spellCheckEnabled\": false,\n  \"systemAudio");
+        let expected = stored
+            .replace(" : ", ": ")
+            .replace("  \"fixerEffort", "  \"colorTheme\": \"moss\",\n  \"fixerEffort")
+            .replace("  \"systemAudio", "  \"spellCheckEnabled\": false,\n  \"systemAudio");
         assert_eq!(format!("{before_writing}\n}}"), expected, "the same but for the spacing and what is new");
     }
 
@@ -335,6 +342,17 @@ mod tests {
         assert_eq!(parse(r#"{"writing": {"vim": true}}"#).writing, vim);
         assert_eq!(parse("{}"), Settings::default());
         assert_eq!(parse(r#"{"chatModel": "gpt-5", "micEnabled": null}"#), Settings::default());
+    }
+
+    #[test]
+    fn every_color_theme_is_kept_and_an_unknown_one_is_the_default() {
+        for color_theme in ColorTheme::ALL {
+            let settings = Settings { color_theme, ..Settings::default() };
+            assert_eq!(json::from_slice::<Settings>(&json::to_vec(&settings).unwrap()).unwrap(), settings);
+        }
+        assert_eq!(parse(r#"{"colorTheme": "ocean"}"#).color_theme, ColorTheme::Ocean);
+        let from_a_later_version = parse(r#"{"colorTheme": "aurora", "micEnabled": false}"#);
+        assert_eq!(from_a_later_version, Settings { mic_enabled: false, ..Settings::default() });
     }
 
     #[test]

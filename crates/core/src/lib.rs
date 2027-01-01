@@ -3,6 +3,7 @@
 //! The files are the only source of truth. Everything here is synchronous and may be
 //! called from any thread.
 
+mod color_theme;
 mod defaults;
 mod file;
 mod file_name;
@@ -24,6 +25,7 @@ pub mod tree;
 pub mod updates;
 mod wall_clock;
 
+pub use color_theme::ColorTheme;
 pub use defaults::Defaults;
 pub use file::{FileError, write_atomically};
 pub use file_name::FileName;
