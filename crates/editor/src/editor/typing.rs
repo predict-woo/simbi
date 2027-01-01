@@ -9,13 +9,11 @@ use fdl_core::{
 use gpui_kit::*;
 
 use super::Editor;
-use crate::links::{insert_note_link, target_and_shown, typed_note_link};
 
 impl Editor {
     /// Inserts typed text and turns the Markdown it completes into formatting.
     pub(super) fn type_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        let is_known_target = self.options.is_known_target;
-        self.edit(cx, |core| {
+        self.write(cx, |core| {
             if text.is_empty() {
                 core.delete_selection();
                 return;
@@ -28,7 +26,6 @@ impl Editor {
                 "-" => {
                     core.markdown_divider();
                 }
-                "]" => link_typed_target(core, is_known_target),
                 _ => {}
             }
             core.markdown_inline_shortcut();
@@ -46,16 +43,6 @@ impl Editor {
 
     fn select_in_block(core: &mut Core, block: BlockId, range: Range<usize>) {
         core.sel = Selection { anchor: Pos::new(block, range.start), head: Pos::new(block, range.end) };
-    }
-}
-
-/// Makes a link of a `[[target]]` whose last bracket was just typed.
-fn link_typed_target(core: &mut Core, is_known_target: fn(&str) -> bool) {
-    let Pos { block, offset } = core.sel.head;
-    let Some(text) = core.text_of(block).filter(|_| !core.is_code(block)) else { return };
-    let typed = typed_note_link(&text.text[..offset]).map(|(range, inside)| (range, inside.to_owned()));
-    if let Some((range, inside)) = typed.filter(|(_, inside)| is_known_target(target_and_shown(inside).0)) {
-        insert_note_link(core, block, range, &inside);
     }
 }
 

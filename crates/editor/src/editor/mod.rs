@@ -15,6 +15,7 @@ mod render;
 mod spelling;
 mod spoken;
 mod table;
+mod targets;
 mod toolbar;
 mod typing;
 
@@ -43,6 +44,7 @@ use pointer::Drag;
 use spelling::Spelling;
 use spoken::SpokenText;
 use table::Tables;
+use targets::link_targets;
 
 /// How far past the visible part lines are laid out, so that the caret always
 /// has a neighbor to move to.
@@ -236,6 +238,16 @@ impl Editor {
             self.sync_lines();
             cx.emit(EditorEvent::Changed);
         }
+    }
+
+    /// Changes the text as someone writes it, after which it may say `[[target]]` or another one
+    /// than before.
+    fn write(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Core)) {
+        let is_known_target = self.options.is_known_target;
+        self.edit(cx, |core| {
+            change(core);
+            link_targets(core, is_known_target);
+        });
     }
 
     /// Follows up on the caret being somewhere else.

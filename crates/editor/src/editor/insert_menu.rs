@@ -13,8 +13,8 @@ use gpui_kit::{
     *,
 };
 
-use super::{Editor, movement::Direction};
-use crate::{actions::TurnInto, links::insert_note_link};
+use super::{Editor, movement::Direction, targets::link_targets};
+use crate::actions::TurnInto;
 
 /// An open menu. What is typed after the slash filters it.
 pub(super) struct InsertMenu {
@@ -123,13 +123,15 @@ impl Editor {
         let Some(menu) = self.insert_menu.take() else { return false };
         let Some(choice) = menu.choices.get(menu.selected) else { return false };
         let InsertMenu { block, typed, moment, .. } = menu;
+        let is_known_target = self.options.is_known_target;
         let mut equation = None;
         self.edit(cx, |core| {
-            core.replace_in_block(block, typed.clone(), "");
+            core.replace_in_block(block, typed, "");
             match choice.insert {
                 Insert::Timestamp => {
                     if let Some(moment) = moment {
-                        insert_note_link(core, block, typed.start..typed.start, &moment);
+                        core.insert_text(&format!("[[{moment}]]"));
+                        link_targets(core, is_known_target);
                     }
                 }
                 Insert::Turn(into) => core.turn_into(&[block], into.kind()),

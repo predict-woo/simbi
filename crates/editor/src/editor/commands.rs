@@ -38,7 +38,7 @@ impl Editor {
                 self.core.sel = Selection::caret(self.core.sel.anchor);
             }
         }
-        self.edit(cx, |core| match motion.direction() {
+        self.write(cx, |core| match motion.direction() {
             Direction::Back => core.backspace(),
             Direction::Forward => core.delete_forward(),
         });

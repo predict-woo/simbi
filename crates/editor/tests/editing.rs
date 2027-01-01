@@ -3,10 +3,17 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Entity, EntityInputHandler as _, Focusable as _, TestAppContext,
-    VisualTestContext, Window, component::Root, point, px, size, test::TestWindowExt as _,
+    AnyWindowHandle, App, AppContext as _, ClipboardItem, Entity, EntityInputHandler as _, Focusable as _,
+    TestAppContext, VisualTestContext, Window, component::Root, point, px, size, test::TestWindowExt as _,
 };
 use simbi_editor::{Editor, EditorEvent, EditorOptions};
+
+/// As the app has it: `m:ss` or `h:mm:ss`.
+fn is_time(target: &str) -> bool {
+    let parts: Vec<_> = target.split(':').collect();
+    let are_digits = parts.iter().all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()));
+    are_digits && (2..=3).contains(&parts.len()) && parts[1..].iter().all(|part| part.len() == 2)
+}
 
 struct Page {
     window: AnyWindowHandle,
@@ -25,7 +32,7 @@ impl Page {
         let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
             let options = EditorOptions {
                 folder: "/notes/Old".into(),
-                is_known_target: |target| target.contains(':'),
+                is_known_target: is_time,
                 current_moment: Some(Rc::new(|_| Some("12:34".into()))),
                 has_variables: true,
                 ..EditorOptions::default()
@@ -52,7 +59,7 @@ impl Page {
     }
 
     fn press(&self, keys: &str, cx: &mut TestAppContext) {
-        for key in keys.split(' ') {
+        for key in keys.split_whitespace() {
             self.with_window(cx, |window, cx| window.press(key, cx));
         }
     }
@@ -248,6 +255,53 @@ fn a_timestamp_typed_by_hand_is_one_at_once(cx: &mut TestAppContext) {
     page.events.borrow_mut().clear();
     page.click(40., 30., cx);
     assert_eq!(*page.events.borrow(), [EditorEvent::TargetClicked("1:02".into())]);
+}
+
+#[gpui_kit::test]
+fn a_timestamp_is_one_in_whatever_order_it_is_typed(cx: &mut TestAppContext) {
+    // What is typed, the keys that are pressed then, and what is typed after that.
+    for (first, keys, then, expected) in [
+        ("at [[]]", "left left", "12:34!", "at [[12:34]]!"),
+        ("at [[]] on", "left left left left left", "1:02:33", "at [[1:02:33]] on"),
+        ("at 12:34]]", "left left left left left left left", "[[", "at [[12:34]]"),
+        ("at [[12:345]]", "left left backspace", "!", "at [[12:34]]!"),
+        ("at [[12:3]]", "left left", "4", "at [[12:34]]"),
+        ("at [[12:34]]", "backspace", "5, or", "at [[12:35]], or"),
+        ("at [[12:34]]", "left backspace", "4", "at [[12:44]]"),
+        ("at [[1:02]]", "", ":33 or", "at [[1:02:33]] or"),
+        ("at [[12:34]]", "", "5", "at [[12:34]]5"),
+        ("**at** [[12:34|noon]]", "", "!", "**at** [[12:34|noon]]!"),
+        ("at [[12:34|]]", "", "!", "at [[12:34|]]!"),
+    ] {
+        let page = Page::open("", cx);
+        page.type_text(first, cx);
+        page.press(keys, cx);
+        page.type_text(then, cx);
+        assert_eq!(page.markdown(cx).trim_end(), expected, "{first} {keys} {then}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_timestamp_in_code_is_only_text(cx: &mut TestAppContext) {
+    for code in ["at `[[12:34]]` on", "```\n[[12:34]]\n```"] {
+        let page = Page::open(&format!("{code}\n"), cx);
+        page.press("right right right right x backspace", cx);
+        assert_eq!(page.markdown(cx).trim_end(), code);
+    }
+}
+
+#[gpui_kit::test]
+fn a_pasted_timestamp_is_one_and_undo_takes_it_back(cx: &mut TestAppContext) {
+    let page = Page::open("at\n", cx);
+    page.press("end", cx);
+    page.type_text(" ", cx);
+    cx.write_to_clipboard(ClipboardItem::new_string("[[12:34]\\]".into()));
+    page.press("cmd-v", cx);
+    assert_eq!(page.markdown(cx), "at [[12:34]]\n");
+    page.press("cmd-z cmd-z", cx);
+    assert!(!page.markdown(cx).contains("12:34"), "{}", page.markdown(cx));
+    page.press("cmd-shift-z cmd-shift-z", cx);
+    assert_eq!(page.markdown(cx), "at [[12:34]]\n");
 }
 
 #[gpui_kit::test]

@@ -8,7 +8,9 @@ use super::parse::number;
 /// The position a link target stands for. Anything that isn't exactly `m:ss` or
 /// `h:mm:ss` is a link to a page and gives `None`.
 pub fn parse(target: &str) -> Option<Duration> {
-    let parts = target.split(':').map(number).collect::<Option<Vec<_>>>()?;
+    // `12:3` is someone who is still writing.
+    let is_padded = target.split(':').skip(1).all(|part| part.len() == 2);
+    let parts = target.split(':').map(number).collect::<Option<Vec<_>>>().filter(|_| is_padded)?;
     let (hours, minutes, seconds) = match parts[..] {
         [minutes, seconds] => (0, minutes, seconds),
         [hours, minutes, seconds] if minutes < 60 => (hours, minutes, seconds),
@@ -38,9 +40,24 @@ mod tests {
 
     #[test]
     fn anything_else_is_not_a_position() {
-        for target in
-            ["12:71", "1:62:00", "::", "", "notes", "1:2:3:4", "-1:00", "1:-2", "+1:00", "5", "99999999999:00"]
-        {
+        for target in [
+            "12:71",
+            "1:62:00",
+            "::",
+            "",
+            "notes",
+            "1:2:3:4",
+            "-1:00",
+            "1:-2",
+            "+1:00",
+            "5",
+            "99999999999:00",
+            "12:3",
+            "12:034",
+            "1:2:03",
+            "1:02:3",
+            ":34",
+        ] {
             assert_eq!(parse(target), None, "{target}");
         }
     }

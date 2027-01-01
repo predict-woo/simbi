@@ -36,12 +36,12 @@ impl Editor {
             let url = text.trim();
             return self.edit(cx, |core| core.apply_marks(|marks| marks.link = Some(url.to_owned())));
         }
-        self.edit(cx, |core| core.paste_markdown(&text));
+        self.write(cx, |core| core.paste_markdown(&text));
     }
 
     pub(super) fn on_paste_plain(&mut self, _: &PasteWithoutFormatting, _: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
-        self.edit(cx, |core| core.paste_text(&text));
+        self.write(cx, |core| core.paste_text(&text));
     }
 
     /// The selection as Markdown. Part of one unformatted block is copied as
