@@ -78,7 +78,8 @@ impl Playback {
 
     /// Plays from `position`, also when it is playing already.
     pub fn play_from(&mut self, position: Duration) -> Result<(), PlaybackError> {
-        self.stop();
+        // The device stays open, so that one can skip quickly.
+        self.clear();
         let position = whole_samples_in(position).min(self.file.end());
         *self.progress.timeline() = Timeline::starting_at(position);
         self.engine.start()?;
@@ -120,11 +121,17 @@ impl Playback {
     }
 
     fn stop(&mut self) {
-        // First, so that it can't hand over anything after the engine has stopped.
+        self.clear();
+        self.engine.stop();
+    }
+
+    /// Falls silent, and is ready to play something else.
+    fn clear(&mut self) {
+        // First, so that it can't hand over anything after the engine has forgotten the rest.
         self.feeder = None;
         self.progress.playing.send_if_modified(|playing| std::mem::replace(playing, false));
         // Also when the engine stopped by itself: it would otherwise keep old blocks.
-        self.engine.stop();
+        self.engine.clear();
     }
 }
 

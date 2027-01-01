@@ -84,7 +84,7 @@ impl Engine {
         unsafe { self.engine.mainMixerNode().setOutputVolume(0.0) };
     }
 
-    /// Opens the output device.
+    /// Opens the output device, unless it is open.
     pub(super) fn start(&self) -> Result<(), PlaybackError> {
         // SAFETY: the engine is set up.
         let started = catch(|| unsafe { self.engine.startAndReturnError() })?;
@@ -100,13 +100,16 @@ impl Engine {
     }
 
     /// Forgets all blocks. Whether their callbacks are still called is up to macOS.
-    pub(super) fn stop(&self) {
+    pub(super) fn clear(&self) {
         // SAFETY: no conditions. The callbacks don't call back into the engine, which
         // would wait forever.
-        unsafe {
-            self.player.stop();
-            self.engine.stop();
-        }
+        unsafe { self.player.stop() };
+    }
+
+    /// Closes the output device. Opening it again takes tens of milliseconds.
+    pub(super) fn stop(&self) {
+        // SAFETY: as above.
+        unsafe { self.engine.stop() };
     }
 
     /// Adds `samples` to what is to be played. `on_played` is called when they have
