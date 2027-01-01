@@ -6,6 +6,7 @@ mod page;
 mod recording;
 #[cfg(test)]
 mod tests;
+mod writing;
 
 use std::iter;
 
@@ -45,7 +46,7 @@ struct Place {
 }
 
 fn pages(cx: &App) -> Vec<Page> {
-    vec![general::page(cx), recording::page(cx), codex::page(cx)]
+    vec![general::page(cx), writing::page(), recording::page(cx), codex::page(cx)]
 }
 
 impl SettingsWindow {

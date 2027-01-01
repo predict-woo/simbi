@@ -1,6 +1,7 @@
 //! The open note: its title, what the user and Codex wrote, and its files.
 
 mod files;
+mod links;
 mod snapshot;
 mod title;
 
@@ -20,7 +21,9 @@ use gpui_kit::{
 };
 use simbi_core::NoteFolder;
 use simbi_core::transcript::citation;
-use simbi_editor::{COLUMN_WIDTH, CurrentMoment, Editor, EditorEvent, EditorOptions, PAGE_INSET};
+use simbi_editor::{
+    CurrentMoment, LinkTarget, LinkTargets, MarkdownPage, PAGE_INSET, PAGE_WIDTH, PageEvent, PageOptions,
+};
 
 use crate::app::Simbi;
 use crate::documents::{Document, trouble_banner};
@@ -74,7 +77,7 @@ impl Activity {
 impl NoteView {
     pub fn new(snapshot: NoteSnapshot, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let NoteSnapshot { note, my_notes, ai_notes, transcript } = snapshot;
-        let Simbi { disk, settings, library, jobs, codex, .. } = Simbi::global(cx).clone();
+        let Simbi { disk, library, jobs, codex, .. } = Simbi::global(cx).clone();
         let jobs = jobs.update(cx, |jobs, cx| jobs.of(&note, cx));
 
         let title = cx.new(|cx| TitleField::new(note.name().as_str().to_owned().into(), window, cx));
@@ -84,19 +87,22 @@ impl NoteView {
             let panel = panel.clone();
             move |cx| panel.read(cx).moment(cx).map(|moment| citation::render(moment).into())
         });
-        let mut document = |path: PathBuf, text, label: &'static str, placeholder: &'static str| {
-            let options = EditorOptions {
+        let link_targets: LinkTargets = Rc::new({
+            let this = cx.weak_entity();
+            move |cx| this.upgrade().map(|this| this.read(cx).other_notes(cx)).unwrap_or_default()
+        });
+        let mut document = |path: PathBuf, text, label: &'static str| {
+            let options = PageOptions {
                 label: label.into(),
-                folder: note.path().to_owned(),
-                placeholder: placeholder.into(),
                 is_known_target: |target| citation::parse(target).is_some(),
                 current_moment: Some(current_moment.clone()),
-                ..EditorOptions::default()
+                link_targets: Some(link_targets.clone()),
+                ..PageOptions::default()
             };
-            cx.new(|cx| Document::new(path, text, options, &disk, &settings, window, cx))
+            cx.new(|cx| Document::new(path, text, options, &disk, window, cx))
         };
-        let my_notes = document(note.note_file(), my_notes, "My notes", "Write anything");
-        let ai_notes = document(note.summary_file(), ai_notes, "AI notes", "");
+        let my_notes = document(note.note_file(), my_notes, "My notes");
+        let ai_notes = document(note.summary_file(), ai_notes, "AI notes");
         let files = cx.new(|cx| FileShelf::new(note.clone(), jobs.read(cx).files().clone(), cx));
         let subscriptions = vec![
             cx.subscribe_in(&title, window, Self::title_changed),
@@ -213,15 +219,32 @@ impl NoteView {
         }
     }
 
-    /// A `[[12:34]]` in the text plays that moment of the recording.
-    fn follow_link(&mut self, _: &Entity<Editor>, event: &EditorEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if let EditorEvent::TargetClicked(target) = event
-            && let Some(position) = citation::parse(target)
-        {
-            turn_to_recording(window, cx);
-            self.panel.update(cx, |panel, cx| panel.go_to(position, cx));
-            cx.emit(NoteViewEvent::TranscriptWanted);
+    fn follow_link(
+        &mut self,
+        _: &Entity<MarkdownPage>,
+        event: &PageEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            PageEvent::Changed | PageEvent::Save => {}
+            PageEvent::TargetClicked(target) => match citation::parse(target) {
+                Some(position) => {
+                    turn_to_recording(window, cx);
+                    self.panel.update(cx, |panel, cx| panel.go_to(position, cx));
+                    cx.emit(NoteViewEvent::TranscriptWanted);
+                }
+                None => links::open_named(target, window, cx),
+            },
+            PageEvent::FileClicked(path) => links::open_file(path, window, cx),
+            PageEvent::AppLinkClicked(link) => links::ask_to_open(link.clone(), window, cx),
         }
+    }
+
+    /// What `@` offers a link to.
+    fn other_notes(&self, cx: &App) -> Vec<LinkTarget> {
+        let library = self.library.read(cx);
+        links::other_notes(library.tree(), library.home().root(), self.note.path())
     }
 
     /// Whether there are AI notes, or there is something to say about them.
@@ -362,7 +385,7 @@ impl NoteView {
 
 /// A row that lines up with the text of the note.
 fn column() -> Div {
-    div().w_full().max_w(COLUMN_WIDTH + PAGE_INSET * 2.).mx_auto().px(PAGE_INSET)
+    div().w_full().max_w(PAGE_WIDTH + PAGE_INSET * 2.).mx_auto().px(PAGE_INSET)
 }
 
 impl Render for NoteView {

@@ -1,0 +1,13 @@
+stateDiagram-v2
+  [*] --> First
+  state First {
+    [*] --> second
+    second --> [*]
+  }
+  state Second {
+    [*] --> inner
+    state inner {
+      [*] --> deepest
+    }
+  }
+  First --> Second

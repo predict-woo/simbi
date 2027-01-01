@@ -1,4 +1,4 @@
-//! Where the notes are, how they are written, and new versions.
+//! Where the notes are, and new versions.
 
 use std::path::{Path, PathBuf};
 
@@ -18,9 +18,7 @@ use crate::updates::{Updates, app_name};
 pub fn page(cx: &App) -> Page {
     let folder = Item::new(abbreviated(Simbi::global(cx).home.root()), folder_control())
         .description("Every note is a folder with plain files in it.");
-    let spell_check = Item::switch("Check spelling", |settings| &mut settings.spell_check_enabled)
-        .description("Underlines words that may be misspelled. Right-click one for suggestions.");
-    let groups = vec![Group::new("Notes folder", [folder]), Group::new("Writing", [spell_check]), updates(cx)];
+    let groups = vec![Group::new("Notes folder", [folder]), updates(cx)];
     Page { title: "General", icon: IconName::Settings, groups }
 }
 

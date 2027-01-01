@@ -1,0 +1,6 @@
+sequenceDiagram
+  participant 用户 as 👤 用户
+  participant 服务 as 🖥️ 服务器
+  用户->>服务: 登录请求 🔑
+  服务-->>用户: 成功 ✅
+  Note over 用户,服务: 会话保持 30 分钟 ⏱️

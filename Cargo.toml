@@ -21,15 +21,12 @@ simbi-terminal = { path = "crates/terminal" }
 
 # UI. gpui-kit re-exports the gpui it is built on.
 gpui-kit = { version = "=1.2.0", features = ["syntect"] }
+gpui = "=0.3.0"
+gpui-base = { version = "=1.2.0", default-features = false, features = ["gpui-pre"] }
 
-# quiet.md's document engine: model, Markdown reader and writer, editing core.
+# quiet.md's document engine: model, Markdown reader and writer, editing core. `simbi-editor` is its
+# view, adapted.
 fdl_core = { git = "https://github.com/s1dashu/quiet-md", rev = "7669de1780e7c13ac76dce51d20c89c3bc72e528", default-features = false }
-
-# Equations as SVG, with KaTeX's fonts built in.
-ratex-layout = "0.1.16"
-ratex-parser = "0.1.16"
-ratex-svg = { version = "0.1.16", features = ["embed-fonts"] }
-ratex-types = "0.1.16"
 
 # Terminal: Ghostty's engine (needs Zig 0.15.2 to build) and the pseudo-terminal.
 libghostty-vt = "0.2.2"
@@ -105,3 +102,10 @@ debug = "line-tables-only"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# The editor draws with what quiet.md added to GPUI, so the whole app runs on its copy.
+[patch.crates-io]
+gpui = { git = "https://github.com/s1dashu/quiet-md", rev = "7669de1780e7c13ac76dce51d20c89c3bc72e528" }
+gpui_platform = { git = "https://github.com/s1dashu/quiet-md", rev = "7669de1780e7c13ac76dce51d20c89c3bc72e528" }
+gpui_platform_apple = { git = "https://github.com/s1dashu/quiet-md", rev = "7669de1780e7c13ac76dce51d20c89c3bc72e528" }
+gpui_sum_tree = { git = "https://github.com/s1dashu/quiet-md", rev = "7669de1780e7c13ac76dce51d20c89c3bc72e528" }

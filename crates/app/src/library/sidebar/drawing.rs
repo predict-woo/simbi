@@ -12,12 +12,11 @@ use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render,
     Role, StatefulInteractiveElement, Styled as _, Window, div, rems, uniform_list,
 };
-use simbi_editor::edge_fades;
 
 use super::{Direction, ExtendNext, ExtendPrevious, KEY_CONTEXT, SelectNext, SelectPrevious, Sidebar};
 use crate::library::dragging::{DraggedItems, Mark};
 use crate::library::rows::{Row, RowKind};
-use crate::ui::SCROLL_BAR_GUTTER;
+use crate::ui::{SCROLL_BAR_GUTTER, edge_fades};
 
 impl Sidebar {
     fn render_rows(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {

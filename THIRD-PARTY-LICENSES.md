@@ -24,7 +24,8 @@ The user interface framework from the makers of the Zed editor.
 <https://github.com/zed-industries/gpui>
 
 Copyright 2022 - 2025 Zed Industries, Inc., under the
-[Apache License 2.0](#apache-license-20).
+[Apache License 2.0](#apache-license-20). Simbi uses the copy in quiet.md, which
+has changes by its author.
 
 ### GPUI Kit
 
@@ -35,20 +36,34 @@ The buttons, fields, menus and windows, with icons from
 Copyright 2024 - 2026 Longbridge, under the
 [Apache License 2.0](#apache-license-20).
 
-### quiet.md
+### quiet.md (adapted)
 
-The engine of the Markdown editor.
+The Markdown editor with its menus and controls, in Simbi's `simbi-editor`
+crate, and the engine below it. Some of its icons are from
+[Lucide](https://lucide.dev) (ISC License, copyright (c) 2026 Lucide Icons and
+Contributors). Its Nucleo icons are not part of Simbi.
 <https://github.com/s1dashu/quiet-md>
 
 Copyright (c) 2026 s1dashu, under the [MIT License](#mit-license).
 
-### RaTeX
+### pele-rs
 
-Math in notes, with the fonts of [KaTeX](https://katex.org).
-<https://github.com/erweixin/RaTeX>
+Draws Mermaid diagrams. It is a Rust port of
+[Pele](https://github.com/obsidianmd/pele), built on
+[fermaid](https://github.com/tenyi/fermaid), and follows the syntax of
+[Mermaid](https://github.com/mermaid-js/mermaid).
+<https://github.com/nexmoe/pele-rs>
 
-Under the [MIT License](#mit-license). KaTeX and its fonts are copyright (c)
-2013-2020 Khan Academy and other contributors, under the
+Copyright (c) 2026 The pele-rs Contributors, The fermaid Authors, Nexmoe and
+kepano, and copyright (c) 2014-2022 Knut Sveidqvist, under the
+[MIT License](#mit-license).
+
+### KaTeX
+
+The fonts that equations are set in.
+<https://katex.org>
+
+Copyright (c) 2013-2020 Khan Academy and other contributors, under the
 [MIT License](#mit-license).
 
 ### Ghostty

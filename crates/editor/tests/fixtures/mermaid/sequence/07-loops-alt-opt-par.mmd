@@ -1,0 +1,17 @@
+sequenceDiagram
+  loop Every minute
+    A->>B: ping
+  end
+  alt is sick
+    B->>A: Not so good
+  else is well
+    B->>A: Fine
+  end
+  opt Extra
+    B->>A: Thanks
+  end
+  par A to B
+    A->>B: one
+  and A to C
+    A->>C: two
+  end

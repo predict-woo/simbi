@@ -21,7 +21,7 @@ struct Correction {
 /// Follows up on a change to the line with the caret. It doesn't matter which key completed a
 /// target: the brackets may be there before what is between them, and a link leads to another
 /// target once its text says so.
-pub(super) fn link_targets(core: &mut Core, is_known: fn(&str) -> bool) {
+pub(crate) fn link_targets(core: &mut Core, is_known: fn(&str) -> bool) {
     let Pos { block, offset: mut caret } = core.sel.head;
     // Code is literal.
     if core.is_code(block) || !core.sel.is_collapsed() {

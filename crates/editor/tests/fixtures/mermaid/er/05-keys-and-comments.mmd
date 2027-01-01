@@ -1,0 +1,20 @@
+erDiagram
+  CAR {
+    string registrationNumber PK
+    string make
+    string model
+    string[] parts
+  }
+  PERSON {
+    string driversLicense PK "The license #"
+    string(99) firstName "Only 99 characters are allowed"
+    string lastName
+    int age
+    string phone UK
+  }
+  NAMED-DRIVER {
+    string carRegistrationNumber PK, FK
+    string driverLicence PK, FK
+  }
+  CAR ||--o{ NAMED-DRIVER : allows
+  PERSON ||--o{ NAMED-DRIVER : is

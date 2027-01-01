@@ -1,0 +1,10 @@
+classDiagram
+  class Animal {
+    +String name
+    +int age
+    +eat(food) void
+    -sleep()$ bool
+    #digest()*
+  }
+  Animal <|-- Duck
+  Animal <|-- Fish

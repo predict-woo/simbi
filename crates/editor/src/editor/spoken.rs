@@ -7,17 +7,13 @@ use std::{
     rc::Rc,
 };
 
-use fdl_core::{
-    editor::core::{Core, Pos, Selection, Unit},
-    model::{BlockId, BlockKind},
-};
-use gpui_kit::{
-    A11ySubtreeBuilder, Context, Role, Window,
-    accesskit::{ActionData, Node, NodeId, TextDirection, TextPosition, TextSelection},
-};
+use accesskit::{ActionData, Node, NodeId, Role, TextDirection, TextPosition, TextSelection};
+use gpui::{A11ySubtreeBuilder, Context, Window};
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use super::Editor;
+use super::core::{Core, Pos, Selection, TITLE, Unit};
+use super::view::Editor;
+use crate::model::{BlockId, BlockKind};
 
 /// The most characters in a run: its words are found by an index of one byte.
 const RUN_LENGTH: usize = 255;
@@ -48,16 +44,21 @@ impl Editor {
         let generation = self.core.generation;
         if self.spoken.as_ref().is_none_or(|spoken| spoken.generation != generation) {
             // Without its text the editor is still a place to go to.
-            let runs = runs(&self.core, &self.units()).unwrap_or_default();
+            let runs = runs(&self.core, &self.body()).unwrap_or_default();
             self.spoken = Some(Rc::new(SpokenText { generation, runs }));
         }
         self.spoken.clone()
     }
 
+    /// Everything the caret can stop at. The title is the app's to speak.
+    fn body(&self) -> Vec<Unit> {
+        self.core.units().into_iter().filter(|unit| unit.id != TITLE).collect()
+    }
+
     /// Selects what VoiceOver asks for, in the text it was given last.
-    pub(super) fn select_spoken(&mut self, data: Option<&ActionData>, cx: &mut Context<Self>) {
+    pub(super) fn select_spoken(&mut self, data: Option<&ActionData>, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(ActionData::SetTextSelection(selection)), Some(spoken)) = (data, &self.spoken) else { return };
-        if spoken.generation != self.core.generation || self.composing.is_some() {
+        if spoken.generation != self.core.generation || self.marked.is_some() {
             return;
         }
         let place = |position| {
@@ -66,12 +67,13 @@ impl Editor {
             Some(Pos::new(pos.block, pos.offset.min(self.core.len_of(pos.block))))
         };
         let (Some(anchor), Some(head)) = (place(selection.anchor), place(selection.focus)) else { return };
-        let units = self.units();
+        let units = self.body();
         let table = |pos: Pos| units.iter().find(|unit| unit.id == pos.block).map(|unit| unit.scope);
         // A selection never leaves the table it starts in, nor gets into one.
         if table(anchor) == table(head) {
+            self.core.clear_block_sel();
             self.core.sel = Selection { anchor, head };
-            self.caret_moved(cx);
+            self.changed(window, cx);
         }
     }
 }

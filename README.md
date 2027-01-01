@@ -72,8 +72,8 @@ a plain folder.
   activity detection
 - [gpui](https://www.gpui.rs), the interface framework of the Zed editor, and
   [gpui-kit](https://github.com/longbridge/gpui-kit) for its components
-- [quiet.md](https://github.com/s1dashu/quiet-md)'s engine for Markdown editing
-- [RaTeX](https://github.com/erweixin/RaTeX) for equations
+- [quiet.md](https://github.com/s1dashu/quiet-md)'s editor for the notes, with
+  its tables, equations and Mermaid diagrams
 - [cpal](https://github.com/RustAudio/cpal) for the microphone and
   [Opus](https://opus-codec.org) for the recordings
 - [anydoc](https://github.com/firecrawl/anydoc) for file conversion

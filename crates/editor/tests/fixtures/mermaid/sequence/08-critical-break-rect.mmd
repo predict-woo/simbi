@@ -1,0 +1,12 @@
+sequenceDiagram
+  critical Establish a connection
+    A->>DB: connect
+  option Network timeout
+    A->>A: Log error
+  end
+  rect rgb(200, 220, 255)
+    A->>B: inside a rect
+  end
+  break when the booking fails
+    A->>B: show failure
+  end

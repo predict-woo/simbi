@@ -76,6 +76,11 @@ impl Home {
     }
 }
 
+/// Where the app with this name keeps what it can get or make again.
+pub fn cache_folder(app_name: &str) -> PathBuf {
+    user_folder().join("Library/Caches").join(app_name)
+}
+
 /// The user's own folder, `~`.
 pub(crate) fn user_folder() -> PathBuf {
     env::home_dir().expect("every macOS user has a home folder")

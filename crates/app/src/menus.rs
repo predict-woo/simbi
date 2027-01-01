@@ -4,7 +4,7 @@ use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, actions};
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSApplication;
-use simbi_editor::{EditLink, KEY_CONTEXT as EDITOR, ToggleFormat, TurnInto};
+use simbi_editor::actions as editor;
 
 use crate::app::Simbi;
 use crate::library::SIDEBAR;
@@ -60,11 +60,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("space", PlayPause, Some(&spare_space)),
         KeyBinding::new("left", SkipBack, Some(&spare_arrows)),
         KeyBinding::new("right", SkipForward, Some(&spare_arrows)),
-        // Shown next to the menu items. The editor binds the same keys itself.
-        KeyBinding::new("alt-cmd-0", TurnInto::Paragraph, Some(EDITOR)),
-        KeyBinding::new("alt-cmd-1", TurnInto::Heading(1), Some(EDITOR)),
-        KeyBinding::new("alt-cmd-2", TurnInto::Heading(2), Some(EDITOR)),
-        KeyBinding::new("alt-cmd-3", TurnInto::Heading(3), Some(EDITOR)),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &ShowAbout, _| show_about());
@@ -132,23 +127,35 @@ fn menus() -> Vec<Menu> {
             MenuItem::os_action("Copy", Copy, OsAction::Copy),
             MenuItem::os_action("Paste", Paste, OsAction::Paste),
             MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+            separator(),
+            MenuItem::action("Copy as Markdown", editor::CopyMarkdown),
+            MenuItem::action("Paste as Plain Text", editor::PastePlain),
+            separator(),
+            MenuItem::action("Find…", editor::Find),
+            MenuItem::action("Find and Replace…", editor::FindAndReplace),
+            MenuItem::action("Find Next", editor::FindNext),
+            MenuItem::action("Find Previous", editor::FindPrevious),
         ]),
         Menu::new("Format").items([
-            MenuItem::action("Bold", ToggleFormat::Bold),
-            MenuItem::action("Italic", ToggleFormat::Italic),
-            MenuItem::action("Strikethrough", ToggleFormat::Strikethrough),
-            MenuItem::action("Code", ToggleFormat::Code),
-            MenuItem::action("Link…", EditLink),
+            MenuItem::action("Bold", editor::Bold),
+            MenuItem::action("Italic", editor::Italic),
+            MenuItem::action("Underline", editor::Underline),
+            MenuItem::action("Strikethrough", editor::Strike),
+            MenuItem::action("Code", editor::InlineCode),
+            MenuItem::action("Link…", editor::Link),
             separator(),
-            MenuItem::action("Paragraph", TurnInto::Paragraph),
-            MenuItem::action("Heading 1", TurnInto::Heading(1)),
-            MenuItem::action("Heading 2", TurnInto::Heading(2)),
-            MenuItem::action("Heading 3", TurnInto::Heading(3)),
-            MenuItem::action("Bullet List", TurnInto::BulletList),
-            MenuItem::action("Numbered List", TurnInto::NumberedList),
-            MenuItem::action("Task List", TurnInto::TaskList),
-            MenuItem::action("Quote", TurnInto::Quote),
-            MenuItem::action("Code Block", TurnInto::Code),
+            MenuItem::action("Paragraph", editor::TurnText),
+            MenuItem::action("Heading 1", editor::TurnH1),
+            MenuItem::action("Heading 2", editor::TurnH2),
+            MenuItem::action("Heading 3", editor::TurnH3),
+            MenuItem::action("Bullet List", editor::TurnBullet),
+            MenuItem::action("Numbered List", editor::TurnOrdered),
+            MenuItem::action("Task List", editor::TurnTodo),
+            MenuItem::action("Quote", editor::TurnQuote),
+            MenuItem::action("Code Block", editor::TurnCode),
+            separator(),
+            MenuItem::action("Insert Table", editor::InsertTable),
+            MenuItem::action("Insert Divider", editor::InsertDivider),
         ]),
         // AppKit adds the item for full screen.
         Menu::new("View").items([

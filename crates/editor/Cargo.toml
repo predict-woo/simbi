@@ -1,6 +1,6 @@
 [package]
 name = "simbi-editor"
-description = "A block editor for Markdown files, on gpui and quiet.md's document engine"
+description = "quiet.md's editor for Markdown files, and the controls it draws"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,26 +10,35 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+accesskit = "0.24"
+async-lock = "3.4"
+base64 = "0.22"
 block2.workspace = true
-fdl_core.workspace = true
+dirs = "7"
+fdl_core = { workspace = true, features = ["mermaid"] }
 futures-channel.workspace = true
-gpui-kit.workspace = true
+gpui.workspace = true
+gpui-base.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "tiff", "webp"] }
+jpeg-decoder = { version = "0.3", default-features = false }
+katex-rs = { version = "0.4.1", default-features = false }
 objc2.workspace = true
 objc2-app-kit.workspace = true
 objc2-foundation.workspace = true
-ratex-layout.workspace = true
-ratex-parser.workspace = true
-ratex-svg.workspace = true
-ratex-types.workspace = true
-syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }
+png = "0.18"
+quick-xml = "0.37"
+regex = "1"
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+rustc-hash = "2.1"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 tracing.workspace = true
-two-face = { version = "0.4", default-features = false, features = ["syntect-fancy"] }
-unicode-linebreak = "0.1"
 unicode-segmentation = "1.13"
+uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
-
-[features]
-# Lets a script click, type and take screenshots in the example.
-driver = ["gpui-kit/driver"]
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+gpui_platform_apple = "=0.3.0"

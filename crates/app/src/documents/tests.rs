@@ -1,7 +1,6 @@
 use std::fs;
 
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use simbi_core::Home;
 use tempfile::TempDir;
 
 use super::*;
@@ -9,7 +8,6 @@ use super::*;
 struct Page {
     folder: TempDir,
     disk: Entity<Disk>,
-    settings: Entity<SettingsStore>,
     document: Entity<Document>,
 }
 
@@ -23,15 +21,12 @@ impl Page {
             fs::write(&path, text).unwrap();
         }
         let disk = cx.new(|_| Disk::default());
-        let home = Home::new(folder.path());
-        home.bootstrap().unwrap();
-        let settings = cx.new(|cx| SettingsStore::new(home, &disk, cx));
         let cx = cx.add_empty_window();
         let document = cx.update(|window, cx| {
             let text = read_file(&path).unwrap();
-            cx.new(|cx| Document::new(path, text, EditorOptions::default(), &disk, &settings, window, cx))
+            cx.new(|cx| Document::new(path, text, PageOptions::default(), &disk, window, cx))
         });
-        (Self { folder, disk, settings, document }, cx)
+        (Self { folder, disk, document }, cx)
     }
 
     fn file(&self) -> Option<String> {
@@ -51,7 +46,7 @@ impl Page {
         self.document.update(cx, |document, cx| {
             document.editor.update(cx, |editor, cx| {
                 editor.set_markdown(text, cx);
-                cx.emit(EditorEvent::Changed);
+                cx.emit(PageEvent::Changed);
             });
         });
         cx.run_until_parked();
@@ -187,15 +182,27 @@ fn a_document_whose_folder_moves_away_keeps_its_text_and_its_edits(cx: &mut Test
 }
 
 #[gpui_kit::test]
-fn spelling_is_only_checked_while_the_setting_is_on(cx: &mut TestAppContext) {
-    let (page, cx) = Page::open(Some("teh"), cx);
-    let is_checked = |cx: &mut VisualTestContext| {
-        page.document.read_with(cx, |document, cx| document.editor.read(cx).has_spell_check())
-    };
-    assert!(!is_checked(cx));
-    for is_on in [true, false] {
-        page.settings.update(cx, |store, cx| store.update(|settings| settings.spell_check_enabled = is_on, cx));
-        cx.run_until_parked();
-        assert_eq!(is_checked(cx), is_on);
-    }
+fn the_width_of_a_column_is_still_there_the_next_time(cx: &mut TestAppContext) {
+    const TABLE: &str = "| a | b |\n| --- | --- |\n| 1 | 2 |\n";
+    let (page, cx) = Page::open(Some(TABLE), cx);
+    let path = page.folder.path().join("note.md");
+    let layout_file = NoteFolder::new(page.folder.path()).layout_file("note.md");
+    assert!(!layout_file.exists());
+    fs::create_dir_all(layout_file.parent().unwrap()).unwrap();
+    fs::write(&layout_file, r#"{"tableWidths": [[120, 300]]}"#).unwrap();
+
+    let again = cx.update(|window, cx| {
+        let text = read_file(&path).unwrap();
+        cx.new(|cx| Document::new(path.clone(), text, PageOptions::default(), &page.disk, window, cx))
+    });
+    let layout = |cx: &mut VisualTestContext| again.read_with(cx, |document, cx| document.editor.read(cx).layout(cx));
+    assert_eq!(layout(cx), read_layout(&path));
+    assert_ne!(layout(cx), Layout::default());
+    // The table is gone, and so is what there was to remember.
+    again.update(cx, |document, cx| {
+        document.editor.update(cx, |editor, cx| editor.set_markdown("no table", cx));
+        document.save(cx);
+    });
+    assert_eq!(layout(cx), Layout::default());
+    assert_eq!(read_layout(&path), Layout::default());
 }

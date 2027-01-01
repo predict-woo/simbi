@@ -162,6 +162,7 @@ impl TranscriptPanel {
             directories: false,
             multiple: false,
             prompt: Some("Import".into()),
+            extensions: None,
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(files))) = chosen.await else { return };

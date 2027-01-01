@@ -8,7 +8,7 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render, SharedString,
     Styled as _, Subscription, Window, div, px, size,
 };
-use simbi_editor::EditorOptions;
+use simbi_editor::PageOptions;
 
 use super::{Shape, Subject, frame, sheet, show, title_bar};
 use crate::app::Simbi;
@@ -38,17 +38,12 @@ struct TextFile {
 
 impl TextFile {
     fn new(shown: ShownText, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let Simbi { disk, settings, library, .. } = Simbi::global(cx).clone();
+        let Simbi { disk, library, .. } = Simbi::global(cx).clone();
         let ShownText { path, title, hint } = shown;
-        let options = EditorOptions {
-            folder: path.parent().map(Into::into).unwrap_or_default(),
-            label: title.clone(),
-            placeholder: "Write anything".into(),
-            ..EditorOptions::default()
-        };
+        let options = PageOptions { label: title.clone(), ..PageOptions::default() };
         let document = cx.new(|cx| {
             let text = read_text(&path);
-            Document::new(path, text, options, &disk, &settings, window, cx)
+            Document::new(path, text, options, &disk, window, cx)
         });
         window.focus(&document.read(cx).editor().focus_handle(cx), cx);
         let subscriptions = [

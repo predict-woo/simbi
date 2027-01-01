@@ -4,7 +4,7 @@ use gpui_kit::{KeyUpEvent, Keystroke, MouseButton};
 use simbi_audio::webm::write_clip;
 
 use super::*;
-use crate::{library, menus};
+use crate::{library, menus, writing};
 
 const TEXT: &str = "[[00:01]] Dana starts";
 
@@ -17,7 +17,7 @@ fn desk_with_recording(cx: &mut TestAppContext) -> Desk {
     let desk = Desk::with_notes(&["Standup"], cx);
     cx.update(library::init);
     cx.update(menus::init);
-    cx.update(simbi_editor::init);
+    cx.update(writing::init);
     let note = NoteFolder::new(desk.app.path("Standup"));
     fs::write(note.note_file(), TEXT).unwrap();
     fs::write(note.transcript_file(), TRANSCRIPT).unwrap();
@@ -34,7 +34,7 @@ impl Desk {
 
     fn click_timestamp(&self, cx: &mut TestAppContext) {
         let mut window = VisualTestContext::from_window(self.window, cx);
-        window.simulate_click(point(px(270.), px(160.)), Modifiers::default());
+        window.simulate_click(point(px(320.), px(163.)), Modifiers::default());
         self.app.settle(cx);
     }
 

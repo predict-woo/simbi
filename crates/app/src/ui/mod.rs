@@ -1,15 +1,19 @@
 //! What the screens share. Nothing here knows about notes.
 
 mod banner;
+mod fade;
 mod finder;
 mod folder;
+mod heights;
 mod popup;
 mod speaker;
 mod system_settings;
 
 pub use banner::Banner;
+pub use fade::{FADE_REACH, edge_fades};
 pub use finder::reveal_in_finder;
 pub use folder::{abbreviated, pick_folder};
+pub use heights::AssumedHeights;
 pub use popup::{OpensPopup, choice_menu};
 pub use speaker::SpeakerName;
 pub use system_settings::SystemSettings;

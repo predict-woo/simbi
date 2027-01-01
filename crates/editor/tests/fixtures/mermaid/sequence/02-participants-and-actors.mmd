@@ -1,0 +1,8 @@
+sequenceDiagram
+  actor U as User
+  participant W as Web
+  participant DB as Database
+  U->>W: Request
+  W->>DB: Query
+  DB-->>W: Rows
+  W-->>U: Page

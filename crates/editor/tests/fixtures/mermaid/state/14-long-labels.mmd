@@ -1,0 +1,5 @@
+stateDiagram-v2
+  state "A state whose description is very long and should wrap or at least not overlap its neighbours" as Long
+  [*] --> Long
+  Long --> Other : a transition with a long label that keeps going and going
+  Other --> [*]

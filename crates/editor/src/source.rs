@@ -3,17 +3,16 @@
 //! The engine writes a block that has not changed exactly as the file has it,
 //! so opening and saving a note never reflows what its author wrote.
 
-use std::{
-    borrow::Cow,
-    path::{Path, PathBuf},
-};
+use std::{borrow::Cow, path::PathBuf};
 
 use fdl_core::{
     markdown::{Options, front_matter, parse_file, write_file_with},
     model::{Block, BlockKind, Document, RichText},
 };
 
-/// Some Windows editors start a file with it.
+use crate::variables::unescape_variables;
+
+/// Some editors start a file with it.
 const BYTE_ORDER_MARK: char = '\u{feff}';
 
 /// The text a document was read from, which it is written back against.
@@ -21,6 +20,7 @@ pub(crate) struct Source {
     text: String,
     /// The folder relative image paths start from.
     folder: PathBuf,
+    /// Whether `{{ names }}` stand for something.
     has_variables: bool,
 }
 
@@ -29,16 +29,13 @@ impl Source {
         Self { text: String::new(), folder: folder.into(), has_variables }
     }
 
+    /// The file as it was last read or written.
     pub fn text(&self) -> &str {
         &self.text
     }
 
     pub fn set_folder(&mut self, folder: PathBuf) {
         self.folder = folder;
-    }
-
-    pub fn folder(&self) -> &Path {
-        &self.folder
     }
 
     pub fn read(&mut self, text: &str) -> Document {
@@ -90,45 +87,6 @@ fn without_trailing_spaces(document: &Document) -> Cow<'_, Document> {
     Cow::Owned(document)
 }
 
-/// Takes back the escapes the engine put inside `{{ note_path }}`, where they
-/// would change the variable's name.
-fn unescape_variables(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some((before, inside, after)) = next_variable(rest) {
-        out.push_str(before);
-        out.extend(inside.chars().filter(|c| *c != '\\'));
-        rest = after;
-    }
-    out.push_str(rest);
-    out
-}
-
-/// The first `{{ … }}` on one line of `text`, with what is around it.
-fn next_variable(text: &str) -> Option<(&str, &str, &str)> {
-    let mut from = 0;
-    while let Some(open) = text[from..].find("{{").map(|at| from + at) {
-        let line_end = text[open..].find('\n').map_or(text.len(), |at| open + at);
-        if let Some(close) = text[open..line_end].find("}}").map(|at| open + at + 2) {
-            return Some((&text[..open], &text[open..close], &text[close..]));
-        }
-        from = line_end;
-    }
-    None
-}
-
-/// Where the `{{ … }}` of one block's text are.
-pub(crate) fn variable_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
-    let mut ranges = Vec::new();
-    let mut at = 0;
-    while let Some((before, inside, _)) = next_variable(&text[at..]) {
-        let start = at + before.len();
-        at = start + inside.len();
-        ranges.push(start..at);
-    }
-    ranges
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,11 +133,5 @@ mod tests {
         core.sel = Selection::caret(Pos::new(core.doc.blocks[0].id, 0));
         core.insert_text("Please. ");
         assert_eq!(source.write(&core.doc), "Please. Read {{ note_path }} and {{ my_notes }}.\n");
-    }
-
-    #[test]
-    fn variables_are_found_within_a_line() {
-        assert_eq!(variable_ranges("a {{ b }} c {{d}}"), vec![2..9, 12..17]);
-        assert!(variable_ranges("{{ open\nclose }}").is_empty());
     }
 }

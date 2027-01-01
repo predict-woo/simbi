@@ -18,11 +18,11 @@ mod transcript;
 mod ui;
 mod updates;
 mod windows;
+mod writing;
 
 use std::time::Duration;
 
 use gpui_kit::App;
-use gpui_kit::assets::AllAssets;
 use simbi_core::{Flags, Home, is_released_app, logging, onboarding};
 use tokio::runtime::{Handle, Runtime};
 use tokio::time::timeout;
@@ -54,12 +54,12 @@ fn main() -> anyhow::Result<()> {
     let runtime = Runtime::new()?;
     let _entered = runtime.enter();
 
-    let app = gpui_kit::application().with_assets(AllAssets);
+    let app = gpui_kit::application().with_assets(writing::Assets);
     app.on_reopen(windows::show_first);
     app.run(|cx| {
         gpui_kit::init(cx);
-        simbi_editor::init(cx);
         theme::init(cx);
+        writing::init(cx);
         library::init(cx);
         menus::init(cx);
         let (defaults, flags) = (app::defaults(), Flags::from_env());

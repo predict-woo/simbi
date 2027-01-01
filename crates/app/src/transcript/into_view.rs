@@ -4,7 +4,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{AnyElement, App, IntoElement as _, ListOffset, ListState, Pixels, Styled as _, Window, canvas, px};
-use simbi_editor::FADE_REACH;
+
+use crate::ui::FADE_REACH;
 
 /// Scrolls a list to one of its lines, clear of the faded edges.
 ///

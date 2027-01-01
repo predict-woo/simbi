@@ -100,6 +100,15 @@ impl NoteFolder {
         self.fixer_worktree().join("transcript.vtt")
     }
 
+    /// How the note's texts look beyond what Markdown can say, such as the widths of columns.
+    pub fn layout_dir(&self) -> PathBuf {
+        self.state_dir().join("layout")
+    }
+
+    pub fn layout_file(&self, text_name: &str) -> PathBuf {
+        self.layout_dir().join(format!("{text_name}.json"))
+    }
+
     /// Creates `dir`, a folder somewhere inside this note.
     ///
     /// Fails when the note itself is gone: a job that outlives a rename or a delete

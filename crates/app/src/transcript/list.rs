@@ -21,12 +21,11 @@ use gpui_kit::{
 use jiff::tz::TimeZone;
 use simbi_core::WallClock;
 use simbi_core::transcript::citation;
-use simbi_editor::{AssumedHeights, edge_fades};
 
 use super::into_view::IntoView;
 use super::{Content, Line, LineKind, Transcript};
 use crate::theme::speaker_color;
-use crate::ui::{OpensPopup as _, SCROLL_BAR_GUTTER, SpeakerName};
+use crate::ui::{AssumedHeights, OpensPopup as _, SCROLL_BAR_GUTTER, SpeakerName, edge_fades};
 
 /// How long a cited line stays marked.
 const MARK_TIME: Duration = Duration::from_millis(1500);

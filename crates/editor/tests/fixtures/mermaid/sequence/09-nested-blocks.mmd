@@ -1,0 +1,14 @@
+sequenceDiagram
+  loop outer
+    alt a
+      loop inner
+        A->>B: x
+      end
+    else b
+      par p1
+        A->>C: y
+      and p2
+        A->>D: z
+      end
+    end
+  end

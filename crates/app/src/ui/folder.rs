@@ -20,6 +20,7 @@ pub fn pick_folder(window: &mut Window, cx: &mut App, on_pick: impl FnOnce(PathB
         directories: true,
         multiple: false,
         prompt: Some("Choose".into()),
+        extensions: None,
     });
     window
         .spawn(cx, async move |cx| {

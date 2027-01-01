@@ -7,12 +7,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{fs, io, mem};
 
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task, WeakEntity, Window};
-use simbi_core::{Changes, FileName, NoteFolder, operations, write_atomically};
-use simbi_editor::{Editor, EditorEvent, EditorOptions};
+use simbi_core::{Changes, FileName, NoteFolder, json, operations, write_atomically};
+use simbi_editor::{Layout, MarkdownPage, PageEvent, PageOptions};
 
 use crate::disk::{self, Disk};
-use crate::settings::SettingsStore;
+use crate::ui::edge_fades;
 
 mod banner;
 mod sync;
@@ -30,8 +31,10 @@ const THINKING_TIME: Duration = Duration::from_secs(10);
 /// One file and its editor.
 pub struct Document {
     path: PathBuf,
-    editor: Entity<Editor>,
+    editor: Entity<MarkdownPage>,
     sync: Sync,
+    /// As it was last read or written.
+    layout: Layout,
     /// The last save did not work. The next edit tries again.
     has_save_failed: bool,
     /// The user can only read for now.
@@ -39,7 +42,7 @@ pub struct Document {
     last_edit: Option<Instant>,
     save: Option<Task<()>>,
     read: Option<Task<()>>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 3],
 }
 
 /// What the user has to know about a document.
@@ -82,33 +85,34 @@ impl Document {
     pub fn new(
         path: PathBuf,
         text: FileText,
-        options: EditorOptions,
+        options: PageOptions,
         disk: &Entity<Disk>,
-        settings: &Entity<SettingsStore>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let sync = Sync::new(text);
+        let layout = read_layout(&path);
         let editor = cx.new(|cx| {
-            let mut editor = Editor::new(sync.shown(), options, window, cx);
+            let folder = path.parent().map(Path::to_owned).unwrap_or_default();
+            let options = PageOptions {
+                edges: Some(|text, cx| edge_fades(text, cx.theme().background)),
+                layout: layout.clone(),
+                ..options
+            };
+            let mut editor = MarkdownPage::new(sync.shown(), folder, options, window, cx);
             editor.set_read_only(sync.is_unreadable(), cx);
-            editor.set_spell_check(settings.read(cx).current().spell_check_enabled, cx);
             editor
         });
         let subscriptions = [
-            cx.subscribe(&editor, |this, _, event, cx| {
-                if *event == EditorEvent::Changed {
-                    this.edited(cx);
-                }
+            cx.subscribe(&editor, |this, _, event, cx| match event {
+                PageEvent::Changed => this.edited(cx),
+                PageEvent::Save => this.save(cx),
+                PageEvent::TargetClicked(_) | PageEvent::FileClicked(_) | PageEvent::AppLinkClicked(_) => {}
             }),
             cx.subscribe(disk, |this, _, changes: &Changes, cx| {
                 if changes.affect(&this.path) {
                     this.read(cx);
                 }
-            }),
-            cx.observe(settings, |this, settings, cx| {
-                let is_on = settings.read(cx).current().spell_check_enabled;
-                this.editor.update(cx, |editor, cx| editor.set_spell_check(is_on, cx));
             }),
             // The user can type until the very moment it is closed.
             cx.on_release(Self::close),
@@ -119,6 +123,7 @@ impl Document {
             path,
             editor,
             sync,
+            layout,
             has_save_failed: false,
             is_locked: false,
             last_edit: None,
@@ -131,7 +136,7 @@ impl Document {
         document
     }
 
-    pub fn editor(&self) -> &Entity<Editor> {
+    pub fn editor(&self) -> &Entity<MarkdownPage> {
         &self.editor
     }
 
@@ -174,7 +179,7 @@ impl Document {
     }
 
     fn text(&self, cx: &mut App) -> String {
-        self.editor.update(cx, |editor, _| editor.markdown().to_owned())
+        self.editor.update(cx, |editor, cx| editor.markdown(cx).to_owned())
     }
 
     fn edited(&mut self, cx: &mut Context<Self>) {
@@ -212,6 +217,7 @@ impl Document {
 
     fn write(&mut self, cx: &mut App) {
         self.save = None;
+        self.write_layout(cx);
         if !self.sync.wants_saving() {
             return;
         }
@@ -227,6 +233,17 @@ impl Document {
             tracing::error!("saving {} failed: {error}", self.path.display());
         }
         self.has_save_failed = result.is_err();
+    }
+
+    /// Nobody loses a word if this fails.
+    fn write_layout(&mut self, cx: &App) {
+        let layout = self.editor.read(cx).layout(cx);
+        if layout != self.layout && !self.sync.is_unreadable() {
+            if let Err(error) = write_layout(&self.path, &layout) {
+                tracing::warn!("the layout of {} is not kept: {error}", self.path.display());
+            }
+            self.layout = layout;
+        }
     }
 
     /// Shows what the file holds now. A change is noticed by itself, but a little later.
@@ -284,6 +301,32 @@ impl Document {
         self.sync.keep_edits();
         self.save(cx);
     }
+}
+
+/// The note that the text at `path` belongs to, and where its layout is kept. Other texts have none.
+fn layout_file(path: &Path) -> Option<(NoteFolder, PathBuf)> {
+    let (folder, name) = (path.parent()?, path.file_name()?.to_str()?);
+    let note = NoteFolder::exists_at(folder).then(|| NoteFolder::new(folder))?;
+    let file = note.layout_file(name);
+    Some((note, file))
+}
+
+/// The file is small, so it is read right here.
+fn read_layout(path: &Path) -> Layout {
+    let Some((_, file)) = layout_file(path) else { return Layout::default() };
+    let layout = json::read(&file).unwrap_or_else(|error| {
+        tracing::warn!("{error}");
+        None
+    });
+    layout.unwrap_or_default()
+}
+
+fn write_layout(path: &Path, layout: &Layout) -> anyhow::Result<()> {
+    if let Some((note, file)) = layout_file(path) {
+        note.create_dir(&note.layout_dir())?;
+        json::write(&file, layout)?;
+    }
+    Ok(())
 }
 
 /// Reads a file to show it. One that can't be read is left alone.

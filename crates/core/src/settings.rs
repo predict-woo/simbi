@@ -14,6 +14,7 @@ pub struct Settings {
     pub note_title_enabled: bool,
     /// Whether editors mark words that may be misspelled.
     pub spell_check_enabled: bool,
+    pub writing: WritingSettings,
     pub models: ModelChoices,
     /// What a recording listens to. At least one of the microphone and the system
     /// audio is on after loading.
@@ -21,6 +22,50 @@ pub struct Settings {
     /// The input device to use; `None` follows the system's choice.
     pub mic_device_uid: Option<String>,
     pub system_audio_enabled: bool,
+}
+
+/// How the text editors behave.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct WritingSettings {
+    pub grammar_check: bool,
+    /// `# `, `- `, `**bold**` and the like take effect as they are typed.
+    pub markdown_shortcuts: bool,
+    /// An opening bracket or quotation mark brings its closing one.
+    pub auto_pair: bool,
+    /// Straight quotation marks and dashes become typographic ones.
+    pub smart_punctuation: bool,
+    /// `=` after a sum brings its answer.
+    pub calculate: bool,
+    /// A web address pasted over selected words makes them a link.
+    pub paste_url_as_link: bool,
+    /// The line being written stays in the middle.
+    pub typewriter: bool,
+    /// The paragraphs that aren't being written fade.
+    pub paragraph_focus: bool,
+    /// The caret glides to its next place.
+    pub smooth_caret: bool,
+    pub vim: bool,
+    /// Pictures on the web are fetched and shown.
+    pub remote_pictures: bool,
+}
+
+impl Default for WritingSettings {
+    fn default() -> Self {
+        Self {
+            grammar_check: false,
+            markdown_shortcuts: true,
+            auto_pair: false,
+            smart_punctuation: false,
+            calculate: false,
+            paste_url_as_link: false,
+            typewriter: false,
+            paragraph_focus: false,
+            smooth_caret: false,
+            vim: false,
+            remote_pictures: true,
+        }
+    }
 }
 
 /// The Codex workers that can each have a model of their own.
@@ -98,6 +143,7 @@ impl Default for Settings {
             ai_notes_enabled: true,
             note_title_enabled: true,
             spell_check_enabled: false,
+            writing: WritingSettings::default(),
             models: ModelChoices::default(),
             mic_enabled: true,
             mic_device_uid: None,
@@ -139,6 +185,7 @@ struct Stored {
     ai_notes_enabled: bool,
     note_title_enabled: bool,
     spell_check_enabled: bool,
+    writing: WritingSettings,
     fixer_model: Option<String>,
     fixer_effort: Option<String>,
     converter_model: Option<String>,
@@ -174,6 +221,7 @@ impl From<Settings> for Stored {
             ai_notes_enabled: settings.ai_notes_enabled,
             note_title_enabled: settings.note_title_enabled,
             spell_check_enabled: settings.spell_check_enabled,
+            writing: settings.writing,
             fixer_model: fixer.model,
             fixer_effort: fixer.effort,
             converter_model: converter.model,
@@ -199,6 +247,7 @@ impl From<Stored> for Settings {
             ai_notes_enabled: stored.ai_notes_enabled,
             note_title_enabled: stored.note_title_enabled,
             spell_check_enabled: stored.spell_check_enabled,
+            writing: stored.writing,
             models: ModelChoices {
                 fixer: ModelChoice { model: stored.fixer_model, effort: stored.fixer_effort },
                 converter: ModelChoice { model: stored.converter_model, effort: stored.converter_effort },
@@ -274,13 +323,16 @@ mod tests {
         };
         assert_eq!(parse(stored), settings);
         let written = String::from_utf8(json::to_vec(&settings).unwrap()).unwrap();
+        let (before_writing, _) = written.split_once(",\n  \"writing\": {").unwrap();
         let expected =
             stored.replace(" : ", ": ").replace("  \"systemAudio", "  \"spellCheckEnabled\": false,\n  \"systemAudio");
-        assert_eq!(written, expected, "the same but for the spacing and what is new");
+        assert_eq!(format!("{before_writing}\n}}"), expected, "the same but for the spacing and what is new");
     }
 
     #[test]
     fn missing_and_unknown_keys_are_fine() {
+        let vim = WritingSettings { vim: true, ..WritingSettings::default() };
+        assert_eq!(parse(r#"{"writing": {"vim": true}}"#).writing, vim);
         assert_eq!(parse("{}"), Settings::default());
         assert_eq!(parse(r#"{"chatModel": "gpt-5", "micEnabled": null}"#), Settings::default());
     }
