@@ -83,7 +83,7 @@ pub(super) fn recover(note: &NoteFolder, queued: &Queued) -> Result<Leftovers, R
     if let Some(session) = &crashed {
         close(note, &mut state, session, &transcript, &segments);
     } else if import.is_none() && state.session_count == 0 && state.total_samples == 0 {
-        adopt_audio(note, &mut state, &marks);
+        rebuild(note, &mut state, &transcript, &marks);
     }
     // The app can die between using a number and writing that down. The next cue would
     // then replace the audio of one that still waits.
@@ -207,10 +207,9 @@ fn close(
         0
     });
     // Later sessions must not overlap what is in the transcript.
-    let transcript = transcript.parse::<Transcript>().unwrap_or_default();
-    let ends = transcript.cues().map(|cue| cue.end).chain(segments.iter().map(|segment| segment.end));
-    let last_cue = first_sample_at(ends.max().unwrap_or_default());
-    state.total_samples = recorded.max(last_cue).max(session.base_samples);
+    let waiting = segments.iter().map(|segment| segment.end).max().unwrap_or_default();
+    let written = first_sample_at(end_of(transcript).max(waiting));
+    state.total_samples = recorded.max(written).max(session.base_samples);
     state.session_count = session.number;
     // When it really ended is unknown.
     let length = duration_of(state.total_samples - session.base_samples);
@@ -218,21 +217,33 @@ fn close(
     tracing::warn!("closed session {}, which was interrupted", session.number);
 }
 
-/// The note has audio but its records are gone. The next session goes on behind it.
-fn adopt_audio(note: &NoteFolder, state: &mut RecordingState, marks: &HashSet<Mark>) {
-    if !note.audio_file().exists() {
-        return;
-    }
-    match AudioFile::open(&note.audio_file()) {
-        Ok(audio) if !audio.is_empty() => {
-            state.total_samples = audio.end();
-            let sessions = marks.iter().map(|(Mark::Start(session) | Mark::End(session))| *session);
-            state.session_count = sessions.max().unwrap_or(1);
+/// The note's records are gone. The next session goes on behind its audio, or behind its transcript if the audio is
+/// gone too.
+fn rebuild(note: &NoteFolder, state: &mut RecordingState, transcript: &str, marks: &HashSet<Mark>) {
+    state.total_samples = match AudioFile::open(&note.audio_file()) {
+        Ok(audio) => audio.end(),
+        Err(webm::Error::Read(error)) if error.kind() == io::ErrorKind::NotFound => first_sample_at(end_of(transcript)),
+        Err(error) => {
+            // Recording into it says what is wrong.
+            tracing::warn!("a note's audio can't be read: {error}");
+            return;
         }
-        Ok(_) => {}
-        // Recording into it says what is wrong.
-        Err(error) => tracing::warn!("a note's audio can't be read: {error}"),
+    };
+    if state.total_samples > 0 {
+        let sessions = marks.iter().map(|(Mark::Start(session) | Mark::End(session))| *session);
+        state.session_count = sessions.max().unwrap_or(1);
     }
+}
+
+/// Where the last thing in a transcript ends. One that isn't valid counts as empty.
+fn end_of(transcript: &str) -> Duration {
+    let transcript = transcript.parse::<Transcript>().unwrap_or_default();
+    let ends = transcript.entries.iter().map(|entry| match entry {
+        Entry::Cue(cue) => cue.end,
+        Entry::Gap { end, .. } => *end,
+        Entry::SessionStart(mark) | Entry::SessionEnd(mark) => mark.offset,
+    });
+    ends.max().unwrap_or_default()
 }
 
 type SessionEnd = (u32, Option<WallClock>);

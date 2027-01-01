@@ -202,6 +202,16 @@ fn lost_records_do_not_cost_the_audio() {
 }
 
 #[test]
+fn a_transcript_that_is_all_there_is_gets_continued() {
+    let (_folder, note) = temporary_note();
+    write_transcript(&note, &[start(1, 0), cue(1, "a"), end(1, 20), start(2, 20), cue(2, "b"), end(2, 40)]);
+    let (leftovers, lines) = recovered(&note);
+    let state = leftovers.state;
+    assert_eq!((state.next_cue_index, state.session_count, state.total_samples), (3, 2, 640_000));
+    assert!(lines.is_empty());
+}
+
+#[test]
 fn a_broken_transcript_still_shows_which_cues_are_written() {
     let (_folder, note) = temporary_note();
     finished(1).save(&note).unwrap();

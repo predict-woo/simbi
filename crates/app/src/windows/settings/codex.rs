@@ -69,7 +69,7 @@ fn instructions_item(instructions: Instructions) -> SettingItem {
             .ghost()
             .small()
             .icon(Icon::new(IconName::Ellipsis))
-            .accessibility_label("More")
+            .accessibility_label(format!("More for {}", instructions.title()))
             .opens_popup()
             .dropdown_menu(move |menu, _, _| {
                 menu.item(PopupMenuItem::new("Reveal in Finder").on_click(move |_, _, cx| {
@@ -80,7 +80,11 @@ fn instructions_item(instructions: Instructions) -> SettingItem {
                     PopupMenuItem::new("Reset…").on_click(move |_, window, cx| ask_to_reset(instructions, window, cx)),
                 )
             });
-        let edit = Button::new(("edit", instructions as usize)).outline().small().label("Edit");
+        let edit = Button::new(("edit", instructions as usize))
+            .outline()
+            .small()
+            .label("Edit")
+            .accessibility_label(format!("Edit {}", instructions.title()));
         h_flex().gap_1().child(more).child(edit.on_click(move |_, _, cx| edit_instructions(instructions, cx)))
     });
     SettingItem::new(instructions.title(), field)
