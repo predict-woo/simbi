@@ -4,85 +4,70 @@ use gpui_kit::App;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
 use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex};
 use gpui_kit::{ParentElement as _, Styled as _, Window};
 use simbi_core::{AgentRole, Instructions, write_atomically};
 
-use super::switch;
+use super::page::{Group, Item, Page};
 use crate::app::Simbi;
 use crate::settings::{ModelPicker, change};
 use crate::ui::OpensPopup as _;
 use crate::windows::{ShownText, show_text};
 
-pub fn page(cx: &App) -> SettingPage {
+pub fn page(cx: &App) -> Page {
     let has_models = Simbi::global(cx).codex.read(cx).models().is_none_or(|models| !models.is_empty());
-    let models = SettingGroup::new().title("Models").items(AgentRole::ALL.map(model_item));
-    SettingPage::new("Codex")
-        .icon(IconName::Sparkles)
-        .group(features())
-        .group(if has_models {
-            models
-        } else {
-            models.description("Codex doesn't say which models it has. Is ChatGPT installed and signed in?")
-        })
-        .group(SettingGroup::new().title("Instructions").items(Instructions::ALL.map(instructions_item)))
+    let trouble = (!has_models).then_some("Codex doesn't say which models it has. Is ChatGPT installed and signed in?");
+    let groups = vec![
+        features(),
+        Group::new("Models", AgentRole::ALL.map(|role| model_item(role, cx))).description(trouble),
+        Group::new("Instructions", Instructions::ALL.map(instructions_item)),
+    ];
+    Page { title: "Codex", icon: IconName::Sparkles, groups }
 }
 
-fn features() -> SettingGroup {
-    SettingGroup::new()
-        .title("After a recording")
-        .item(
-            SettingItem::new("Write AI notes", switch(|settings| &mut settings.ai_notes_enabled))
-                .description("A summary made from the transcript and your own notes."),
-        )
-        .item(
-            SettingItem::new("Suggest a title", switch(|settings| &mut settings.note_title_enabled))
-                .description("Only for notes that you haven't named."),
-        )
-        .item(
-            SettingItem::new("Correct the transcript", switch(|settings| &mut settings.transcript_fixer_enabled))
-                .description("Fixes names and misheard words, already while you record."),
-        )
+fn features() -> Group {
+    let items = [
+        Item::switch("Write AI notes", |settings| &mut settings.ai_notes_enabled)
+            .description("A summary made from the transcript and your own notes."),
+        Item::switch("Suggest a title", |settings| &mut settings.note_title_enabled)
+            .description("Only for notes that you haven't named."),
+        Item::switch("Correct the transcript", |settings| &mut settings.transcript_fixer_enabled)
+            .description("Fixes names and misheard words, already while you record."),
+    ];
+    Group::new("After a recording", items)
 }
 
-fn model_item(role: AgentRole) -> SettingItem {
-    let picker = SettingField::render(move |_, _, cx| {
-        let Simbi { settings, codex, .. } = Simbi::global(cx);
-        let choice = settings.read(cx).current().models[role].clone();
-        let models = codex.read(cx).models().unwrap_or_default();
-        ModelPicker::new(role, choice, models, move |choice, cx| {
-            change(cx, |settings| settings.models[role] = choice.clone());
-        })
+fn model_item(role: AgentRole, cx: &App) -> Item {
+    let Simbi { settings, codex, .. } = Simbi::global(cx);
+    let choice = settings.read(cx).current().models[role].clone();
+    let models = codex.read(cx).models().unwrap_or_default();
+    let picker = ModelPicker::new(role, choice, models, move |choice, cx| {
+        change(cx, |settings| settings.models[role] = choice.clone());
     });
-    SettingItem::new(role.title(), picker)
+    Item::new(role.title(), picker)
 }
 
-fn instructions_item(instructions: Instructions) -> SettingItem {
-    let field = SettingField::render(move |_, _, _| {
-        let more = Button::new(("more", instructions as usize))
-            .ghost()
-            .small()
-            .icon(Icon::new(IconName::Ellipsis))
-            .accessibility_label(format!("More for {}", instructions.title()))
-            .opens_popup()
-            .dropdown_menu(move |menu, _, _| {
-                menu.item(PopupMenuItem::new("Reveal in Finder").on_click(move |_, _, cx| {
-                    restore_missing(instructions, cx);
-                    cx.reveal_path(&instructions.path(&Simbi::global(cx).home));
-                }))
-                .item(
-                    PopupMenuItem::new("Reset…").on_click(move |_, window, cx| ask_to_reset(instructions, window, cx)),
-                )
-            });
-        let edit = Button::new(("edit", instructions as usize))
-            .outline()
-            .small()
-            .label("Edit")
-            .accessibility_label(format!("Edit {}", instructions.title()));
-        h_flex().gap_1().child(more).child(edit.on_click(move |_, _, cx| edit_instructions(instructions, cx)))
-    });
-    SettingItem::new(instructions.title(), field)
+fn instructions_item(instructions: Instructions) -> Item {
+    let more = Button::new(("more", instructions as usize))
+        .ghost()
+        .small()
+        .icon(Icon::new(IconName::Ellipsis))
+        .accessibility_label(format!("More for {}", instructions.title()))
+        .opens_popup()
+        .dropdown_menu(move |menu, _, _| {
+            menu.item(PopupMenuItem::new("Reveal in Finder").on_click(move |_, _, cx| {
+                restore_missing(instructions, cx);
+                cx.reveal_path(&instructions.path(&Simbi::global(cx).home));
+            }))
+            .item(PopupMenuItem::new("Reset…").on_click(move |_, window, cx| ask_to_reset(instructions, window, cx)))
+        });
+    let edit = Button::new(("edit", instructions as usize))
+        .outline()
+        .small()
+        .label("Edit")
+        .accessibility_label(format!("Edit {}", instructions.title()))
+        .on_click(move |_, _, cx| edit_instructions(instructions, cx));
+    Item::new(instructions.title(), h_flex().gap_1().child(more).child(edit))
 }
 
 fn edit_instructions(instructions: Instructions, cx: &mut App) {

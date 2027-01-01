@@ -5,36 +5,27 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::DropdownMenu as _;
-use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
 
-use super::switch;
+use super::page::{Group, Item, Page};
 use crate::app::Simbi;
 use crate::settings::{microphone_items, microphone_name};
 use crate::ui::OpensPopup as _;
 
-pub fn page(cx: &App) -> SettingPage {
-    let settings = Simbi::global(cx).settings.read(cx).current();
-    let microphone = SettingField::render(|_, _, cx| {
-        let name = microphone_name(cx);
-        Button::new("microphone")
-            .outline()
-            .small()
-            .accessibility_label(format!("Microphone: {name}"))
-            .label(name)
-            .dropdown_caret(true)
-            .opens_popup()
-            .dropdown_menu(|menu, _, cx| microphone_items(menu, cx))
-    });
-    let system_audio = switch(|settings| &mut settings.system_audio_enabled);
-    SettingPage::new("Recording").icon(IconName::Mic).group(
-        SettingGroup::new()
-            .title("Sources")
-            .item(SettingItem::new("Microphone", microphone).description("Your side of the conversation."))
-            .item(
-                SettingItem::new("Sound of this Mac", system_audio)
-                    .description("The other side: calls, videos and meetings.")
-                    // Something has to be recorded.
-                    .disabled(!settings.mic_enabled),
-            ),
-    )
+pub fn page(cx: &App) -> Page {
+    let name = microphone_name(cx);
+    let microphone = Button::new("microphone")
+        .outline()
+        .small()
+        .accessibility_label(format!("Microphone: {name}"))
+        .label(name)
+        .dropdown_caret(true)
+        .opens_popup()
+        .dropdown_menu(|menu, _, cx| microphone_items(menu, cx));
+    let microphone = Item::new("Microphone", microphone).description("Your side of the conversation.");
+    let system_audio = Item::switch("Sound of this Mac", |settings| &mut settings.system_audio_enabled)
+        .description("The other side: calls, videos and meetings.")
+        // Something has to be recorded.
+        .disabled(!Simbi::global(cx).settings.read(cx).current().mic_enabled);
+    let groups = vec![Group::new("Sources", [microphone, system_audio])];
+    Page { title: "Recording", icon: IconName::Mic, groups }
 }
