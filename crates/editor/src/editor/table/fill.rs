@@ -62,7 +62,7 @@ impl Editor {
         if !self.core.table_fill(to, mode) {
             return;
         }
-        self.changed(window, cx);
+        self.changed_preserving_viewport(window, cx);
         self.tables.filled = Some(Filled { before, to, mode, generation: self.core.generation, menu: false });
     }
 

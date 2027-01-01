@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyWindowHandle, AppContext as _, Bounds, ClipboardItem, Entity, EntityInputHandler as _, Focusable as _,
-    Modifiers, Pixels, Point, TestAppContext, VisualTestContext, Window, point, px, size,
+    Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, Window, point, px, size,
 };
 
 use super::{MarkdownPage, PageEvent};
@@ -122,6 +122,21 @@ impl Page {
     fn click_on(&self, text: &str, cx: &mut TestAppContext) {
         let at = self.drawn(text, cx).center();
         self.click(at, cx);
+    }
+
+    /// Drags the paragraph that says `text` by its handle, `down` from where it is.
+    fn drag_paragraph(&self, text: &str, down: f32, cx: &mut TestAppContext) {
+        let drawn = self.drawn(text, cx);
+        let grip = point(drawn.left() - px(12.), drawn.center().y);
+        let mut cx = self.visual(cx);
+        cx.simulate_mouse_move(drawn.center(), None, Modifiers::none());
+        cx.simulate_mouse_move(grip, None, Modifiers::none());
+        cx.simulate_mouse_down(grip, MouseButton::Left, Modifiers::none());
+        for step in 1..=10 {
+            let at = point(grip.x, grip.y + px(down * step as f32 / 10.));
+            cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+        }
+        cx.simulate_mouse_up(point(grip.x, grip.y + px(down)), MouseButton::Left, Modifiers::none());
     }
 
     /// Clicks what stands just left of `text`, such as its checkbox.
@@ -704,4 +719,46 @@ fn a_file_that_is_no_picture_is_left_to_the_app(cx: &mut TestAppContext) {
     });
     assert_eq!(*page.events.borrow(), [PageEvent::FilesAdded(files)]);
     assert_eq!(page.markdown(cx), "one\n");
+}
+
+/// A page with a hundred paragraphs, the caret in the first one, scrolled to the middle.
+fn page_scrolled_away_from_its_caret(cx: &mut TestAppContext) -> Page {
+    let text: String = (100..200).map(|n| format!("Paragraph {n}\n\n")).collect();
+    let page = Page::open(&text, cx);
+    page.click_on("Paragraph 100", cx);
+    page.with_editor(cx, |editor, _, cx| {
+        editor.list.scroll_to(gpui::ListOffset { item_ix: 50, offset_in_item: px(0.) });
+        cx.notify();
+    });
+    page
+}
+
+#[gpui::test]
+fn dropping_a_block_does_not_scroll_to_the_caret(cx: &mut TestAppContext) {
+    let page = page_scrolled_away_from_its_caret(cx);
+    let before = page.drawn("Paragraph 152", cx);
+    let order = |page: &Page, cx: &mut TestAppContext| {
+        let text = page.markdown(cx);
+        ["153", "154", "155", "156"].map(|n| text.find(n).unwrap())
+    };
+    let as_written = order(&page, cx);
+    page.drag_paragraph("Paragraph 154", 70., cx);
+    assert_ne!(order(&page, cx), as_written, "the block moved");
+    assert_eq!(page.drawn("Paragraph 152", cx), before);
+
+    page.press("cmd-z", cx);
+    assert_eq!(order(&page, cx), as_written);
+    assert_eq!(page.drawn("Paragraph 152", cx), before);
+}
+
+#[gpui::test]
+fn undoing_what_was_typed_leads_back_to_it(cx: &mut TestAppContext) {
+    let page = page_scrolled_away_from_its_caret(cx);
+    page.type_text("x", cx);
+    page.with_editor(cx, |editor, _, cx| {
+        editor.list.scroll_to(gpui::ListOffset { item_ix: 50, offset_in_item: px(0.) });
+        cx.notify();
+    });
+    page.press("cmd-z", cx);
+    page.drawn("Paragraph 100", cx);
 }

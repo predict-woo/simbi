@@ -305,15 +305,15 @@ impl Editor {
                 p = p
                     .push(act_row(cx, "ctx-row-above", "row-insert-above", "Insert row above", move |e, window, cx| {
                         e.core.table_insert(block, false, row);
-                        e.changed(window, cx);
+                        e.changed_preserving_viewport(window, cx);
                     }))
                     .push(act_row(cx, "ctx-row-below", "row-insert-below", "Insert row below", move |e, window, cx| {
                         e.core.table_insert(block, false, row + 1);
-                        e.changed(window, cx);
+                        e.changed_preserving_viewport(window, cx);
                     }))
                     .push(act_row(cx, "ctx-col-left", "col-insert-left", "Insert column left", move |e, window, cx| {
                         e.core.table_insert(block, true, col);
-                        e.changed(window, cx);
+                        e.changed_preserving_viewport(window, cx);
                     }))
                     .push(act_row(
                         cx,
@@ -322,7 +322,7 @@ impl Editor {
                         "Insert column right",
                         move |e, window, cx| {
                             e.core.table_insert(block, true, col + 1);
-                            e.changed(window, cx);
+                            e.changed_preserving_viewport(window, cx);
                         },
                     ))
                     .rule();
@@ -342,7 +342,7 @@ impl Editor {
                                 MouseButton::Left,
                                 act(cx, move |e, window, cx| {
                                     if e.core.table_set_nowrap(block, cols.clone(), wraps) {
-                                        e.changed(window, cx);
+                                        e.changed_preserving_viewport(window, cx);
                                     }
                                 }),
                             ),
@@ -356,7 +356,7 @@ impl Editor {
                     e.core.select_cells(s);
                     e.core.table_clear_cells();
                     (e.core.sel, e.core.cell_sel, e.core.block_sel) = (sel, cells, blocks);
-                    e.changed(window, cx);
+                    e.changed_preserving_viewport(window, cx);
                 }));
                 p = p
                     .rule()
@@ -364,13 +364,13 @@ impl Editor {
                         let s = CellSel { table: block, anchor: (row, 0), head: (row, 0), kind: CellSelKind::Rows };
                         e.core.select_cells(s);
                         e.core.table_delete_selected();
-                        e.changed(window, cx);
+                        e.changed_preserving_viewport(window, cx);
                     }))
                     .push(danger_act(cx, "ctx-del-col", "trash-2", "Delete columns", move |e, window, cx| {
                         let s = CellSel { table: block, anchor: (0, col), head: (0, col), kind: CellSelKind::Cols };
                         e.core.select_cells(s);
                         e.core.table_delete_selected();
-                        e.changed(window, cx);
+                        e.changed_preserving_viewport(window, cx);
                     }))
                     .push(danger_act(cx, "ctx-del-table", "trash-2", "Delete table", move |e, window, cx| {
                         e.block_menu_action(block, BlockAct::Delete, window, cx);

@@ -109,7 +109,7 @@ impl Editor {
             t.update_marks(range, |m| m.link = None);
         }
         self.core.break_coalescing();
-        self.changed(window, cx);
+        self.changed_preserving_viewport(window, cx);
     }
 
     /// The URL of a link reference.

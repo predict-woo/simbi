@@ -2,12 +2,12 @@
 //! platform input handler (typing / IME). Rendering lives in `render.rs` and
 //! the floating panels in `overlays.rs`.
 
-use crate::editor::core::{Core, Pos, TITLE};
+use crate::editor::core::{Core, Pos, Selection, TITLE};
 use crate::editor::pointer::Marquee;
 use crate::editor::targets::link_targets;
 use crate::editor::{keymap as k, menus, multi};
 use crate::input::{TextField, TextFieldEvent};
-use crate::model::{BlockId, Document};
+use crate::model::{BlockId, Document, RichText};
 use crate::options::PageOptions;
 use crate::rich_text::layout::LayoutCache;
 use crate::theme;
@@ -636,13 +636,26 @@ impl Editor {
         if self.core.dirty && self.marked.is_none() {
             link_targets(&mut self.core, self.options.is_known_target);
         }
-        self.went_through_history(window, cx);
+        self.changed_with_scroll(ScrollIntent::RevealCaret, window, cx);
+    }
+
+    /// The selection and the text it is in, for [`Self::went_through_history`].
+    pub(super) fn at_caret(&self) -> (Selection, Option<RichText>) {
+        (self.core.sel, self.core.text_of(self.core.sel.head.block).cloned())
     }
 
     /// After undo and redo, which bring text back just as it was: a link on its way to being one
-    /// stays half done.
-    pub(crate) fn went_through_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.changed_with_scroll(ScrollIntent::RevealCaret, window, cx);
+    /// stays half done. What was done with the mouse may be far from the caret, so the page only
+    /// scrolls to the caret if something changed there since `before`.
+    pub(super) fn went_through_history(
+        &mut self,
+        before: (Selection, Option<RichText>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_elsewhere = self.at_caret() == before;
+        let intent = if is_elsewhere { ScrollIntent::PreserveViewport } else { ScrollIntent::RevealCaret };
+        self.changed_with_scroll(intent, window, cx);
     }
 
     /// Pointer edits to an independent target must not scroll to an old caret.

@@ -168,7 +168,7 @@ impl Editor {
                             cx.stop_propagation();
                             e.menu = None;
                             if e.core.cells_to_equations() > 0 {
-                                e.changed(window, cx)
+                                e.changed_preserving_viewport(window, cx)
                             } else {
                                 e.toast_kind(
                                     crate::design::ToastTone::Info,
@@ -211,7 +211,7 @@ impl Editor {
                                     e.menu = None;
                                     e.tables.danger = false;
                                     e.core.table_delete_selected();
-                                    e.changed(window, cx);
+                                    e.changed_preserving_viewport(window, cx);
                                 }),
                             ),
                     ),

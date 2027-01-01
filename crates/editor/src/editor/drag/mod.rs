@@ -191,7 +191,7 @@ impl Editor {
                 }
             }
             self.drop_flash = Some((d.ids, Instant::now()));
-            self.changed(window, cx);
+            self.changed_preserving_viewport(window, cx);
         }
         cx.notify();
     }

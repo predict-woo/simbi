@@ -24,7 +24,7 @@ impl Editor {
         let Some(n) = parse_number(&self.number_field.read(cx).text, depth) else { return };
         self.core.set_ordered_number(block, n, false);
         self.close_menu_focus(window, cx);
-        self.changed(window, cx);
+        self.changed_preserving_viewport(window, cx);
     }
 
     pub(super) fn ordered_number_menu(
@@ -97,7 +97,7 @@ impl Editor {
                                         i == 0,
                                     );
                                     e.close_menu_focus(w, cx);
-                                    e.changed(w, cx);
+                                    e.changed_preserving_viewport(w, cx);
                                 }
                             }),
                         )

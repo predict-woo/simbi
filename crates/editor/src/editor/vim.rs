@@ -158,6 +158,7 @@ impl Editor {
         }
         let (before, dollar) = (self.core.sel.head, vk.ch == Some('$') && !vk.ctrl);
         let is_undo = vk.ch == Some(if vk.ctrl { 'r' } else { 'u' });
+        let at_undo = is_undo.then(|| self.at_caret());
         let outcome = self.vim.handle_key(&mut self.core, vk);
         if !outcome.consumed {
             return false;
@@ -171,7 +172,10 @@ impl Editor {
         let Some(cmd) = outcome.view_cmd else {
             if outcome.changed {
                 self.toolbar_hidden = true;
-                if is_undo { self.went_through_history(window, cx) } else { self.changed(window, cx) }
+                match at_undo {
+                    Some(before) => self.went_through_history(before, window, cx),
+                    None => self.changed(window, cx),
+                }
             } else {
                 cx.notify();
             }

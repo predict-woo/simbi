@@ -411,11 +411,12 @@ impl Editor {
         self.cancel_crop(cx);
         self.slash = None;
         self.marked = None;
+        let before = self.at_caret();
         self.core.undo();
         if self.vim_enabled() {
             self.vim.after_undo(&mut self.core);
         }
-        self.went_through_history(window, cx);
+        self.went_through_history(before, window, cx);
     }
 
     pub(super) fn on_redo(&mut self, _: &crate::editor::keymap::Redo, window: &mut Window, cx: &mut Context<Self>) {
@@ -425,11 +426,12 @@ impl Editor {
         self.cancel_crop(cx);
         self.slash = None;
         self.marked = None;
+        let before = self.at_caret();
         self.core.redo();
         if self.vim_enabled() {
             self.vim.after_undo(&mut self.core);
         }
-        self.went_through_history(window, cx);
+        self.went_through_history(before, window, cx);
     }
 
     fn move_block_by(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {

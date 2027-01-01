@@ -70,7 +70,7 @@ impl Editor {
         if let (true, Some((target, place))) = (d.started, d.drop)
             && self.core.move_section(d.id, target, place)
         {
-            self.changed(window, cx);
+            self.changed_preserving_viewport(window, cx);
         }
         cx.notify();
     }

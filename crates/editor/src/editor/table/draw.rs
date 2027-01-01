@@ -23,7 +23,7 @@ impl Editor {
         self.core.table_insert(table, cols, at);
         self.tables.insert = None;
         window.focus(&self.focus, cx);
-        self.changed(window, cx);
+        self.changed_preserving_viewport(window, cx);
     }
 }
 
